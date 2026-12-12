@@ -24,8 +24,16 @@ import (
 var faultCounterEvidenceOnly = map[string]string{
 	"sdcDetections": "counts incidents of the same mismatches miscompares counts element by element; " +
 		"miscompares is gated wherever this is reported",
-	"eccCorrected": "a corrected error is ECC doing its job, and healthy HBM corrects some; " +
-		"a ceiling needs a fleet baseline per part. Uncorrected errors are gated (eccUncorrected)",
+	"eccCorrectedDram": "a subset of eccCorrected, which nvidia-memory-coverage.yaml bounds; it names the " +
+		"memory (HBM/GDDR) rather than adding a verdict",
+	"eccCorrectedSram": "a subset of eccCorrected, which nvidia-memory-coverage.yaml bounds; it names the " +
+		"memory (on-die SRAM) rather than adding a verdict",
+	"eccUncorrectedDram": "a subset of eccUncorrected, which is gated wherever it is reported; it names the " +
+		"memory rather than adding a verdict",
+	"eccUncorrectedSram": "a subset of eccUncorrected, which is gated wherever it is reported; it names the " +
+		"memory rather than adding a verdict",
+	"eccCorrectedLifetime": "the part's corrected-error history: gating it fails a node forever for errors " +
+		"ECC repaired long ago. The window count, eccCorrected, is bounded instead",
 	"retentionBytesFlipped": "a coarser view of retentionBitFlips, which cpu-bench.yaml gates",
 	"remappedRows": "host-health reports a lifetime total, and gating it failed a node forever for one " +
 		"historical correctable remap; host-health gates remappedRowsFailure and remappedRowsPending instead. " +

@@ -406,6 +406,10 @@ not evaluated, never satisfied.
 |---|---|---|---|---|
 | `thermal-soak`, `power-swing` (soak mode) | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `profile-soak`, `segmented-soak`, `profile-extended`, `mixed-fleet` | NVML volatile uncorrected delta over the window, gpu-burn's rule (`ecc_gate.h`). `n/a` on GB10 |
 | `thermal-soak-rocm`, `power-swing-rocm` | `eccUncorrected` | runner exit 1 | `mixed-fleet` (power-swing) | amdgpu RAS ue + de delta, gpu-burn-rocm's rule |
+| `vram-pattern`, `memory-bw`, `clockprobe`, `gemm-sweep` (NVIDIA) | `eccUncorrected`, `xidFatalEvents` | runner exit 1; `Equal 0` (`eccUncorrected` `RequiredIfMeasurable`) | `nvidia-memory-coverage` (vram-pattern) | `mem_health.h` (#952): NVML volatile delta over the window and the soak's kmsg watch. Xid needs the `/dev/kmsg` grant |
+| `vram-pattern`, `thermal-soak` (NVIDIA) | `eccCorrected` | `LessThanOrEqual`, `RequiredIfMeasurable` | `nvidia-memory-coverage` | A PLACEHOLDER ceiling (10 over a five-minute pattern test, 50 over a thirty-minute full-HBM soak): measure your fleet. The DRAM/SRAM split and `eccCorrectedLifetime` are evidence |
+| `vram-pattern` (NVIDIA) | `remappedRowsPending`, `remappedRowsFailure` | `Equal 0`, `RequiredIfMeasurable` | `nvidia-memory-coverage` | Current state at the end of the window; `n/a` with no remapper or no ECC |
+| `thermal-soak` (full-HBM mode) | `soakMemoryCoveragePct` | `GreaterThanOrEqual 80` | `nvidia-memory-coverage` | With `BURNIN_SOAK_MEMORY_FRACTION=0.9`. The fill keeps vram_budget.h's 512 MiB reserve and refuses (exit 3) when it cannot size itself |
 | `gpu-burn-rocm` | `eccUncorrected` | runner exit 1; `Equal 0`, `RequiredIfMeasurable` | `predicted-mi3*-8` | Kernel-log faults need a `/dev/kmsg` mount the predicted tests do not carry |
 | `dcgm-diag` | `eccDbeTotal`, `pcieReplayErrors` | `Equal 0`, `RequiredIfMeasurable` | `node-acceptance` | DCGM counters differenced over the diag. Both read 0 on GB10 |
 | `dcgm-diag` | `remappedRows` | **opt-in** | `node-acceptance` (commented) | DCGM reports N/A on GB10, so the key is omitted there |

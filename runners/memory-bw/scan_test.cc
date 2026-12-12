@@ -164,6 +164,34 @@ int main() {
   expect("token: rejects a signed value", !decimalToken("-1.00", v), "");
   expect("token: accepts a cell", decimalToken("276.07", v) && std::fabs(v - 276.07) < 1e-9, "");
 
+  // scanColumns: each device's own H2D/D2H figure, printed beside its PCIe
+  // link (#952). One column per GPU; the minimum across rows (NUMA nodes).
+  {
+    const std::vector<double> cols = scanColumns(
+        "Running host_to_device_memcpy_ce.\n"
+        "memcpy CE CPU(row) -> GPU(column) bandwidth (GB/s)\n"
+        "           0         1         2\n"
+        "numa 0     55.10     26.02       N/A\n"
+        "numa 1     54.20     27.50       N/A\n"
+        "\n"
+        "SUM host_to_device_memcpy_ce 135.32\n");
+    expect("columns: one figure per device", cols.size() == 3, std::to_string(cols.size()));
+    expect("columns: minimum across rows",
+           cols.size() == 3 && std::fabs(cols[0] - 54.20) < 1e-9 && std::fabs(cols[1] - 26.02) < 1e-9, "");
+    expect("columns: an unmeasured device is -1", cols.size() == 3 && cols[2] < 0.0, "");
+  }
+  {
+    const std::vector<double> cols = scanColumns(
+        "memcpy CE CPU(row) <- GPU(column) bandwidth (GB/s)\n"
+        "           0\n"
+        " 0     24.83\n"
+        "\n");
+    expect("columns: single GPU", cols.size() == 1 && std::fabs(cols[0] - 24.83) < 1e-9, "");
+  }
+  expect("columns: no matrix is empty", scanColumns("Driver Version: 580.82.09\n").empty(), "");
+  expect("columns: a header that is not 0..N-1 is refused",
+         scanColumns("x (GB/s)\n   0   2\n 0  1.00  2.00\n").empty(), "");
+
   std::printf("%s\n", failures == 0 ? "ALL OK" : "FAILURES");
   return failures == 0 ? 0 : 1;
 }

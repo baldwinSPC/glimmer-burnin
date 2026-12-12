@@ -69,6 +69,8 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 
 COPY clockprobe.cu /src/clockprobe.cu
 COPY nvml_dynamic.h /src/nvml_dynamic.h
+COPY mem_health.h ecc_gate.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 COPY device_fold.h /src/device_fold.h
 COPY soak_series.h /src/soak_series.h
 COPY spec_check.h /src/spec_check.h

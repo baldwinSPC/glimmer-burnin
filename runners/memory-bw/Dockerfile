@@ -156,7 +156,8 @@ RUN set -eu; \
 
 RUN mkdir -p /out && install -m 0755 /nvbandwidth/build/nvbandwidth /out/nvbandwidth
 
-COPY memory_bw.cc device_fold.h device_handles.h managed_triad.cu /src/
+COPY memory_bw.cc device_fold.h device_handles.h managed_triad.cu mem_health.h ecc_gate.h nvml_dynamic.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # managed_triad (#543): a triad over cudaMallocManaged memory, which nvbandwidth
 # has no case for. -cudart static for the same licence reason as nvbandwidth's

@@ -94,6 +94,15 @@
 // fails with exactly N miscompares per iteration. The default stays off until
 // the larger working set has been run on real hardware for each soak kind.
 //
+// This is the soak's full-HBM mode (#952). Its safety margin is vram_budget.h's
+// fixed 512 MiB reserve, left free after the fill whatever fraction is asked
+// for (and the fraction itself is clamped to 98%). It REFUSES to run (Error)
+// when the fill is asked for and the device will not say how much memory is
+// free, or has no more than the reserve free, rather than soaking one set and
+// calling it full. Whether on or off, it reports what it covered:
+// soak_memory_coverage_pct is the sets plus C as a share of the device's TOTAL
+// memory, on the least-covered device, so a profile can put a floor on it.
+//
 // WHY THE COUNTERS ARE ONLY EVER EMITTED WHEN THEY WERE MEASURED
 // --------------------------------------------------------------
 // Every metric below is printed only if the driver actually answered. A
@@ -998,6 +1007,9 @@ struct DeviceCtx {
   // sets are the memory-fraction fill, owned raw and freed in releaseDevice.
   // The load loop rotates through them, one per iteration.
   std::vector<OperandSet> sets;
+  // Share of the device's TOTAL memory the operand sets and C occupy, or < 0
+  // when the device's total could not be read (#952). See soak_memory_coverage_pct.
+  double memCoveragePct = -1.0;
   size_t nextSet = 0;
   DeviceBuffer<unsigned long long> dCounters;
   DeviceStream stream;
@@ -1204,11 +1216,34 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
   long matrixN = matrixNStart;
   matrixN -= matrixN % kTileM;
   size_t freeBytes = 0, totalBytes = 0;
-  if (cudaMemGetInfo(&freeBytes, &totalBytes) == cudaSuccess) {
+  const bool memInfo = cudaMemGetInfo(&freeBytes, &totalBytes) == cudaSuccess;
+  if (memInfo) {
     while (matrixN > kMinMatrixN &&
            4.0 * static_cast<double>(matrixN) * matrixN * sizeof(float) > 0.8 * freeBytes) {
       matrixN /= 2;
       matrixN -= matrixN % kTileM;
+    }
+  }
+  // The memory-fraction fill sizes itself from what was free (#649). A device
+  // that will not say how much is free cannot be filled to a known fraction
+  // with the reserve intact, and one with no more than the reserve free has
+  // nothing to fill: either way the run is refused (Error, unjudged) rather
+  // than quietly falling back to the single set and reporting a full-memory
+  // soak that was not one (#952).
+  if (memoryFraction > 0.0) {
+    if (!memInfo) {
+      cudaGetLastError();
+      d->exitCode = kExitError;
+      d->detail = "BURNIN_SOAK_MEMORY_FRACTION is set but cudaMemGetInfo failed, so the fill cannot be sized "
+                  "with its safety reserve; refusing rather than guessing";
+      return;
+    }
+    if (vram::budgetBytes(freeBytes, memoryFraction) == 0) {
+      d->exitCode = kExitError;
+      d->detail = "BURNIN_SOAK_MEMORY_FRACTION is set but only " + std::to_string(freeBytes >> 20) +
+                  " MiB is free, no more than the " + std::to_string(vram::kHeadroomBytes >> 20) +
+                  " MiB safety reserve; refusing rather than filling past it";
+      return;
     }
   }
   d->n = static_cast<int>(matrixN);
@@ -1326,6 +1361,10 @@ inline void setupDevice(DeviceCtx *d, int matrixNStart, long injectMiscompares, 
         return;
       }
     }
+  }
+  if (memInfo && totalBytes > 0) {
+    d->memCoveragePct = 100.0 * static_cast<double>(1 + 3 * d->sets.size()) * static_cast<double>(d->bytes) /
+                        static_cast<double>(totalBytes);
   }
   if (d->index == 0) { // informational, device 0 only, like matrix_n
     std::printf("soak_operand_sets=%zu\n", d->sets.size());
@@ -2081,6 +2120,22 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   for (int i = 0; i < planCount; ++i) {
     ctxs[i].index = i;
     setupDevice(&ctxs[i], static_cast<int>(matrixN), injectMiscompares, nvml, memFrac.value);
+  }
+
+  // How much of each device the load covers (#952): the operand sets and C as
+  // a share of the device's TOTAL memory, on the least-covered device that
+  // set up. With the fill off this is the historical ~1 GiB working set, a
+  // percent or two of a large part, and saying so is the point; with
+  // BURNIN_SOAK_MEMORY_FRACTION it is what the fill actually reached, below
+  // the requested fraction by the reserve (vram_budget.h) and by any set the
+  // allocator refused. Omitted when no device could read its total.
+  {
+    double worst = -1.0;
+    for (const auto &d : ctxs) {
+      if (!d.active || d.memCoveragePct < 0.0) continue;
+      if (worst < 0.0 || d.memCoveragePct < worst) worst = d.memCoveragePct;
+    }
+    if (worst >= 0.0) std::printf("soak_memory_coverage_pct=%.2f\n", worst);
   }
 
   std::vector<DeviceCtx *> allPtrs;

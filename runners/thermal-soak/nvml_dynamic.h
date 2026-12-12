@@ -1,18 +1,19 @@
-// nvml_dynamic.h — the NVML surface the soak runners need, resolved at RUNTIME.
+// nvml_dynamic.h — the NVML surface the CUDA runners need, resolved at RUNTIME.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 //
-// SHARED FILE. This header is byte-identical in runners/thermal-soak/ and
-// runners/gpu-burn/, and TestSharedSoakSourcesAreIdentical (in
-// runners/thermal-soak/soak_contract_test.go) fails if the two copies drift. It
-// is duplicated rather than referenced because the publish workflow builds each
-// runner with its own directory as the Docker build context, and COPY cannot
-// reach outside a build context. Edit one, copy it to the other.
+// SHARED FILE. Byte-identical in every runner that carries it — clockprobe,
+// gemm-sweep, gpu-burn, thermal-soak, power-swing, vram-pattern and memory-bw —
+// and runners/sharedsource_test.go fails if a copy drifts. It is duplicated
+// rather than referenced because the publish workflow builds each runner with
+// its own directory as the Docker build context, and COPY cannot reach outside
+// a build context. Edit one, copy it to the others.
 //
-// It is a superset of runners/clockprobe/nvml_dynamic.h: same design, same ABI
-// constants, plus the two ECC entry points the soak runners need to tell "this
-// part has no ECC" from "ECC is switched off" (see EccSupport below).
+// It used to come in two sizes, the clock runners carrying a subset without the
+// ECC entry points. #952 gave every one of them the memory-health reads
+// (mem_health.h), so there is one surface: an optional symbol a runner never
+// calls costs it a dlsym at start and nothing else.
 //
 // Why dlopen instead of -lnvidia-ml
 // ---------------------------------
@@ -89,6 +90,13 @@ enum : unsigned { kFeatureDisabled = 0, kFeatureEnabled = 1 };
 enum : int { kMemoryErrorTypeCorrected = 0, kMemoryErrorTypeUncorrected = 1 };
 enum : int { kVolatileEcc = 0, kAggregateEcc = 1 };
 
+// nvmlMemoryLocation_t, the two locations nvmlDeviceGetMemoryErrorCounter is
+// asked about: the HBM/GDDR array itself (NVML_MEMORY_LOCATION_DRAM, also
+// spelled DEVICE_MEMORY) and on-die SRAM (NVML_MEMORY_LOCATION_SRAM, Turing
+// and later). A part that does not split its counters this way answers
+// NOT_SUPPORTED for the location, which is a positive "no such counter".
+enum : int { kMemoryLocationDram = 2, kMemoryLocationSram = 7 };
+
 // nvmlClocksThrottleReason_* bits, as published by NVIDIA.
 enum : unsigned long long {
   kReasonGpuIdle = 0x0000000000000001ULL,
@@ -138,6 +146,15 @@ struct Library {
   Return (*deviceGetMigMode)(Device, unsigned int *, unsigned int *) = nullptr;
   Return (*deviceGetEccMode)(Device, unsigned int *, unsigned int *) = nullptr;
   Return (*deviceGetTotalEccErrors)(Device, int, int, unsigned long long *) = nullptr;
+  // nvmlDeviceGetMemoryErrorCounter(device, errorType, counterType, location, count).
+  Return (*deviceGetMemoryErrorCounter)(Device, int, int, int, unsigned long long *) = nullptr;
+  // nvmlDeviceGetRemappedRows(device, corrRows, uncRows, isPending, failureOccurred).
+  Return (*deviceGetRemappedRows)(Device, unsigned int *, unsigned int *, unsigned int *, unsigned int *) = nullptr;
+  // The PCIe link as trained now, and the most the device AND the slot allow.
+  Return (*deviceGetCurrPcieLinkGeneration)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetMaxPcieLinkGeneration)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetCurrPcieLinkWidth)(Device, unsigned int *) = nullptr;
+  Return (*deviceGetMaxPcieLinkWidth)(Device, unsigned int *) = nullptr;
   const char *(*errorStringFn)(Return) = nullptr;
 
   // errorString never returns null, so a caller may always print it.
@@ -254,6 +271,19 @@ inline bool Library::open(std::string *err) {
       handle, "nvmlDeviceGetEccMode_v2", "nvmlDeviceGetEccMode");
   deviceGetTotalEccErrors = detail::symbol<Return (*)(Device, int, int, unsigned long long *)>(
       handle, "nvmlDeviceGetTotalEccErrors_v2", "nvmlDeviceGetTotalEccErrors");
+  deviceGetMemoryErrorCounter = detail::symbol<Return (*)(Device, int, int, int, unsigned long long *)>(
+      handle, "nvmlDeviceGetMemoryErrorCounter");
+  deviceGetRemappedRows =
+      detail::symbol<Return (*)(Device, unsigned int *, unsigned int *, unsigned int *, unsigned int *)>(
+          handle, "nvmlDeviceGetRemappedRows");
+  deviceGetCurrPcieLinkGeneration =
+      detail::symbol<Return (*)(Device, unsigned int *)>(handle, "nvmlDeviceGetCurrPcieLinkGeneration");
+  deviceGetMaxPcieLinkGeneration =
+      detail::symbol<Return (*)(Device, unsigned int *)>(handle, "nvmlDeviceGetMaxPcieLinkGeneration");
+  deviceGetCurrPcieLinkWidth =
+      detail::symbol<Return (*)(Device, unsigned int *)>(handle, "nvmlDeviceGetCurrPcieLinkWidth");
+  deviceGetMaxPcieLinkWidth =
+      detail::symbol<Return (*)(Device, unsigned int *)>(handle, "nvmlDeviceGetMaxPcieLinkWidth");
   errorStringFn = detail::symbol<const char *(*)(Return)>(handle, "nvmlErrorString");
 
   const char *missing = nullptr;

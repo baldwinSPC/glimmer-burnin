@@ -107,6 +107,7 @@
 #include "precision.h"
 #include "device_fold.h"
 #include "load_envelope.h"
+#include "mem_health.h"
 #include "nvml_dynamic.h"
 
 #include <atomic>
@@ -1093,6 +1094,17 @@ int main() {
     if (!gNvmlOk) std::fprintf(stderr, "gemm-sweep: no NVML (%s); clock/temp/power envelope omitted\n", nvmlErr.c_str());
   }
 
+  // ── memory health around the window (#952) ──────────────────────────────
+  // ECC, the row remapper, the PCIe link and the kernel log's Xid lines, read
+  // immediately before the sweep and after it (mem_health.h). Without NVML
+  // every NVML key is omitted; the kernel-log watch does not need it.
+  std::vector<std::string> busIds(static_cast<std::size_t>(planCount));
+  for (int i = 0; i < planCount; ++i) {
+    char bus[32] = {0};
+    if (cudaDeviceGetPCIBusId(bus, sizeof(bus), i) == cudaSuccess) busIds[static_cast<std::size_t>(i)] = bus;
+  }
+  burnin::memhealth::Window health(gNvmlOk ? &gNvml : nullptr, busIds);
+
   // ── run every device ─────────────────────────────────────────────────────
   std::vector<DeviceResult> results(planCount);
   if (conc.mode == devices::Concurrency::All) {
@@ -1107,6 +1119,8 @@ int main() {
       processDevice(i, windowS, p, raw, &results[static_cast<std::size_t>(i)]);
     }
   }
+  health.end();
+  const burnin::memhealth::Summary memSummary = health.summarize();
 
   // Device 0's identity, printed once AFTER every worker has joined — see
   // device_fold.h's design note on why identity keys keep the first device's
@@ -1190,8 +1204,15 @@ int main() {
     std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
   }
 
+  burnin::memhealth::print(stdout, memSummary);
+
   std::vector<int> codes;
   for (auto &r : results) codes.push_back(r.exitCode);
+  // An uncorrected ECC error or a fatal Xid on a device under test during the
+  // window is a measured fact about the hardware: it fails the node whatever
+  // the GEMMs returned, and outranks an Error (mem_health.h, ecc_gate.h).
+  const std::string memFail = burnin::memhealth::failReason(memSummary);
+  if (!memFail.empty()) codes.push_back(kExitFail);
   const int combined = devices::combineExitCodes(codes);
 
   if (combined == kExitPass) {
@@ -1205,6 +1226,7 @@ int main() {
       reasons += "device " + std::to_string(r.index) + ": " + r.reason;
     }
   }
+  if (combined == kExitFail && !memFail.empty()) reasons += (reasons.empty() ? "" : "; ") + memFail;
   if (reasons.empty()) reasons = "no device could be measured";
   const char *marker = combined == kExitFail   ? "GEMM_SWEEP_FAIL"
                       : combined == kExitSkip ? "GEMM_SWEEP_SKIP"

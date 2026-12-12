@@ -63,19 +63,6 @@ var divergent = map[string]string{
 	"memlock.go": "nccl REFUSES when RLIMIT_MEMLOCK is too small; ib-write-bw and " +
 		"gpudirect-rdma SIZE THEMSELVES to fit it. Two defensible policies for the " +
 		"same limit, and the runners chose differently on purpose.",
-
-	// This one is a SUBSET rather than a different answer, and it is the entry
-	// most worth revisiting: clockprobe's copy omits the ECC symbols
-	// (nvmlDeviceGetEccMode, nvmlDeviceGetTotalEccErrors) that gpu-burn and
-	// thermal-soak load, because clockprobe does not read ECC. The risk is that
-	// a fix to the parts they DO share — the dlopen fallback chain, the
-	// _v2-then-plain symbol resolution — lands in one copy and not the other,
-	// and a subset diverging that way looks exactly like a subset that is
-	// meant to. Unifying them would cost clockprobe two unused symbols.
-	"nvml_dynamic.h": "clockprobe and gemm-sweep carry a SUBSET: no ECC symbols, because " +
-		"neither reads ECC (gemm-sweep's copy is clockprobe's, byte for byte, for its " +
-		"load envelope, #544). gpu-burn and thermal-soak load the full set and are " +
-		"identical to each other.",
 }
 
 func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
