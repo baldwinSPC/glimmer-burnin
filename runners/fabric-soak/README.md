@@ -15,7 +15,11 @@ This runner iterates the same measurement and reports what one run cannot.
 
 | Metric | Meaning |
 |---|---|
-| `minBandwidthGbps` | **the worst window** — the figure a link is accepted on |
+| `minBandwidthGbps` | **the worst window**, over every rail and both directions — the figure a link is accepted on |
+| `forwardMinBandwidthGbps`, `reverseMinBandwidthGbps` | the worst window in each direction (client→server, server→client) |
+| `directionImbalancePct` | (better − worse) / better × 100 of those two |
+| `railBandwidthSpreadPct` | (best − worst) / best × 100 of the per-rail worst windows; `n/a` on a one-rail node |
+| `railMinBandwidths`, `worstRail`, `railsSoaked` | evidence: each rail's worst window, the rail pair that set the floor, how many pairs were soaked |
 | `p1BandwidthGbps` | 1st percentile; a better floor on a long soak than a single minimum one hiccup can drag down |
 | `meanBandwidthGbps` | evidence |
 | `bandwidthStdDevGbps` | the spread |
@@ -59,9 +63,6 @@ counter snapshots over the control channel and reports the server end's delta as
 it can be gated like `linkErrorEvents`. A server the client could not ask is
 `n/a`, never zero.
 
-**Not done yet:** traffic still runs on one rail in one direction. Per-rail
-bandwidth (minimum and spread across rails) and the reverse direction need
-per-window orchestration on the control channel, which this runner does not have.
 
 Two cases produce **`n/a`** rather than a number, and neither is a zero:
 
@@ -77,6 +78,34 @@ otherwise accept a node whose link bounced mid-soak. Failed windows still take
 precedence and report Fail.
 
 Pair a gate on it with `applicability: RequiredIfMeasurable`.
+
+## Every rail, both directions
+
+The soak's windows **rotate** across every ACTIVE rail and both directions,
+round-robin, and the total duration is unchanged: a node with four rails gets
+eight (rail, direction) slots, each with an eighth of the soak, spread over its
+whole length so every rail is soaked warm as well as cold.
+
+The client drives it over the control channel. It asks the server for its rails
+and pairs them with its own: first the two rails each end chose by its route to
+the other, then rails that are alone on their subnet at both ends, then the rest
+in sorted order (a flat network or InfiniBand's default prefix cannot tell them
+apart). Before each window it tells the server which rail and direction:
+
+- **forward**: the server starts an `ib_write_bw` listener and the client sends;
+- **reverse**: the client starts the listener and the server sends, then
+  returns perftest's output over the control channel, where the client judges
+  it with the same parser and the same failure rules as its own windows.
+
+Reverse is a role swap rather than perftest's `--reversed`, so both directions
+are the same `ib_write_bw` measurement read from the side that prints it.
+
+A rail that cannot be exercised is an **Error naming it**, never skipped: an
+ACTIVE RoCE port with no RoCE v2 IPv4 GID, a rail with no partner because the
+two nodes have different rail counts, a pair whose link layers differ, a soak
+too short to give every slot a window, or a slot no window could be set up on.
+A window that one end could not set up never touched the fabric, so it counts
+with `soakConnectFailures`, not as a failed window.
 
 ## Progress survives a killed run
 
