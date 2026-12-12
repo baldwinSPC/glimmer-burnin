@@ -6,6 +6,7 @@ package main
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,6 +233,7 @@ func maximalRun() *api.BurnInRun {
 				Message:          "bandwidthGbps below floor",
 				Unmeasurable:     []string{"eccErrors"},
 				VariantAxes:      map[string]string{"measurand": "bandwidth"},
+				RunnerImages:     []string{"ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)},
 				SegmentsRequired: 4, SegmentsCompleted: 4, SegmentSeconds: 900,
 				TruncatedAttempts: 1,
 				Violations: []api.Violation{{
@@ -276,6 +278,7 @@ func maximalReport() localrun.Report {
 			}},
 			NotEvaluated: []api.NotEvaluated{{Metric: "eccErrors", Reason: "unmeasurable"}},
 			Unmeasurable: []string{"eccErrors"},
+			RunnerImages: []string{"ghcr.io/example/runner:v1"},
 		}},
 	}
 }

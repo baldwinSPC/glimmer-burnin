@@ -54,6 +54,7 @@ COMMANDS
   compare    compare a run against a baseline, or two nodes
   calibrate  replace a predicted profile's thresholds with measured ones
   verify     check that a sealed results directory is unchanged
+  attest     sign or verify results with an Ed25519 key (DSSE + in-toto)
   sanitize   write a copy of a result that can leave the site
   integrate  write a verdict into NetBox, Nautobot, MAAS, Ironic, Kubernetes or Metal3
   gate       answer pass, fail or unknown for a hardware serial, from history
@@ -99,6 +100,8 @@ func main() {
 		err = runCalibrate(os.Args[2:])
 	case "verify":
 		err = runVerify(os.Args[2:])
+	case "attest":
+		err = runAttest(os.Args[2:])
 	case "sanitize":
 		err = runSanitize(os.Args[2:])
 	case "integrate":

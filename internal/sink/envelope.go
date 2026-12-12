@@ -201,6 +201,8 @@ func testResult(r burninv1alpha1.TestResult) contract.TestResult {
 		// three gates delivered as one sentence about the first.
 		Unmeasurable: append([]string(nil), r.Unmeasurable...),
 		VariantAxes:  r.VariantAxes,
+		// What actually ran, from pod status: the digest a signed verdict names.
+		RunnerImages: append([]string(nil), r.RunnerImages...),
 	}
 	// Present only for a segmented soak, so a consumer reads its absence as "this
 	// was one pod" rather than comparing a zero against a sentinel. Keyed on

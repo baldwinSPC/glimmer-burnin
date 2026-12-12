@@ -72,6 +72,8 @@ type reportFlags struct {
 	kubeconfig string
 	format     string
 	out        string
+
+	allowStatusFallback bool
 }
 
 func runReport(args []string) error {
@@ -88,6 +90,9 @@ func runReport(args []string) error {
 	fs.StringVar(&f.format, "format", "html", "output format (same as -o)")
 	fs.StringVar(&f.out, "out", ".", `directory to write into, or "-" for stdout`)
 
+	fs.BoolVar(&f.allowStatusFallback, "allow-status-fallback", false,
+		"let a machine-readable format render a run built from live status (no delivered envelope); html and markdown always carry a banner saying so")
+
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -99,6 +104,13 @@ func runReport(args []string) error {
 
 	in, err := loadInput(f)
 	if err != nil {
+		return err
+	}
+
+	// A document built from live status is not a delivered record. Only the
+	// formats that carry a banner may render it unprompted; anything a pipeline
+	// would consume (JSON, JUnit, OCP, OTLP) refuses unless asked.
+	if err := checkStatusFallback(in, f); err != nil {
 		return err
 	}
 
@@ -198,6 +210,16 @@ func write(outputs []report.Output, dest string, stdout io.Writer) error {
 			return fmt.Errorf("writing %s: %w", path, err)
 		}
 		fmt.Fprintln(os.Stderr, "wrote", path)
+	}
+	return nil
+}
+
+// checkStatusFallback refuses a machine-readable format for a run that was
+// built from live status rather than delivered envelopes, unless allowed.
+func checkStatusFallback(in report.Input, f reportFlags) error {
+	if in.FromStatus && !f.allowStatusFallback && f.format != "html" && f.format != "markdown" {
+		return fmt.Errorf("run has no delivered envelope, so --format %s would present live status as a record; "+
+			"add a ConfigMap sink, or pass --allow-status-fallback to render it anyway", f.format)
 	}
 	return nil
 }

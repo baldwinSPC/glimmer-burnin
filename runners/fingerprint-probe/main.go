@@ -99,6 +99,7 @@ func run() int {
 	}
 	reportPlatform(sysfs, res.Devices)
 	reportLinks(sysfs)
+	reportPhyAndCabling(sysfs)
 	reportFirmware(sysfs, res.Devices)
 
 	if len(res.Ambiguous) > 0 {

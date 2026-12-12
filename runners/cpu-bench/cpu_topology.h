@@ -110,8 +110,17 @@ constexpr long long kStreamMultiple = 4;
 // runner says so in its output.
 constexpr long long kFallbackArrayBytes = 256LL * 1024 * 1024;
 
-inline long long streamArrayBytes(long long largestL3) {
+// kTotalL3Multiple: with threads on every cluster, the arrays must also outsize
+// ALL the last-level caches together. On a many-CCX EPYC the largest single L3
+// is 32 MiB, so 4x that is 128 MiB per array against 256 MiB of L3 across the
+// package, and a run would be partly cache-resident and read high.
+constexpr long long kTotalL3Multiple = 2;
+
+// totalL3 is the sum over DISTINCT L3 instances the pod may use, or <= 0 when
+// unknown (then only the largest-instance rule applies).
+inline long long streamArrayBytes(long long largestL3, long long totalL3 = 0) {
   long long b = largestL3 > 0 ? kStreamMultiple * largestL3 : kFallbackArrayBytes;
+  if (totalL3 > 0) b = std::max(b, kTotalL3Multiple * totalL3);
   return b - b % 64;  // whole cache lines of whole doubles
 }
 
@@ -129,6 +138,54 @@ inline double median(std::vector<double> v) {
   std::sort(v.begin(), v.end());
   const size_t m = v.size() / 2;
   return v.size() % 2 ? v[m] : 0.5 * (v[m - 1] + v[m]);
+}
+
+// ── Per core ─────────────────────────────────────────────────────────────────
+// A slow or wrong core is invisible in an all-core median, so each allowed core
+// is measured alone for a short window.
+
+// perCoreWindow is how long each core is sampled: an even share of `budget`
+// seconds, but never under 50 ms (a few hundred kernel calls) nor over a second.
+// On a part with more than budget/0.05 cores the sweep therefore takes longer
+// than the budget; every core is measured regardless, which is the point.
+inline double perCoreWindow(double budget, size_t cores) {
+  if (cores == 0) return 0.05;
+  return std::min(1.0, std::max(0.05, budget / static_cast<double>(cores)));
+}
+
+struct CoreStats {
+  double min = 0, median = 0;
+  double spreadPct = 0;  // (median - min) / median, in percent
+  size_t minIndex = 0;   // first index holding the minimum
+};
+
+// coreStats summarises per-core figures; v must be non-empty.
+inline CoreStats coreStats(const std::vector<double> &v) {
+  CoreStats s;
+  s.minIndex = static_cast<size_t>(std::min_element(v.begin(), v.end()) - v.begin());
+  s.min = v[s.minIndex];
+  s.median = median(v);
+  s.spreadPct = s.median > 0 ? (s.median - s.min) / s.median * 100.0 : 0.0;
+  return s;
+}
+
+// outlierIndexes returns the indexes whose value differs from the value most
+// entries share (the first such value wins a tie). The FMA kernel is
+// deterministic, so every core given the same input must return the same bits;
+// one that does not is computing a wrong answer.
+inline std::vector<size_t> outlierIndexes(const std::vector<double> &v) {
+  std::vector<size_t> out;
+  if (v.empty()) return out;
+  size_t bestCount = 0, bestAt = 0;
+  for (size_t i = 0; i < v.size(); ++i) {
+    size_t n = 0;
+    for (double x : v) n += (x == v[i]) ? 1 : 0;
+    if (n > bestCount) bestCount = n, bestAt = i;
+  }
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (!(v[i] == v[bestAt])) out.push_back(i);  // NaN never equals, so it is an outlier
+  }
+  return out;
 }
 
 // Phase windows: the test's duration is split 20/30/50 between the
