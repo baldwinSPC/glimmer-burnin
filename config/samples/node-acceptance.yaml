@@ -361,6 +361,21 @@ spec:
     - metric: miscompares
       comparison: Equal
       value: "0"
+    # A pass is worth what was tested. The runner already refuses (Error) below
+    # BURNIN_MEMORY_MIN_COVERAGE_PCT of MemAvailable; this states the floor in
+    # the profile so it is visible and can be raised. A pod limited to a few GiB
+    # on a large host used to pass on a sliver of the RAM.
+    - metric: memoryAvailableCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "50"
+    # On a multi-node host one stressapptest runs bound to each NUMA node; the
+    # minimum is over every node, so a node that was skipped reads 0. n/a on a
+    # kernel with no NUMA topology, so it is RequiredIfMeasurable. If binding is
+    # not permitted the runner omits it and this fails closed, by design.
+    - metric: memoryNodeMinCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "50"
+      applicability: RequiredIfMeasurable
 ---
 # Passive: applies no load and measures no throughput, so it is cheap enough to
 # run in every profile. Its value is that these counters move while every

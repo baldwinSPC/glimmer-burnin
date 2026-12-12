@@ -75,6 +75,10 @@ var kubernetesFree = []string{
 	// baseline without linking the operator (#536).
 	"pkg/stats",
 	"pkg/compare",
+	// Kubernetes-free because whoever checks a signed result — a consumer
+	// gating admission, an auditor with a results directory — should not link
+	// a cluster client to verify a signature (#703).
+	"pkg/attest",
 	// Kubernetes-free because the facts about a part are needed wherever the
 	// part is examined, and the bare-metal path is one of those places (#766).
 	"pkg/hwcatalog",

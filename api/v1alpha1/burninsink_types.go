@@ -80,6 +80,20 @@ type WebhookSink struct {
 	// only when the operator runs with --sink-allow-insecure-skip-verify;
 	// otherwise the sink is refused rather than silently verified.
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
+	// HMACSecretRef references a Secret key holding a shared HMAC key of at
+	// least 32 bytes (optional). When set, every delivery carries
+	// Burnin-Signature-256: sha256=<hex HMAC-SHA256(key, body)> over the exact
+	// body bytes, for a receiver that cannot verify the DSSE attestation in
+	// Burnin-Attestation. The key's bytes are used exactly as stored, trailing
+	// newline included.
+	//
+	// ---
+	//
+	// A shared key proves only that the sender holds the key, which the
+	// receiver also holds; it is not an origin proof a third party can check.
+	// It complements the operator's signing key, never replaces it.
+	// +optional
+	HMACSecretRef *corev1.SecretKeySelector `json:"hmacSecretRef,omitempty"`
 }
 
 // ConfigMapSink names the ConfigMap results are written to.

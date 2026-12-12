@@ -326,6 +326,19 @@ pkg/compare/         baselines from replicate runs; run-vs-baseline and
                      and over a soak's telemetry windows. A comparison is NOT a verdict:
                      REGRESSION means "moved", thresholds still decide Fail.
                      Both NO Kubernetes dependency (hack/invariants).
+pkg/attest/          DSSE envelope + in-toto Statement v1 over a sealed
+                     results directory (its SHA256SUMS) or one envelope's
+                     bytes; Ed25519 / ECDSA P-256 keys behind a Signer
+                     interface (PEM file, or any crypto.Signer such as a KMS
+                     handle); standard library only. The predicate is DERIVED
+                     from the subject and re-derived on verify. The operator's
+                     --envelope-signing-key and `burnin run --sign-key` sign
+                     webhook bodies into the Burnin-Attestation header and
+                     ConfigMap-sink entries into binaryData[<id>.dsse.json]
+                     (a process-wide signer in internal/sink, never a CR
+                     field). The predicate names the runner images executed
+                     (pod status imageID / the CLI's resolved reference).
+                     Keyless is out: sigstore-go pulls MPL-2.0 modules.
 pkg/hwcatalog/       what each supported part is, keyed by PCI vendor:device;
                      every value carries provenance and a source, and an ID
                      not in the table is unknown, never guessed.
@@ -1053,9 +1066,19 @@ the invariants; the playbook is the procedure, and it does not restate them.
   (`workflow_dispatch`), never automatically. A runner image is executed by a
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
   only after the kernel has been verified on real hardware.
+- The chart is published **manually** via `publish-chart.yml`, after the
+  operator image of the same tag exists, at a chart version equal to the tag
+  without its `v`. It follows the same publish-path rules as the other publish
+  workflows and is covered by `hack/releaseworkflow`.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
+- **The publish path is gated.** Every publish workflow runs a `guard` job first
+  that refuses any ref but `main` and `v*` tags; jobs that can push, tag or sign
+  wait on the `publish` (CLI: `release`) environment; each job states its exact
+  permissions; expressions reach scripts only through `env:`. `hack/releaseworkflow`
+  enforces all of it. The tag-exists check reads the registry manifest and fails
+  closed. Do not widen these to make a publish convenient.
 - **Every upstream is pinned to a COMMIT, and the build asserts it.** An
   `<UPSTREAM>_REF` (a tag) is always accompanied by an `<UPSTREAM>_SHA`, and the
   Dockerfile refuses to build when the clone is not that commit. A tag is a
