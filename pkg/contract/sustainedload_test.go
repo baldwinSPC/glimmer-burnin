@@ -43,6 +43,8 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
 		{contract.KindGPUDirect, false, "validates the GPUDirect RDMA path"},
 		{contract.KindTCPBaseline, false, "a plain-TCP throughput measurement, and one that refuses the management path"},
+		{contract.KindRedfishOOB, false, "an out-of-band Redfish read of the BMC; it touches no device on the node and applies no load"},
+		{contract.KindNodeCycle, false, "reboots, power-cycles or flaps a link; it holds no load, and a node mid-boot draws less than one idling"},
 		{contract.KindMemoryRetention, false, "the opposite of a load: it holds a pattern UNTOUCHED for the bulk of its window, deliberately generating no traffic and no heat"},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
@@ -72,6 +74,8 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindVRAMPattern:     true,
 		contract.KindXPUDiag:         true,
 		contract.KindCPUBench:        true,
+		contract.KindRedfishOOB:      true,
+		contract.KindNodeCycle:       true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {
@@ -111,6 +115,8 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindNCCL: false, contract.KindIBWriteBW: false,
 		contract.KindGPUDirect: false, contract.KindTCPBaseline: false,
 		contract.KindMemoryRetention: false,
+		// No load at all: an out-of-band BMC read, and a reboot/power/link cycle.
+		contract.KindRedfishOOB: false, contract.KindNodeCycle: false,
 		// Holds load for its window, but its rounds are a pattern sweep with no
 		// elapsed-window report yet; segmenting it is a later decision.
 		contract.KindVRAMPattern: false,

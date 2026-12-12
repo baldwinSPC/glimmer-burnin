@@ -1,0 +1,23 @@
+package hwcatalog
+
+var entries = []Entry{
+	{
+		Key: Key{VendorNVIDIA, 0x26b1}, Model: "NVIDIA RTX 6000 Ada Generation", IDSources: nvidiaIDs,
+		ArchTarget: ds("sm_89", srcCUDA),
+		MemoryGB:   ds(48, srcRTX6000Ada),
+	},
+	{
+		Key: Key{VendorNVIDIA, 0x2330}, Model: "NVIDIA H100 SXM5 80GB", IDSources: nvidiaIDs,
+		ArchTarget:          ds("sm_90", srcCUDA+": H100 compute capability 9.0"),
+		MemoryGB:            ds(80, srcH100+", H100 SXM column"),
+		MaxPowerW:           ds(700, srcH100+", H100 SXM column: up to 700 W (configurable)"),
+		Platform: Platform{
+			Name: ds("HGX H100 / DGX H100", srcH100+", server options"),
+		},
+		Notes: "Other H100 SXM5 memory configurations have their own IDs.",
+	},
+	{
+		Key: Key{VendorNVIDIA, 0x2335}, Model: "NVIDIA H200 SXM 141GB", IDSources: nvidiaIDs,
+		ArchTarget: ds("sm_90", srcCUDA),
+	},
+}

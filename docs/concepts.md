@@ -522,7 +522,9 @@ anything the rest of the controller depends on being true:
 
 - duplicate test names (names are result identity — the second would never run
   and its `required` flag could be silently overwritten by the first's);
-- Pair topology (exactly two distinct targets; `maxConcurrentNodes` ≥ 2);
+- Pair topology (exactly two distinct targets, or a `pairSchedule` whose
+  pattern can be formed from them — see [pair-matrix.md](pair-matrix.md);
+  `maxConcurrentNodes` ≥ 2);
 - Group topology (≥ 2 distinct targets; `maxConcurrentNodes` ≥ N; a
   Group-capable image);
 - host mounts that would produce a pod the apiserver rejects;

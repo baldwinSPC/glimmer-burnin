@@ -1,0 +1,72 @@
+# CALIBRATED from 5 run(s) on 1 node(s) (gpu-01) on 2026-12-11, replacing a predicted profile.
+# Every threshold below was derived from those measurements by this rule:
+#   floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0
+# Inputs: sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55
+# Comments in the predicted file are not carried over; its basis is in the burnin.glimmer.ai/predicted-basis annotation.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"unknown","date":"2026-12-11","inputsDigest":"sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0","unmeasured":["node-memory-bw/peerReadBandwidthGBs","node-memory-bw/peerWriteBandwidthGBs"]}'
+    burnin.glimmer.ai/predicted-basis: vendor datasheet
+    burnin.glimmer.ai/provenance: calibrated
+  name: node
+spec:
+  tests:
+  - testRef: node-memory-bw
+  - testRef: node-gpu-burn
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"unknown","date":"2026-12-11","inputsDigest":"sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0","unmeasured":["node-memory-bw/peerReadBandwidthGBs","node-memory-bw/peerWriteBandwidthGBs"]}'
+    burnin.glimmer.ai/predicted-basis: vendor datasheet, PCIe Gen5 x16
+    burnin.glimmer.ai/provenance: calibrated
+  name: node-memory-bw
+spec:
+  durationSeconds: 180
+  kind: memory-bw
+  resources: {}
+  scope: Node
+  thresholds:
+  - comparison: GreaterThanOrEqual
+    metric: hostToDeviceBandwidthGBs
+    value: "50.89"
+  - comparison: GreaterThanOrEqual
+    metric: deviceToHostBandwidthGBs
+    value: "50.5"
+  - applicability: RequiredIfMeasurable
+    comparison: GreaterThanOrEqual
+    metric: peerReadBandwidthGBs
+    value: "225"
+  - applicability: RequiredIfMeasurable
+    comparison: GreaterThanOrEqual
+    metric: peerWriteBandwidthGBs
+    value: "225"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"unknown","date":"2026-12-11","inputsDigest":"sha256:1cf872d2d016528e53743a6d447a43b978df0b2c1fa7b63b40ce8d2b84813f55","from":"predicted","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0","unmeasured":["node-memory-bw/peerReadBandwidthGBs","node-memory-bw/peerWriteBandwidthGBs"]}'
+    burnin.glimmer.ai/provenance: calibrated
+  name: node-gpu-burn
+spec:
+  durationSeconds: 600
+  kind: gpu-burn
+  resources: {}
+  scope: Node
+  thresholds:
+  - comparison: Equal
+    metric: miscompares
+    value: "0"
+  - comparison: Equal
+    metric: deviceCount
+    value: "8"
+  - comparison: LessThanOrEqual
+    metric: gpuTempC
+    value: "83.25"

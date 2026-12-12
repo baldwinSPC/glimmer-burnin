@@ -63,6 +63,9 @@ func Build(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, t
 		}
 		return &ConfigMap{Client: c, Namespace: s.Namespace, Name: s.Spec.ConfigMap.Name, Signer: EnvelopeSigner()}, nil
 
+	case burninv1alpha1.SinkS3:
+		return buildS3(ctx, c, s, timeout)
+
 	case burninv1alpha1.SinkPrometheus:
 		// Prometheus is a scrape target, not a push destination, so this sink
 		// is a SELECTOR rather than an address: naming it in a profile marks

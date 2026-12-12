@@ -21,7 +21,7 @@ func warmingSoak(n int) *soak {
 	for i := 0; i < n; i++ {
 		// A link that loses 0.05 Gb/s a window as it warms, with a
 		// failed window in the middle.
-		s.recordAt(float64(20*(i+1)), 97.5-0.05*float64(i), i != n/2)
+		s.add(0, float64(20*(i+1)), 97.5-0.05*float64(i), i != n/2)
 	}
 	return &s
 }
@@ -76,7 +76,7 @@ func TestALongSoakIsThinnedWithinTheBudget(t *testing.T) {
 	// A week of 20 s windows is 30240 points, several times the budget.
 	var s soak
 	for i := 0; i < 30240; i++ {
-		s.recordAt(float64(20*(i+1)), 97.5, true)
+		s.add(0, float64(20*(i+1)), 97.5, true)
 	}
 	out := s.telemetry(20, telemetryBudgetBytes)
 	if len(out) > telemetryBudgetBytes || len(out) > runner.MaxArtifactBytes {
@@ -94,7 +94,7 @@ func TestALongSoakIsThinnedWithinTheBudget(t *testing.T) {
 
 func TestNoCompletedWindowRendersNoArtifact(t *testing.T) {
 	var s soak
-	s.recordAt(20, 0, false)
+	s.add(0, 20, 0, false)
 	if out := s.telemetry(20, telemetryBudgetBytes); out != "" {
 		t.Errorf("an empty series was rendered: %q", out)
 	}

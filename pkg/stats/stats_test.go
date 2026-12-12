@@ -86,6 +86,19 @@ func TestSplitHalf(t *testing.T) {
 	}
 }
 
+func TestMADIgnoresOneWildValue(t *testing.T) {
+	// median 101, deviations 1,0,1,2,91 -> median deviation 1.
+	if got := MAD([]float64{100, 101, 102, 103, 10}); got != 1 {
+		t.Errorf("MAD = %v, want 1", got)
+	}
+	if got := MAD([]float64{5, 5, 5}); got != 0 {
+		t.Errorf("MAD of a constant = %v, want 0", got)
+	}
+	if got := MAD(nil); !math.IsNaN(got) {
+		t.Errorf("MAD(nil) = %v, want NaN", got)
+	}
+}
+
 // Welch on [1,2,3] against [4,5,6]: both variances are 1, so se = sqrt(2/3),
 // df = 4, t = -3.674 and the 95% half-width is 2.7764 * 0.8165 = 2.2672. The
 // two-sided p for t = 3.674 on 4 df is 0.0213 (published t tables).

@@ -1,0 +1,75 @@
+# Intra-node NCCL on a PCIe-only multi-GPU node (no NVLink, no RDMA): the
+# all-reduce across the node's own GPUs, once over PCIe peer-to-peer and once
+# over host shared memory, each asserting WHICH path carried it.
+#
+# Node scope already runs ncclCommInitAll over every GPU the pod was given
+# (runners/nccl/README.md, "Node scope"); what a PCIe box needs on top is to
+# pin the path and prove it, because NCCL chooses silently: it will quietly
+# take SHM when P2P is not allowed between GPUs behind different switches or
+# root ports, and a bandwidth number from the wrong path passes a bandwidth
+# gate written for the other.
+#
+# The two cells:
+#   p2p  NCCL_P2P_LEVEL=SYS allows P2P between every GPU pair, whatever the PCIe
+#        distance. Expecting p2p fails the cell if NCCL still routed through
+#        SHM (an ACS/IOMMU setting that blocks peer traffic does exactly that).
+#   shm  NCCL_P2P_DISABLE=1 forces the host-memory path, the baseline a node
+#        whose P2P is blocked will be running anyway.
+#
+# The gate is ncclTransportMatches Equal 1, which fails closed: an unreadable
+# NCCL log leaves the metric absent. A variant's env and thresholds REPLACE the
+# parent's, so each restates the miscompare gate.
+#
+# NO BANDWIDTH FLOOR IS SHIPPED HERE. A busBandwidthGBs gate belongs to a GPU
+# class and a PCIe generation and must come from a measured run on that part;
+# there is no multi-GPU PCIe node in this project to measure on, and a guessed
+# number would be a verdict nobody verified. Add one per variant once a
+# known-good node has reported it, for example:
+#   - {metric: busBandwidthGBs, comparison: GreaterThanOrEqual, value: "<measured>"}
+# Both transport labels are read from NCCL's own log text and are not verified
+# against a capture from real hardware.
+#
+# nvidia.com/gpu must be the node's real GPU count (at least 2); see
+# node-acceptance.yaml's MULTI-DEVICE COVERAGE note.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: nccl-node-pcie
+spec:
+  failFast: false
+  tests:
+    - testRef: nccl-node-pcie
+      variants:
+        - name: p2p
+          axes: {transport: p2p}
+          env:
+            - {name: NCCL_P2P_LEVEL, value: SYS}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: p2p}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+        - name: shm
+          axes: {transport: shm}
+          env:
+            - {name: NCCL_P2P_DISABLE, value: "1"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: shm}
+          thresholds:
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+  sinks: []
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: nccl-node-pcie
+spec:
+  kind: nccl
+  scope: Node
+  durationSeconds: 60
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+  resources:
+    limits:
+      nvidia.com/gpu: "4"

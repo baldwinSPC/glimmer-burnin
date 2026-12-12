@@ -98,7 +98,10 @@ retried.
 | Metric | Meaning |
 |---|---|
 | `tcpThroughputGbps` | sender-side throughput |
-| `tcpRetransmits` | retransmitted segments — see below |
+| `tcpRetransmits` | retransmitted segments, summed over all streams — see below |
+| `tcpRetransmitRate` | retransmitted segments per GB sent. The gate at 100G and above; omitted when iperf3 gave no byte count |
+| `tcpStreams` | parallel streams run (evidence: a floor measured at 8 streams is not comparable with one at 1) |
+| `tcpStreamImbalancePct` | (fastest − slowest) / fastest across streams (evidence); `n/a` with one stream |
 | `tcpRttUs` | mean smoothed RTT, **omitted** where the platform has no `TCP_INFO` |
 | `elapsedS` | measured window |
 | `tcpTestInterface`, `tcpMgmtInterface` | the guard's decision |
@@ -112,6 +115,15 @@ came from two different places.
 retransmitting heavily has a problem that throughput alone will not show, and it
 surfaces later as tail latency in a collective. `tcpThroughputGbps` is what
 people gate on; `tcpRetransmits` is what finds the marginal cable.
+
+**Why a rate, and why parallel streams.** One stream rarely fills 100G, and a
+healthy fast path retransmits a few segments, so `tcpRetransmits Equal 0` on one
+stream false-fails good links. The runner now sizes `--parallel` to the link
+(one stream per 25 Gb/s read from `/sys/class/net/<iface>/speed`, at most 16,
+4 when the speed cannot be read), gates belong on `tcpThroughputGbps` (a floor
+from the fleet baseline) and `tcpRetransmitRate` (a ceiling from the same
+baseline), and `tcpStreamImbalancePct` is there to explain a path that steers
+flows unevenly. `tcpRetransmits Equal 0` stays valid on slow links.
 
 A missing `mean_rtt` is omitted rather than reported as `0` — a zero RTT is a
 measurement nobody took, and a gate on it would certify a path this runner never
@@ -127,6 +139,7 @@ Standard Pair rendezvous: `BURNIN_ROLE`, `BURNIN_PEER_HOST`, `BURNIN_PEER_NODE`,
 |---|---|
 | `TCP_BASELINE_PORT` | iperf3 port (default 5201) |
 | `TCP_BASELINE_GUARD_PORT` | accept-then-classify handshake port (default 5202). Point the server's `readinessProbe` here, not at `TCP_BASELINE_PORT` — see below |
+| `TCP_BASELINE_STREAMS` | parallel streams (1 to 128); default is sized to the link speed. Set it to keep a throughput floor comparable across runs |
 | `TCP_BASELINE_INTERFACE` | override: skip discovery and classify this interface instead, on whichever end sets it. No longer required on the server — see "The server's half" above |
 
 ## Start ordering

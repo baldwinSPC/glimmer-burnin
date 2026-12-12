@@ -29,6 +29,7 @@ var spreadGateKinds = map[contract.TestKind][]string{
 	contract.KindPowerSwing:  {"sustainedClockSpreadPct"},
 	contract.KindClockProbe:  {"sustainedClockSpreadPct", "fmaThroughputSpreadPct"},
 	contract.KindGemmSweep:   {"gemmThroughputSpreadPct"},
+	contract.KindFabricSoak:  {"railBandwidthSpreadPct"},
 }
 
 // BaselineFreeGates returns the thresholds that need no baseline for a built-in

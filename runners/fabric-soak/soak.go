@@ -26,6 +26,9 @@ import (
 
 // window is one iteration's measurement.
 type window struct {
+	// slot is which rail pair and direction the window ran on — an index into
+	// the rotation's slots (rotation.go). 0 on a soak with one slot.
+	slot int
 	gbps float64
 	// t is when the window ended, in seconds since the soak began: the time
 	// axis of the telemetry.jsonl series (telemetry.go).
@@ -48,14 +51,15 @@ type soak struct {
 	// which is not a property of the fabric and is deliberately kept out of
 	// windows[] so it can never reach failures() and indict a link.
 	//
-	// perftest's server exits when its client disconnects — that is the normal
-	// end of every window — and runServer then re-execs it. Between the old
-	// process exiting and the new one binding the control port, the port is
-	// unbound, and a client starting its next window in that gap is refused
-	// (#496: 19 refusals in 359 windows, with the link moving data at 97.50
-	// Gb/s either side of every one of them and every port counter delta zero).
-	// A refusal happens BEFORE any traffic, so it is evidence about this
-	// runner's own restart timing and about nothing else.
+	// perftest's listener exits when its sender disconnects — that is the
+	// normal end of every window — and a fresh one is started for the next
+	// window. Until it has bound its control port, a sender that starts in the
+	// gap is refused (#496: 19 refusals in 359 windows, with the link moving
+	// data at 97.50 Gb/s either side of every one of them and every port
+	// counter delta zero). A refusal happens BEFORE any traffic, so it is
+	// evidence about this runner's own restart timing and about nothing else.
+	// So is a window one end could not set up over the control channel
+	// (errWindowSetup), which is counted here too.
 	connectRetries  int
 	connectFailures int
 
@@ -85,19 +89,23 @@ func (s *soak) recordConnectFailure() {
 // begin marks the start of the soak, the zero of every window's t.
 func (s *soak) begin(at time.Time) { s.began = at }
 
-func (s *soak) record(gbps float64, ok bool) {
+func (s *soak) record(gbps float64, ok bool) { s.recordAt(0, gbps, ok) }
+
+// recordAt records one window on a given slot of the rotation, ending now: in
+// windows[] for the verdict and the telemetry.jsonl series (t is seconds since
+// the soak began), and in the devlog as a sample or, for a failed window, an
+// event.
+func (s *soak) recordAt(slot int, gbps float64, ok bool) {
 	var t float64
 	if !s.began.IsZero() {
 		t = time.Since(s.began).Seconds()
 	}
-	s.recordAt(t, gbps, ok)
+	s.add(slot, t, gbps, ok)
 }
 
-// recordAt records a window that ended t seconds into the soak: in windows[]
-// for the verdict and the telemetry.jsonl series, and in the devlog as a
-// sample or, for a failed window, an event.
-func (s *soak) recordAt(t, gbps float64, ok bool) {
-	s.windows = append(s.windows, window{gbps: gbps, ok: ok, t: t})
+// add records one window on a slot that ended t seconds into the soak.
+func (s *soak) add(slot int, t, gbps float64, ok bool) {
+	s.windows = append(s.windows, window{slot: slot, gbps: gbps, ok: ok, t: t})
 	if ok {
 		s.log.sample(0, time.Now(), map[string]float64{"gbps": gbps})
 	} else {
@@ -105,18 +113,55 @@ func (s *soak) recordAt(t, gbps float64, ok bool) {
 	}
 }
 
+// attemptsIn is how many windows ran on a slot, good or not. Zero means the
+// rail and direction it names were never exercised at all.
+func (s *soak) attemptsIn(slot int) int {
+	n := 0
+	for _, w := range s.windows {
+		if w.slot == slot {
+			n++
+		}
+	}
+	return n
+}
+
+// minWhere is the worst completed window among the slots in, and false when
+// none of them completed one: a slot with no measurement has no minimum, and
+// reporting zero for it would be a bandwidth nobody measured.
+func (s *soak) minWhere(in func(slot int) bool) (float64, bool) {
+	var lo float64
+	found := false
+	for _, w := range s.windows {
+		if !w.ok || !in(w.slot) {
+			continue
+		}
+		if !found || w.gbps < lo {
+			lo, found = w.gbps, true
+		}
+	}
+	return lo, found
+}
+
 // devlogArtifact is the fenced devlog.ndjson, with the port-counter deltas
 // the final reading found added as events. Rendered once, at the end.
 func (s *soak) devlogArtifact(c *counterReport) string {
 	if c != nil && c.read && c.clean {
-		names := make([]string, 0, len(c.delta))
-		for name := range c.delta {
-			names = append(names, name)
+		rails := make([]string, 0, len(c.rails))
+		for rail := range c.rails {
+			rails = append(rails, rail)
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			if v := c.delta[name]; v != 0 {
-				s.log.event(0, time.Now(), "port_counter", fmt.Sprintf("%s rose by %d over the soak", name, v))
+		sort.Strings(rails)
+		for _, rail := range rails {
+			d := c.rails[rail]
+			names := make([]string, 0, len(d))
+			for name := range d {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if v := d[name]; v != 0 {
+					s.log.event(0, time.Now(), "port_counter", fmt.Sprintf("%s on %s rose by %d over the soak", name, rail, v))
+				}
 			}
 		}
 	}

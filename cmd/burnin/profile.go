@@ -41,10 +41,9 @@ USAGE
 
 // profileDefaults are the generator's own choices, as opposed to catalog facts.
 const (
-	annProvenance = "burnin.glimmer.ai/provenance"
-	annPlatform   = "burnin.glimmer.ai/platform"
-	annCatalog    = "burnin.glimmer.ai/catalog-part"
-	annDevices    = "burnin.glimmer.ai/device-count-source"
+	annPlatform = "burnin.glimmer.ai/platform"
+	annCatalog  = "burnin.glimmer.ai/catalog-part"
+	annDevices  = "burnin.glimmer.ai/device-count-source"
 )
 
 // platform names a catalog part and the device count the generator assumes when

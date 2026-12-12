@@ -287,6 +287,24 @@ spec:
                 type: integer
               osImage:
                 type: string
+              pci:
+                description: |-
+                  PCI is what the last fingerprint-probe run on this node counted on the PCI
+                  bus. It is NOT part of the digest: it is evidence recorded by a run, not
+                  identity observed from the Node object, and it is preserved across
+                  reconciles.
+                properties:
+                  acceleratorCount:
+                    format: int32
+                    type: integer
+                  hcaCount:
+                    format: int32
+                    type: integer
+                  observedAt:
+                    description: ObservedAt is when the probe's result was recorded.
+                    format: date-time
+                    type: string
+                type: object
               softwareDigest:
                 type: string
             type: object
@@ -564,6 +582,24 @@ spec:
                 type: integer
               osImage:
                 type: string
+              pci:
+                description: |-
+                  PCI is what the last fingerprint-probe run on this node counted on the PCI
+                  bus. It is NOT part of the digest: it is evidence recorded by a run, not
+                  identity observed from the Node object, and it is preserved across
+                  reconciles.
+                properties:
+                  acceleratorCount:
+                    format: int32
+                    type: integer
+                  hcaCount:
+                    format: int32
+                    type: integer
+                  observedAt:
+                    description: ObservedAt is when the probe's result was recorded.
+                    format: date-time
+                    type: string
+                type: object
               softwareDigest:
                 type: string
             type: object

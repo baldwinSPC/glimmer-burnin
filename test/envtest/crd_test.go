@@ -231,6 +231,34 @@ func TestApiserverRejectsWhatTheSchemaForbids(t *testing.T) {
 		},
 		want: "segmentSeconds",
 	}, {
+		name: "unknown pair schedule pattern",
+		// SchedulePairs refuses it too, but only at run start. A pattern the
+		// schema admitted and the operator cannot plan is a profile that looks
+		// valid until somebody runs it.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "bad-pattern", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"pattern": "Star"},
+			})
+		},
+		want: "pattern",
+	}, {
+		name: "a rail that is not a DNS label",
+		// Rails become result names and ConfigMap keys.
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "bad-rail", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"pattern": "RailByRail", "rails": []any{"Rail_A"}},
+			})
+		},
+		want: "rails",
+	}, {
+		name: "pair schedule with no pattern",
+		obj: func() *unstructured.Unstructured {
+			return rawTest(ns, "no-pattern", map[string]any{
+				"scope": "Pair", "pairSchedule": map[string]any{"left": map[string]any{"rack": "1"}},
+			})
+		},
+		want: "pattern",
+	}, {
 		name: "maxConcurrentNodes below the interlock floor",
 		obj: func() *unstructured.Unstructured {
 			return rawRun(ns, "zero-cap", map[string]any{"maxConcurrentNodes": int64(0)})
@@ -404,6 +432,43 @@ func TestSegmentedSoakStatusSurvivesTheApiserver(t *testing.T) {
 	}
 	if len(res.Attempts) != 2 || res.Attempts[1].Trigger != burninv1alpha1.AttemptSegment {
 		t.Errorf("attempts = %+v, want the Segment trigger preserved", res.Attempts)
+	}
+}
+
+// TestPairMatrixStatusSurvivesTheApiserver: status.pairMatrix is attribution
+// written by the controller, and a field the generated schema did not know
+// about would be PRUNED by the apiserver without an error — the fold would be
+// computed every pass and never be readable by anyone.
+func TestPairMatrixStatusSurvivesTheApiserver(t *testing.T) {
+	ns := newNamespace(t)
+	ctx := context.Background()
+
+	create(t, runFor(ns, "matrix", "nothing", []string{"node-a", "node-b", "node-c"}, nil))
+	got := getRun(t, ns, "matrix")
+	got.Status.Phase = burninv1alpha1.RunRunning
+	got.Status.PairMatrix = []burninv1alpha1.PairMatrixSummary{{
+		Test: "ib", Rail: "r0", Pattern: burninv1alpha1.PairRailByRail, Pairs: 3, Waves: 3, Settled: 3,
+		SuspectNodes: []string{"node-c"}, Metric: "bandwidthGbps",
+		WorstLink: "node-a<->node-c", WorstValue: "41.2", BestValue: "99.6", SpreadPercent: "58.6",
+		Links:    []burninv1alpha1.PairMatrixLink{{Server: "node-a", Client: "node-c", Phase: burninv1alpha1.RunFailed, Value: "41.2"}},
+		Artifact: &burninv1alpha1.ArtifactRef{Name: "pair-matrix-r0.json", ConfigMap: "matrix-artifacts", Key: "ib.matrix.pair-matrix-r0.json"},
+		Nodes: []burninv1alpha1.PairMatrixNode{
+			{Node: "node-a", FailedWith: []string{"node-c"}, PassedWith: []string{"node-b"}},
+			{Node: "node-c", FailedWith: []string{"node-a", "node-b"}, Suspect: true},
+		},
+	}}
+	if err := admin.Status().Update(ctx, got); err != nil {
+		t.Fatalf("the apiserver refused a pair matrix status: %v", err)
+	}
+	after := getRun(t, ns, "matrix")
+	if len(after.Status.PairMatrix) != 1 {
+		t.Fatalf("pairMatrix did not survive the round trip: %+v", after.Status.PairMatrix)
+	}
+	m := after.Status.PairMatrix[0]
+	if m.Pattern != burninv1alpha1.PairRailByRail || m.Rail != "r0" || m.WorstValue != "41.2" ||
+		len(m.Links) != 1 || m.Artifact == nil || m.Artifact.Key == "" || m.Settled != 3 || len(m.SuspectNodes) != 1 ||
+		len(m.Nodes) != 2 || !m.Nodes[1].Suspect || len(m.Nodes[1].FailedWith) != 2 {
+		t.Errorf("pairMatrix was altered by the round trip: %+v", m)
 	}
 }
 

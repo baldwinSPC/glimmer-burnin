@@ -192,7 +192,7 @@ func TestTolerateProbes_KeepsAcceptingAfterTheHandshake(t *testing.T) {
 	}
 	<-done
 
-	go tolerateProbes(tln)
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) { return nil, nil }, nil, "", ""))
 
 	for i := 0; i < 3; i++ {
 		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
@@ -200,5 +200,83 @@ func TestTolerateProbes_KeepsAcceptingAfterTheHandshake(t *testing.T) {
 			t.Fatalf("probe connection %d after handshake: %v", i, err)
 		}
 		_ = c.Close()
+	}
+}
+
+// TestServerCountersReachTheClient is #726's exchange: the server's baseline and
+// a fresh reading cross the control channel, and the client differences them
+// with the same rules as its own — even while a probe holds a connection open
+// without ever sending anything.
+func TestServerCountersReachTheClient(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tln := ln.(*net.TCPListener)
+	defer tln.Close()
+	port := tln.Addr().(*net.TCPAddr).Port
+
+	base := railCounters{"mlx5_0/1": {"symbol_error_counter": 10}, "mlx5_1/1": {"link_downed": 2}}
+	now := railCounters{"mlx5_0/1": {"symbol_error_counter": 13}, "mlx5_1/1": {"link_downed": 2}}
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) { return base, now }, nil, "", ""))
+
+	// A silent probe, left open for the whole request.
+	probe, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	defer probe.Close()
+
+	start := time.Now()
+	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
+	if err != nil {
+		t.Fatalf("fetchPeerCounters: %v", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Errorf("the request waited behind a silent probe (%s)", time.Since(start))
+	}
+	rails, clean, read := railDelta(before, after)
+	if !read || !clean {
+		t.Fatalf("read=%v clean=%v, want both true", read, clean)
+	}
+	if got := rails.total(); got != 3 {
+		t.Errorf("server delta = %d, want 3", got)
+	}
+	if len(rails) != 2 {
+		t.Errorf("server rails = %d, want 2 (a quiet rail still counts as read)", len(rails))
+	}
+}
+
+func TestAServerThatResetMidSoakIsNotClean(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tln := ln.(*net.TCPListener)
+	defer tln.Close()
+	port := tln.Addr().(*net.TCPAddr).Port
+
+	go serveControl(tln, newControlServer(func() (railCounters, railCounters) {
+		return railCounters{"mlx5_0/1": {"link_downed": 5}}, railCounters{"mlx5_0/1": {"link_downed": 0}}
+	}, nil, "", ""))
+	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
+	if err != nil {
+		t.Fatalf("fetchPeerCounters: %v", err)
+	}
+	if _, clean, read := railDelta(before, after); !read || clean {
+		t.Errorf("read=%v clean=%v, want a read, unclean server end", read, clean)
+	}
+}
+
+func TestAnUnreachableServerIsAnErrorNotEmptyCounters(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	if _, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 500*time.Millisecond); err == nil {
+		t.Fatal("no error from a closed port; the caller would report the server end as read")
 	}
 }
