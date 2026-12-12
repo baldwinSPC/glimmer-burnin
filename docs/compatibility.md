@@ -136,6 +136,7 @@ whose field-id header is checked at build time. Regenerate with
 | gpu-burn-rocm | - | 7.2.3 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
 | gpudirect-rdma | 12.9.1 | - | - | - | 4.4-0.37 |
+| gpudirect-storage | 13.0.1 | - | - | - | - |
 | ib-write-bw | - | - | - | - | 4.4-0.37 |
 | memory-bw-rocm | - | 7.2.3 | - | - | - |
 | memory-bw | 13.0.1 | - | - | - | - |

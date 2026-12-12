@@ -261,6 +261,7 @@ const (
 	PairRailByRail                                   = v1alpha1.PairRailByRail
 	ReasonEvictionNotGranted                         = v1alpha1.ReasonEvictionNotGranted
 	KindVRAMPattern                                  = v1alpha1.KindVRAMPattern
+	KindGPUDirectStorage                             = v1alpha1.KindGPUDirectStorage
 	BurnInPolicyName                                 = v1alpha1.BurnInPolicyName
 	ReasonFacilityCeiling                            = v1alpha1.ReasonFacilityCeiling
 	ReasonNotPermitted                               = v1alpha1.ReasonNotPermitted

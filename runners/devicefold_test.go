@@ -72,6 +72,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"memory-bw-rocm":    true,
 		"vram-pattern":      true,
 		"vram-pattern-rocm": true,
+		"gpudirect-storage": true,
 	}
 
 	exempt := map[string]string{
