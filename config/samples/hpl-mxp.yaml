@@ -1,0 +1,48 @@
+# Rack-level sustained mixed load (#684): one HPL-MxP class solve — a
+# low-precision LU factorisation with FP64 iterative refinement — over every
+# accelerator of every target node at once, repeated for the duration. It is
+# the load that drives accelerators, host memory and the fabric together, which
+# is the worst case for a room's power and cooling.
+#
+# AMD ONLY, and UNVERIFIED. The runner (runners/hpl-mxp-rocm, wrapping
+# rocHPL-MxP) has been built but never run on hardware, no image is published,
+# and there is no NVIDIA image for this kind (see the runner's README for why).
+# Build it and name the image below.
+#
+# THRESHOLDLESS ON PURPOSE. Correctness is not a threshold: a solve whose
+# residual check fails exits 1, which is a Fail on its own. Throughput
+# (hplMxpGflops) and the per-node power/temperature (powerDrawW, gpuTempC) have
+# no calibrated floor or ceiling yet; promote a baseline from replicate runs on
+# your own racks and gate on what it measured.
+#
+# maxConcurrentNodes must be at least the number of target nodes — a group is
+# one indivisible unit of load — and that many nodes at full dense-solve load
+# must be within the room's power and cooling headroom. That is the point of
+# the test, and also why it should be run deliberately.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: rack-hpl-mxp
+spec:
+  kind: hpl-mxp
+  scope: Group
+  durationSeconds: 1800
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-hpl-mxp-rocm:REPLACE-ME
+    # Rank 0 binds its control port before anything else; workers are not
+    # created until it answers here. The listener accepts and drops probe
+    # connections for the whole run, so probing it costs the run nothing.
+    readinessProbe:
+      tcpSocket:
+        port: 29620
+      periodSeconds: 2
+    # Optional. Without HPL_MXP_N the runner sizes the matrix from the
+    # smallest accelerator's VRAM (a conservative default, not a calibrated
+    # one); NB defaults to 2560, upstream's own.
+    # env:
+    #   - name: HPL_MXP_N
+    #     value: "245760"
+  resources:
+    limits:
+      amd.com/gpu: 8
+  thresholds: []

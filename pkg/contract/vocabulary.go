@@ -290,7 +290,35 @@ const (
 	// channel passes every accelerator test. Vendor-free: no accelerator is
 	// touched. It must never overlap a GPU test on an APU (#534).
 	KindCPUBench TestKind = "cpu-bench"
-	KindCustom   TestKind = "custom" // any image; no built-in parsing
+
+	// KindHPLMxP is a rack-level sustained MIXED load (#684): an HPL-MxP
+	// class solve — a low-precision LU factorisation followed by FP64
+	// iterative refinement — distributed across every accelerator of every
+	// target node, repeated until the duration budget is spent.
+	//
+	// It is the one kind that drives CPUs, accelerators, memory and the
+	// interconnect TOGETHER across many nodes, which is the worst case for a
+	// room's power and cooling and a load no single-node kind can produce: a
+	// rack whose PDUs, CDUs or busbars hold eight nodes at full thermal-soak
+	// can still trip when the same eight are also driving the fabric and
+	// the host memory system in lock-step. Group scope is its native form;
+	// Node scope runs the same solve over one node's accelerators.
+	//
+	// Its correctness signal is the RESIDUAL, and a residual failure is a
+	// hardware verdict (exit 1): the solve completed and produced a wrong
+	// answer somewhere in the collective. Throughput (hplMxpGflops) is a
+	// figure for a profile's thresholds to judge; there is no calibrated
+	// floor yet. Per-node power and temperature over the window are reported
+	// by every rank so a group result names the hottest tray.
+	//
+	// The vendor-neutral name is deliberate (see nccl): it names the
+	// measurand, a mixed-precision dense solve with a residual check. Only an
+	// AMD image exists (runners/hpl-mxp-rocm, wrapping rocHPL-MxP); the NVIDIA
+	// image is blocked on licensing — every upstream implementation links
+	// cuBLAS, which a runner image may not redistribute.
+	KindHPLMxP TestKind = "hpl-mxp"
+
+	KindCustom TestKind = "custom" // any image; no built-in parsing
 )
 
 // BuiltInKinds are the kinds whose runner image, result parser and metric names
@@ -331,6 +359,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindCPUBench,
+	KindHPLMxP,
 }
 
 var builtInKinds = func() map[TestKind]bool {
@@ -442,6 +471,10 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// runner's own heat as a cooling fault. Revisit once real hardware exists
 	// to measure instead of infer.
 	KindXPUDiag: true,
+
+	// The whole point of the kind: every accelerator of every target node at
+	// full dense-solve load, repeated for the window (#684).
+	KindHPLMxP: true,
 }
 
 // DrivesSustainedLoad reports whether this kind's runner holds the part under

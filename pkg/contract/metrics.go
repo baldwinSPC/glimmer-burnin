@@ -2828,6 +2828,69 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// hpl-mxp (#684). Rank 0 alone reports the solve — it is one collective
+	// answer about the whole grid — so every solve metric is Collective across
+	// ranks. Across the windows of a segmented soak the throughput floor takes
+	// Min and the residual takes Max: the worst solve describes the rack.
+	// Per-node power and temperature reuse powerDrawW, gpuTempC and
+	// meanTempUnderLoadC, which already combine Max across ranks, so a group
+	// result keeps the hottest tray and its readings name the rank.
+	"hplMxpGflops": {
+		Name: "hplMxpGflops", Unit: UnitGigaflops,
+		Description:  "the SLOWEST HPL-MxP solve in the window, in GFLOP/s as the benchmark itself scores it (2/3·N³ + 3/2·N² over wall time, iterative refinement included), for the whole grid of ranks. One number about the collective, so it is only comparable across runs with the same node count, N and grid",
+		Aggregation:  AggMin,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpPeakGflops": {
+		Name: "hplMxpPeakGflops", Unit: UnitGigaflops,
+		Description:  "the FASTEST solve in the window, published so the spread to hplMxpGflops can be read; as the best solve it is the figure a part that degrades under sustained load still satisfies, which is why it is evidence and not the gate",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpScaledResidual": {
+		Name: "hplMxpScaledResidual", Unit: UnitNone,
+		Description:  "the LARGEST scaled residual ||Ax-b||_oo/(eps·(||A||_oo·||x||_oo+||b||_oo)·N) of any solve in the window. The benchmark's own correctness check compares it against hplMxpResidualThreshold and the runner already exits 1 on a failure, so a gate here is only useful as a tighter bound than the benchmark's",
+		Aggregation:  AggMax,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpResidualThreshold": {
+		Name: "hplMxpResidualThreshold", Unit: UnitNone,
+		Description:  "the threshold the benchmark compared each scaled residual against (16.0 in the reference input); a configured input echoed back so the residual verdict can be audited, not a reading",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpResidualFailures": {
+		Name: "hplMxpResidualFailures", Unit: UnitNone,
+		Description:  "how many solves in the window the benchmark's own residual check FAILED. Any failure already exits 1, so this counts how often a faulty collective produced a wrong answer, not whether it did",
+		Aggregation:  AggSum,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"hplMxpSolves": {
+		Name: "hplMxpSolves", Unit: UnitNone,
+		Description:  "how many complete solves the window held; how much evidence the throughput and residual figures rest on, a property of N and the duration budget rather than of the hardware",
+		Aggregation:  AggSum,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpMatrixN": {
+		Name: "hplMxpMatrixN", Unit: UnitNone,
+		Description:  "the global matrix order N the solves ran at; an input, and the reason two runs' GFLOP/s are or are not comparable",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"hplMxpGridRanks": {
+		Name: "hplMxpGridRanks", Unit: UnitNone,
+		Description:  "P·Q, the number of MPI ranks (one per accelerator) the solve was distributed over; an input, echoed so a result says how big the collective was",
+		Aggregation:  AggLast,
+		Combination:  CombineCollective,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// cpu-bench (#542). The two FMA figures and the four STREAM figures are
 	// floors (Min): the worst window describes the part. On GB10 one
 	// Cortex-X925 core reads 15.6 GFLOP/s and STREAM about 130-145 GB/s.

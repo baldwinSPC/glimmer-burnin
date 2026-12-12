@@ -121,6 +121,7 @@ scarce resource, which is time on silicon.
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
+| `hpl-mxp` | Rack-level sustained mixed load: HPL-MxP solve + residual, per-node power/thermal | Node, Group | blocked (cuBLAS) | in tree | — | in tree, AMD only, unverified · [#684] |
 
 Beyond the kinds themselves, the matrix has axes: **variants** ([#155]) express
 one test across precisions, message sizes or duration classes; **baseline mode**
@@ -388,6 +389,7 @@ version, never a re-push.
 [#540]: https://github.com/baldwinSPC/glimmer-burnin/issues/540
 [#541]: https://github.com/baldwinSPC/glimmer-burnin/issues/541
 [#542]: https://github.com/baldwinSPC/glimmer-burnin/issues/542
+[#684]: https://github.com/baldwinSPC/glimmer-burnin/issues/684
 [#543]: https://github.com/baldwinSPC/glimmer-burnin/issues/543
 [#544]: https://github.com/baldwinSPC/glimmer-burnin/issues/544
 [#545]: https://github.com/baldwinSPC/glimmer-burnin/issues/545

@@ -163,6 +163,43 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       large GEMM, compare each result against the first, count differing
       elements) is common, and a method is not a copyrightable work.
 
+  runners/hpl-mxp-rocm — UNVERIFIED and UNPUBLISHED (#684). Built in CI;
+  never run on hardware; no tag. Each licence below was read from the
+  upstream's own LICENSE at the pinned commit, and the build re-asserts the
+  ones it fetches.
+    - rocHPL-MxP (a22a9870)          BSD-2-Clause: Copyright (c) 2021 RIKEN,
+      modifications (c) 2022-2023 Advanced Micro Devices. Built from source,
+      binary shipped with its LICENSE at /opt/rochplmxp/licenses. The build
+      also asserts the licence carries NO advertising clause.
+      Netlib HPL 2.3 and ROCm/rocHPL were evaluated and REJECTED: both carry
+      HPL's licence, whose clause 3 ("All advertising materials mentioning
+      features or use of this software must display the following
+      acknowledgement ...") makes it a four-clause BSD, not on the allow-list.
+    - UCX v1.18.0                    BSD-3-Clause. Built from source, shipped.
+    - Open MPI v5.0.7, with its bundled PMIx, PRRTE, hwloc and libevent.
+      Built from source, shipped with their LICENSE files at
+      /opt/ompi/licenses.
+      Open MPI, PMIx and PRRTE are BSD-3-Clause PLUS an extra paragraph
+      ("The copyright holders provide no reassurances that the source code
+      provided does not infringe any patent ...") — SPDX
+      BSD-3-Clause-Open-MPI — and Open MPI additionally carries MPICH-derived
+      code under the MPICH notice ("Permission is hereby granted to use,
+      reproduce, prepare derivative works, and to redistribute to others").
+      Both are permissive with no reciprocal obligation, but NEITHER EXACT
+      SPDX IDENTIFIER IS ON hack/licenses-allowed.txt. Every HPL-class
+      benchmark is an MPI program and there is no MPI implementation under
+      a listed identifier, so adding these is a policy decision that must be
+      taken BEFORE this image is published; this entry does not take it.
+    - rocBLAS (MIT), rocSOLVER (BSD-2-Clause, with LAPACK and MAGMA notices),
+      HIP runtime (MIT)              installed unmodified from AMD's apt
+      repository at the ROCm version the binary was compiled against.
+  There is NO NVIDIA image for the hpl-mxp kind: every HPL-MxP class
+  implementation computes through cuBLAS on NVIDIA hardware, and a runner
+  image may not redistribute it. NVIDIA's own HPL-MxP ships only in its
+  HPC-Benchmarks container under NVIDIA's licence and was not considered for
+  redistribution. OpenMxP (MIT) nominally has a CUDA path, but it is
+  abandoned upstream and does not build (runners/hpl-mxp-rocm/README.md).
+
 linux-rdma/perftest
   Copyright (c) 2005-2023 Mellanox Technologies Ltd. and contributors.
   Dual-licensed: GPL-2.0-only OR BSD-2-Clause (the "OpenIB.org BSD license").

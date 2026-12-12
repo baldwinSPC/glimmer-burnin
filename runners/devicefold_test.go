@@ -76,6 +76,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
 		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",
 		"nccl-rocm":         "the ROCm sibling of nccl; same reason",
+		"hpl-mxp-rocm":      "the collective over every allocated accelerator IS the measurement: one MPI rank per render node the pod was given, budget read from BURNIN_RESOURCE_LIMITS and refused (exit 3) when it differs from what is visible; the solve is one number for the whole grid, and the per-node power and temperature are already the worst device",
 		"gpudirect-rdma":    "a Pair kind: one endpoint per pod IS the measurement",
 		"ib-write-bw":       "no accelerator; RDMA verbs over the wire",
 		"fabric-soak":       "no accelerator; iterates ib_write_bw over the wire",
