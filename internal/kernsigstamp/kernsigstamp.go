@@ -27,10 +27,10 @@ const GoTarget = "runners/host-health/zz_kernsig.go"
 const HeaderName = "kernsig_table.h"
 
 // HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
-// the same six that carry kmsg_watch.h.
+// the same eight that carry kmsg_watch.h.
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
-	"power-swing-rocm/kmsg",
+	"power-swing-rocm/kmsg", "pcie-link-soak/kmsg", "pcie-link-soak-rocm/kmsg",
 }
 
 var goSev = map[kernsig.Severity]string{kernsig.Info: "sevInfo", kernsig.Warn: "sevWarn", kernsig.Fatal: "sevFatal"}

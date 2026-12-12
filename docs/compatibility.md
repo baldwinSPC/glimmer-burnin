@@ -141,6 +141,8 @@ whose field-id header is checked at build time. Regenerate with
 | memory-bw | 13.0.1 | - | - | - | - |
 | nccl-rocm | - | 7.14.0 | RCCL, as shipped in the ROCm image | - | - |
 | nccl | 12.9.1 | - | 2.27.7-1 | - | - |
+| pcie-link-soak-rocm | - | 7.2.3 | - | - | - |
+| pcie-link-soak | 13.0.1 | - | - | - | - |
 | power-swing-rocm | - | 7.2.3 | - | - | - |
 | power-swing | 13.0.1 | - | - | - | - |
 | thermal-soak-rocm | - | 7.2.3 | - | - | - |

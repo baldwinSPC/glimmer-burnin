@@ -251,6 +251,21 @@ const (
 	// cannot pass as a full-memory test.
 	KindVRAMPattern TestKind = "vram-pattern"
 
+	// KindPCIeLinkSoak is a Node-scope soak of each accelerator's HOST LINK
+	// (#942): it holds host-to-device and device-to-host copies on every
+	// allocated device for its window while reading the link's current speed
+	// and width against what both ends are capable of, and the AER counters at
+	// both ends, from sysfs — every reading taken while a copy is in flight.
+	//
+	// PCIe faults (a link retraining down, a correctable-AER storm, an
+	// uncorrectable error) often appear only after sustained traffic and heat,
+	// and memory-bw measures the link once while host-health reads the
+	// counters once. The runner fails a confirmed downgrade, an uncorrectable
+	// AER error, a corrupted copy or a fatal kernel-log line on a device under
+	// test; it reports pcieBandwidthMinGBs (gate a floor calibrated per
+	// platform) and pcieAerCorrectablePerHour (gate a ceiling).
+	KindPCIeLinkSoak TestKind = "pcie-link-soak"
+
 	// KindGemmSweep is a Node-scope GEMM across PRECISIONS, one execution per
 	// precision, selected by the `precision` variant axis.
 	//
@@ -372,6 +387,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryStress,
 	KindMemoryRetention,
 	KindVRAMPattern,
+	KindPCIeLinkSoak,
 	KindCPUBench,
 	KindRedfishOOB,
 	KindNodeCycle,
@@ -471,6 +487,11 @@ var sustainedLoadKinds = map[TestKind]bool{
 	// real heat; the retention pause is a few seconds of a round, not the
 	// shape of the run.
 	KindVRAMPattern: true,
+
+	// Copies at full link rate on every device for its whole window, which is
+	// real heat in the copy engines, the host bridge and any switch between —
+	// the heat the kind exists to find link faults under.
+	KindPCIeLinkSoak: true,
 
 	// Every allowed core under FMA and then STREAM load for most of its window:
 	// the CPU package gets hot, which is what a node-local watchdog must read as

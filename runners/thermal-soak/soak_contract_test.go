@@ -42,6 +42,8 @@ const (
 	thermalSoakRocmDir = "../thermal-soak-rocm"
 	gpuBurnRocmDir     = "../gpu-burn-rocm"
 	powerSwingRocmDir  = "../power-swing-rocm"
+	pcieLinkDir        = "../pcie-link-soak"
+	pcieLinkRocmDir    = "../pcie-link-soak-rocm"
 )
 
 // sharedSources are byte-identical in both runner directories. They are copies
@@ -117,6 +119,9 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"thermal-soak-rocm": thermalSoakRocmDir,
 		"gpu-burn-rocm":     gpuBurnRocmDir,
 		"power-swing-rocm":  powerSwingRocmDir,
+		// Not soak engines, but the same window-scoped kernel-log watch (#942).
+		"pcie-link-soak":      pcieLinkDir,
+		"pcie-link-soak-rocm": pcieLinkRocmDir,
 	}
 	const canonical = "thermal-soak"
 	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
