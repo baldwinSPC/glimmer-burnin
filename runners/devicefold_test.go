@@ -84,6 +84,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"vram-pattern-rocm":   true,
 		"pcie-link-soak":      true,
 		"pcie-link-soak-rocm": true,
+		"gpudirect-storage":   true,
 	}
 
 	exempt := map[string]string{

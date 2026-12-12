@@ -53,6 +53,7 @@ cover.out
 /vram-pattern-rocm
 /pcie-link-soak
 /pcie-link-soak-rocm
+/gpudirect-storage
 /cpu-bench
 /cpu-soak
 /disk-soak

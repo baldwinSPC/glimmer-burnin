@@ -55,6 +55,7 @@ const (
 	KindNodeCycle        = contract.KindNodeCycle
 	KindVRAMPattern      = contract.KindVRAMPattern
 	KindPCIeLinkSoak     = contract.KindPCIeLinkSoak
+	KindGPUDirectStorage = contract.KindGPUDirectStorage
 	KindFabricSoak       = contract.KindFabricSoak
 	KindFabricBW         = contract.KindFabricBW
 	KindGemmSweep        = contract.KindGemmSweep

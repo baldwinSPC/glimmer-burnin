@@ -325,6 +325,9 @@ var attributionSubjects = map[TestKind]string{
 	KindComputeSmoke: "nonfiniteCount",
 	KindVRAMPattern:  "vramCoveragePct",
 	KindPCIeLinkSoak: "pcieBandwidthMinGBs",
+	// The slowest device's read path is the worst device: a degraded PCIe
+	// path between one GPU and the storage shows there first.
+	KindGPUDirectStorage: "gdsReadBandwidthGBs",
 }
 
 // AttributionSubject returns the metric a kind's Attribution-aggregated names
@@ -1508,6 +1511,133 @@ var registry = map[string]Metric{
 	"pcieUpstreamPort": {
 		Name: "pcieUpstreamPort", Unit: UnitNone,
 		Description:  "PCI address of the root port or switch downstream port at the other end of device 0's link",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
+	// --- gpudirect-storage (#944) ----------------------------------------------
+	//
+	// Every figure is over COMPLETE passes only and is folded across devices to
+	// the worst. The runner wrote every word of each file itself and verified it
+	// twice — on the GPU after the cuFile read, and on the host with an
+	// independent O_DIRECT read — so a wrong word is corruption on the direct
+	// path, Acceptance with no calibration. There is no bandwidth floor to
+	// recommend: like disk-io, it depends on the drive, filesystem and topology,
+	// and is pinned from a measured fleet baseline, never a datasheet.
+	"gdsWriteBandwidthGBs": {
+		Name: "gdsWriteBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "slowest complete pass's GPU-memory-to-NVMe write bandwidth through GPUDirect Storage, including the fdatasync that makes it durable, on the slowest device",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadBandwidthGBs": {
+		Name: "gdsReadBandwidthGBs", Unit: UnitGigabytesPerSecond,
+		Description:  "slowest complete pass's NVMe-to-GPU-memory read bandwidth through GPUDirect Storage, on the slowest device; the verify time is excluded",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsWriteLatencyUs": {
+		Name: "gdsWriteLatencyUs", Unit: UnitMicroseconds,
+		Description:  "mean latency of one cuFileWrite of GDS_IO_KB, on the device with the worst mean",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsWriteP99LatencyUs": {
+		Name: "gdsWriteP99LatencyUs", Unit: UnitMicroseconds,
+		Description:  "99th-percentile latency of one cuFileWrite of GDS_IO_KB, on the device with the worst tail",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadLatencyUs": {
+		Name: "gdsReadLatencyUs", Unit: UnitMicroseconds,
+		Description:  "mean latency of one cuFileRead of GDS_IO_KB, on the device with the worst mean",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsReadP99LatencyUs": {
+		Name: "gdsReadP99LatencyUs", Unit: UnitMicroseconds,
+		Description:  "99th-percentile latency of one cuFileRead of GDS_IO_KB, on the device with the worst tail",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsMiscompares": {
+		Name: "gdsMiscompares", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of 32-bit words that read back wrong into GPU memory through cuFile, over every pass and device",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsHostMiscompares": {
+		Name: "gdsHostMiscompares", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of 32-bit words wrong in the file as read back by the HOST with O_DIRECT, bypassing cuFile — the end-to-end check that the bytes reached storage in the right place; wrong here and clean in gdsMiscompares means storage or the write path, the reverse means the read DMA",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsIoErrors": {
+		Name: "gdsIoErrors", Unit: UnitNone,
+		FaultCounter: true,
+		Description:  "count of EIO results from cuFile transfers and fdatasync, totalled over every device including one whose pass the error ended; a zero is a measurement",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"gdsVerifiedGB": {
+		Name: "gdsVerifiedGB", Unit: UnitGigabytes,
+		Description:  "data written, read back and verified through GPUDirect Storage, summed over passes and devices, in decimal gigabytes",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsPasses": {
+		Name: "gdsPasses", Unit: UnitNone,
+		Description:  "complete write-read-verify passes on the device that finished fewest — context for the counts; the first pass always completes",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// LABELS: a backend list, versions, a device index, a hex offset and a
+	// side. A gate on any of them compares a word or a position as a magnitude.
+	"gdsBackends": {
+		Name: "gdsBackends", Unit: UnitNone,
+		Description:  "the direct-path backends the host's cuFile driver reports (nvme, nvmeof, nvme-p2pdma)",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsNvfsVersion": {
+		Name: "gdsNvfsVersion", Unit: UnitNone,
+		Description:  "major.minor of the GPUDirect Storage kernel driver as the host's cuFile reports it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cufileVersion": {
+		Name: "cufileVersion", Unit: UnitNone,
+		Description:  "the host libcufile's version number (cuFileGetVersion) — omitted where the library is too old to report it",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultDevice": {
+		Name: "gdsFirstFaultDevice", Unit: UnitNone,
+		Description:  "index of the lowest-numbered device whose file read back a wrong word — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultOffset": {
+		Name: "gdsFirstFaultOffset", Unit: UnitNone,
+		Description:  "byte offset (hex) of the first wrong word in that device's file — omitted on a clean run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gdsFirstFaultSide": {
+		Name: "gdsFirstFaultSide", Unit: UnitNone,
+		Description:  "which check found the first wrong word: gpu (the cuFile read back into GPU memory) or host (the independent O_DIRECT read) — omitted on a clean run",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

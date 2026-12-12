@@ -128,10 +128,10 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Fifteen more built-in kinds have a runner in the tree but **no published image**, so
+Sixteen more built-in kinds have a runner in the tree but **no published image**, so
 a test of that kind must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
-`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern`, `pcie-link-soak` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
+`cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern`, `pcie-link-soak`, `gpudirect-storage` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
 [roadmap](docs/roadmap.md#the-test-matrix).
 

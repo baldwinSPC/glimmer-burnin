@@ -310,6 +310,14 @@ var aliases = map[string]map[string]string{
 		"xid_fatal_count":        "xidFatalEvents",
 	},
 
+	// #944. "gbs" folds to "Gbs" and "gb" to "Gb", not the registered "GBs"
+	// and "GB" suffixes.
+	"gpudirect-storage": {
+		"gds_write_bandwidth_gbs": "gdsWriteBandwidthGBs",
+		"gds_read_bandwidth_gbs":  "gdsReadBandwidthGBs",
+		"gds_verified_gb":         "gdsVerifiedGB",
+	},
+
 	"gpu-burn": {
 		// gpu_burn calls a mismatched result an "error"; ours is the more
 		// specific word, and keeping it distinct from eccErrors matters — a

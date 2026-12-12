@@ -50,6 +50,7 @@ on:
           - memory-retention
           - vram-pattern
           - pcie-link-soak
+          - gpudirect-storage
           - cpu-bench
           - cpu-soak
           - disk-soak

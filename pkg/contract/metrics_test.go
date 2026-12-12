@@ -368,6 +368,24 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"soakIterations":             {UnitNone, ThresholdUseEvidence},
 		"soakServerRestarts":         {UnitNone, ThresholdUseEvidence},
 		"acceleratorCount":           {UnitNone, ThresholdUseAcceptance},
+		// gpudirect-storage (#944)
+		"gdsWriteBandwidthGBs": {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"gdsReadBandwidthGBs":  {UnitGigabytesPerSecond, ThresholdUseAcceptance},
+		"gdsWriteLatencyUs":    {UnitMicroseconds, ThresholdUseAcceptance},
+		"gdsWriteP99LatencyUs": {UnitMicroseconds, ThresholdUseAcceptance},
+		"gdsReadLatencyUs":     {UnitMicroseconds, ThresholdUseAcceptance},
+		"gdsReadP99LatencyUs":  {UnitMicroseconds, ThresholdUseAcceptance},
+		"gdsMiscompares":       {UnitNone, ThresholdUseAcceptance},
+		"gdsHostMiscompares":   {UnitNone, ThresholdUseAcceptance},
+		"gdsIoErrors":          {UnitNone, ThresholdUseAcceptance},
+		"gdsVerifiedGB":        {UnitGigabytes, ThresholdUseEvidence},
+		"gdsPasses":            {UnitNone, ThresholdUseEvidence},
+		"gdsBackends":          {UnitNone, ThresholdUseEvidence},
+		"gdsNvfsVersion":       {UnitNone, ThresholdUseEvidence},
+		"cufileVersion":        {UnitNone, ThresholdUseEvidence},
+		"gdsFirstFaultDevice":  {UnitNone, ThresholdUseEvidence},
+		"gdsFirstFaultOffset":  {UnitNone, ThresholdUseEvidence},
+		"gdsFirstFaultSide":    {UnitNone, ThresholdUseEvidence},
 		// Multi-device iteration (docs/dev/multi-device.md). deviceCount is
 		// the one a fleet gates; the spreads are ceilings gated
 		// RequiredIfMeasurable; the rest is attribution and context.

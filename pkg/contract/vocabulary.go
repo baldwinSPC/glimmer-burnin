@@ -289,6 +289,18 @@ const (
 	// test; it reports pcieBandwidthMinGBs (gate a floor calibrated per
 	// platform) and pcieAerCorrectablePerHour (gate a ceiling).
 	KindPCIeLinkSoak TestKind = "pcie-link-soak"
+	// KindGPUDirectStorage is a Node-scope GPUDirect Storage soak (#944): it
+	// writes a file from GPU memory to an NVMe (local or NVMe-oF) filesystem
+	// and reads it back into GPU memory through cuFile, verifies every word
+	// both on the device and with an independent host O_DIRECT read, and
+	// reports each device's minimum bandwidth, latency and errors.
+	//
+	// It REFUSES (Error) when the direct path is unavailable — cuFile's
+	// compatibility mode bounces through host memory, measures a memcpy, and
+	// would certify a path that is not there. cuFile is an NVIDIA
+	// redistributable, so the image ships none: the runner loads the HOST's
+	// libcufile from a hostPaths mount (runners/gpudirect-storage/README.md).
+	KindGPUDirectStorage TestKind = "gpudirect-storage"
 
 	// KindGemmSweep is a Node-scope GEMM across PRECISIONS, one execution per
 	// precision, selected by the `precision` variant axis.
@@ -460,6 +472,7 @@ var BuiltInKinds = []TestKind{
 	KindMemoryRetention,
 	KindVRAMPattern,
 	KindPCIeLinkSoak,
+	KindGPUDirectStorage,
 	KindCPUBench,
 	KindCPUSoak,
 	KindDiskSoak,

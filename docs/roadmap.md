@@ -121,6 +121,7 @@ scarce resource, which is time on silicon.
 | `fabric-soak` | Iterated RDMA writes over hours | Pair | in tree | in tree | in tree | in tree (vendor-free) · verify [#283] |
 | `fabric-bw` | libfabric bandwidth and latency over any provider, plus sysfs link state | Pair | in tree | in tree | in tree | in tree (vendor-free), not yet run on hardware · [#685] |
 | `tcp-baseline` | Plain TCP throughput and retransmits | Pair | shipped | shipped | shipped | shipped (vendor-free) · #237 partial (see issue) |
+| `gpudirect-storage` | NVMe↔GPU memory through GPUDirect Storage, verified end to end; refuses without the direct path | Node | in tree (host libcufile) | later (hipFile) | — | in tree, not hardware-verified · [#944] |
 | `disk-io` | Storage throughput and latency (direct I/O) | Node | shipped | shipped | shipped | shipped (vendor-free) · #242 partial (see issue) |
 | `fingerprint-probe` | What the hardware says about itself | Node | in tree | in tree | in tree | in tree (vendor-free) · verify [#354] |
 | `cpu-bench` | Host CPU FMA and STREAM memory bandwidth | Node | in tree | in tree | in tree | in tree (vendor-free), verified arm64 on GB10 · [#542] |
@@ -346,6 +347,7 @@ version, never a re-push.
 [#680]: https://github.com/baldwinSPC/glimmer-burnin/issues/680
 [#649]: https://github.com/baldwinSPC/glimmer-burnin/issues/649
 [#942]: https://github.com/baldwinSPC/glimmer-burnin/issues/942
+[#944]: https://github.com/baldwinSPC/glimmer-burnin/issues/944
 [#118]: https://github.com/baldwinSPC/glimmer-burnin/issues/118
 [#139]: https://github.com/baldwinSPC/glimmer-burnin/issues/139
 [#140]: https://github.com/baldwinSPC/glimmer-burnin/issues/140

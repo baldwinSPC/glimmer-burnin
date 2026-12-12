@@ -43,6 +43,7 @@ func TestDrivesSustainedLoad(t *testing.T) {
 		{contract.KindGemmSweep, false, "one execution per precision; a correctness and throughput measurement, not a held load"},
 		{contract.KindDiskIO, false, "storage throughput and latency; it does not hold the accelerator or the CPU package"},
 		{contract.KindDiskSoak, false, "holds the DRIVE under load; the declaration serves a watchdog judging the accelerator and the CPU package, which it does not heat"},
+		{contract.KindGPUDirectStorage, false, "storage-to-GPU DMA and a fill/compare per pass; it does not hold the accelerator's compute or the CPU package"},
 		{contract.KindNCCL, false, "a collective bandwidth measurement over the fabric"},
 		{contract.KindIBWriteBW, false, "answers whether the link works right now; fabric-soak is the one that iterates"},
 		{contract.KindFabricBW, false, "the same right-now link question as ib-write-bw, asked through libfabric over any provider"},
@@ -75,18 +76,19 @@ func TestEveryKindDeclaresWhetherItHoldsLoad(t *testing.T) {
 		contract.KindGemmSweep: true, contract.KindDiskIO: true,
 		contract.KindNCCL: true, contract.KindIBWriteBW: true,
 		contract.KindGPUDirect: true, contract.KindTCPBaseline: true,
-		contract.KindMemoryRetention: true,
-		contract.KindVRAMPattern:     true,
-		contract.KindPCIeLinkSoak:    true,
-		contract.KindXPUDiag:         true,
-		contract.KindRVSDiag:         true,
-		contract.KindCPUBench:        true,
-		contract.KindCPUSoak:         true,
-		contract.KindDiskSoak:        true,
-		contract.KindHPLMxP:          true,
-		contract.KindFabricBW:        true,
-		contract.KindRedfishOOB:      true,
-		contract.KindNodeCycle:       true,
+		contract.KindMemoryRetention:  true,
+		contract.KindVRAMPattern:      true,
+		contract.KindPCIeLinkSoak:     true,
+		contract.KindXPUDiag:          true,
+		contract.KindRVSDiag:          true,
+		contract.KindCPUBench:         true,
+		contract.KindCPUSoak:          true,
+		contract.KindDiskSoak:         true,
+		contract.KindHPLMxP:           true,
+		contract.KindFabricBW:         true,
+		contract.KindRedfishOOB:       true,
+		contract.KindNodeCycle:        true,
+		contract.KindGPUDirectStorage: true,
 	}
 	for _, k := range contract.BuiltInKinds {
 		if !classified[k] {
@@ -141,6 +143,9 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		// planner's implicit elapsedS floor could not hold a segment to it;
 		// segmenting it is a later decision, as for vram-pattern.
 		contract.KindPCIeLinkSoak: false,
+		// Not a held load (see TestDrivesSustainedLoad), and its passes have no
+		// elapsed-window report yet; segmenting it is a later decision.
+		contract.KindGPUDirectStorage: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]
