@@ -355,8 +355,9 @@ spec:
 # RequiredIfMeasurable; use Required on a fleet where every node has per-DIMM
 # EDAC. On a node with no EDAC controller at all it is omitted (an empty EDAC
 # directory cannot tell non-ECC RAM from a driver that is not loaded), so this
-# gate fails closed there: load the EDAC driver, or drop the gate for such
-# nodes. dimmCorrectedPerHour (worst DIMM's corrected errors per
+# gate fails closed there, on purpose: a node with no EDAC driver cannot show
+# that its DIMMs are healthy. Load the EDAC driver, or give non-ECC hosts a
+# profile without this gate. dimmCorrectedPerHour (worst DIMM's corrected errors per
 # hour) takes a LessThanOrEqual ceiling, but the number has to come from your
 # own fleet's baseline, so none is set here.
 apiVersion: burnin.glimmer.ai/v1alpha1
