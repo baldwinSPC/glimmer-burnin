@@ -4,11 +4,12 @@
 // Package kernsig is the single table of kernel-log signatures: what a line in
 // the kernel log means, how bad it is, and which PCI device it is about.
 //
-// It is the source of truth for two consumers that cannot import it at run
-// time. runners/host-health (Go) and the soak family's kmsg/kmsg_watch.h (C++)
-// are built from a copy of this table written by `go run ./hack/kernsigstamp`
-// and held byte-identical to it by a test in internal/kernsigstamp. Edit the
-// table here, regenerate, commit the output.
+// It is the source of truth for consumers that cannot import it at run time.
+// runners/host-health (Go), the soak family's kmsg/kmsg_watch.h (C++) and
+// cpu-bench's host machine-check count (kmsg/machine_check_table.h) are built
+// from copies of this table written by `go run ./hack/kernsigstamp` and held
+// byte-identical to it by a test in internal/kernsigstamp. Edit the table here,
+// regenerate, commit the output.
 //
 // Patterns are written in the subset RE2 (Go) and ECMAScript (C++ std::regex)
 // both accept: no inline flags, no lookaround, only (?:...) groups, \d \S \b.
@@ -131,4 +132,53 @@ var AMDGPUs = []AMDGPU{
 		`amdkfd/kfd_process.c kfd_process_evict_queues(), kfd_process_restore_queues(), evict_process_worker(), restore_process_helper(), kfd_resume_all_processes(): "Failed to evict process queues\n", "Failed to restore process queues\n", "Failed to evict queues of process pid %d\n", "Failed to restore queues of process pid %d\n", "Restore process pid %d failed during resume\n"`},
 	{"gpu_page_fault", Info, `page fault \(src_id:\d+ ring:\d+ vmid:\d+ pasid:\d+\)`, "amdgpu",
 		`gmc_v9_0.c: "[%s] %s page fault (src_id:%u ring:%u vmid:%u pasid:%u)\n"`},
+}
+
+// MachineCheck is one row of the host machine-check table: a line saying the
+// CPU, its caches or its memory controller reported a hardware error. Warn is
+// a CORRECTED error (the hardware fixed it and said so); Fatal is an
+// UNCORRECTED one. Info is not used here: every row is an error the hardware
+// itself reported.
+type MachineCheck struct {
+	Class    string
+	Severity Severity
+	Pattern  string
+	// Requires is a substring the line must contain before the pattern is
+	// tried, as AMDGPU.Requires.
+	Requires string
+	Source   string
+}
+
+// MachineChecks is ORDERED, first match wins, like AMDGPUs: the uncorrected
+// rows precede the wider corrected row for the same line shape.
+//
+// The x86 bank record carries MCi_STATUS as sixteen lower-case hex digits. Bit
+// 61 is UC (uncorrected), so the FIRST digit holds bits 63..60 (VAL, OVER, UC,
+// EN) and UC is set exactly when that digit is one of 2 3 6 7 a b e f. A record
+// with " Exception" was raised as #MC (MCG_STATUS.MCIP), which is uncorrected
+// whatever its status says.
+//
+// These count LINES, not events: one corrected x86 event can print a bank
+// record and an "events logged" line, and a firmware-first platform can report
+// the same memory error through GHES and through EDAC. That inflates a
+// corrected count; it never hides one.
+var MachineChecks = []MachineCheck{
+	{"mce_exception", Fatal, `Machine Check Exception: [0-9a-f]+ Bank \d+: [0-9a-f]{16}`, "Hardware Error",
+		`arch/x86/kernel/cpu/mce/core.c __print_mce(): HW_ERR "CPU %d: Machine Check%s: %Lx Bank %d: %016Lx\n", "%s" is " Exception" when MCG_STATUS.MCIP is set`},
+	{"mce_uncorrected", Fatal, `Machine Check: [0-9a-f]+ Bank \d+: [2367abef][0-9a-f]{15}`, "Hardware Error",
+		`arch/x86/kernel/cpu/mce/core.c __print_mce(): as mce_exception, MCi_STATUS bit 61 (UC) set`},
+	{"mce_corrected", Warn, `Machine Check: [0-9a-f]+ Bank \d+: [0-9a-f]{16}`, "Hardware Error",
+		`arch/x86/kernel/cpu/mce/core.c __print_mce(): as mce_exception, UC clear`},
+	{"mce_events_logged", Warn, `Machine check events logged`, "Hardware Error",
+		`arch/x86/kernel/cpu/mce/core.c mce_notify_irq(): HW_ERR "Machine check events logged\n"`},
+	{"ghes_uncorrected", Fatal, `\[Hardware Error\]: event severity: (?:recoverable|fatal)\b`, "event severity",
+		`drivers/firmware/efi/cper.c cper_estatus_print(): "%s""event severity: %s\n", cper_severity_str(): "recoverable", "fatal"`},
+	{"ghes_corrected", Warn, `\[Hardware Error\]: event severity: corrected\b`, "event severity",
+		`drivers/firmware/efi/cper.c cper_estatus_print(): as ghes_uncorrected, "corrected"`},
+	{"edac_uncorrected", Fatal, `EDAC MC\d+: \d+ UE `, "EDAC",
+		`drivers/edac/edac_mc.c edac_ue_error(): edac_mc_printk(mci, KERN_EMERG, "%d UE %s%son %s (...)\n"), prefix "EDAC MC%d: "`},
+	{"edac_corrected", Warn, `EDAC MC\d+: \d+ CE `, "EDAC",
+		`drivers/edac/edac_mc.c edac_ce_error(): edac_mc_printk(mci, KERN_WARNING, "%d CE %s%son %s (...)\n"), prefix "EDAC MC%d: "`},
+	{"memory_failure", Fatal, `Memory failure: 0x[0-9a-f]+: `, "Memory failure",
+		`mm/memory-failure.c action_result(): pr_err("%#lx: recovery action for %s: %s\n"), pr_fmt "Memory failure: "`},
 }
