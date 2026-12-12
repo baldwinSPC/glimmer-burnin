@@ -23,6 +23,256 @@ import (
 var conformanceMatrix = map[string]conformance{
 	// ---------------------------------------------------------------- Go ---
 
+	"cpu-soak": {
+		// cpuSoakWorkers is NOT a measurand: it is the affinity mask's size,
+		// printed before the soak starts.
+		measurands: []string{"miscompares", "cpuSoakThroughputFloorPct", "cpuSoakWindows", "elapsedS"},
+		exec: []execCase{
+			{
+				id: caseSIGTERM, name: "SIGTERM mid-soak",
+				env:    map[string]string{"BURNIN_DURATION_SECONDS": "30", "CPU_SOAK_WINDOW_SECONDS": "1"},
+				during: signalAfter(1500*time.Millisecond, sigterm),
+				want:   runner.VerdictError,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseFaultMidWindow: {"cpu-soak/kernel_test.go:TestSoakCatchesACoreThatGoesWrong"},
+			caseTimeout:        {"cpu-soak/kernel_test.go:TestSoakTimesCompleteWindowsAndCountsWork"},
+		},
+		notApplicable: map[caseID]string{
+			caseNoDevice:          "every node has a CPU; an empty affinity mask is an Error, never a skip",
+			caseFewerDevices:      "one worker per CPU in the pod's affinity mask; there is no device budget",
+			caseTelemetryMissing:  "reads no telemetry; its own kernel's answers and timings are the measurement",
+			caseCounterUnreadable: "reads no counters; miscompares are counted in-process",
+			caseToolNotFound:      "drives no external tool; the kernel is in-process",
+			caseTruncatedOutput:   "parses no tool output",
+		},
+	},
+
+	"disk-soak": {
+		measurands: []string{"diskSoakWriteFloorMBs", "diskSoakReadFloorMBs", "diskSoakPasses", "ioErrors",
+			"diskSoakVerifyErrors"},
+		exec: []execCase{
+			{
+				id: caseNoDevice, name: "no declared path to soak",
+				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
+				want:   runner.VerdictSkip,
+				marker: `^DISK_SOAK_SKIP: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseCounterUnreadable: {"disk-soak/passes_test.go:TestSoakRefusesAFileItDidNotCreate"},
+			caseFaultMidWindow:    {"disk-soak/passes_test.go:TestSoakCatchesStaleAndCorruptBlocks"},
+			caseTruncatedOutput:   {"disk-soak/passes_test.go:TestACutPassIsNotCounted"},
+			caseTimeout:           {"disk-soak/passes_test.go:TestSoakRunsCompletePassesUntilTheDeadline"},
+		},
+		notApplicable: map[caseID]string{
+			caseFewerDevices:     "soaks one declared path, not a set of devices",
+			caseTelemetryMissing: "reads no telemetry; its own I/O is the measurement",
+			caseToolNotFound:     "drives no external tool",
+		},
+		gaps: map[caseID]string{
+			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
+				"no SIGTERM handling exists to test",
+		},
+	},
+
+	"fabric-bw": {
+		measurands: []string{"fabric_bandwidth_gbps", "fabric_latency_us"},
+		exec: []execCase{
+			{
+				id: caseNoDevice, name: "not half of a Pair",
+				env:    map[string]string{"BURNIN_DURATION_SECONDS": "10"},
+				want:   runner.VerdictSkip,
+				marker: `^FABRIC_BW_SKIP: `,
+			},
+			{
+				// fi_getinfo's ENODATA: libfabric found no provider on this
+				// node. That is an Error (the link is unjudged), not a Skip.
+				id: caseNoDevice, name: "fi_info finds no provider",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10"},
+				setup: func(t *testing.T, c *caseDirs) {
+					c.script(t, "fi_info", `/bin/echo "fi_getinfo: -61 (No data available)"`+"\nexit 1")
+				},
+				want:   runner.VerdictError,
+				marker: `^FABRIC_BW_ERROR: `,
+			},
+			{
+				id: caseToolNotFound, name: "fi_info not on PATH",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10"},
+				want:   runner.VerdictError,
+				marker: `^FABRIC_BW_ERROR: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseTelemetryMissing: {"fabric-bw/linkstate_test.go:TestDomainLinkWithNothingUnderSysfs"},
+			caseCounterUnreadable: {
+				"fabric-bw/linkstate_test.go:TestUnknownNetdevSpeedIsNotAZero",
+				"fabric-bw/metricnames_test.go:TestNoLinkReadingEmitsOnlyTheProvider",
+			},
+			caseTruncatedOutput: {
+				"fabric-bw/fabtests_test.go:TestParsePerfMRRefusesTheHumanTable",
+				"fabric-bw/fabtests_test.go:TestParseFiInfoDistinguishesNoDataFromNoOutput",
+			},
+		},
+		notApplicable: map[caseID]string{
+			caseFewerDevices: "tests the one fabric domain fi_info resolves; there is no device budget",
+		},
+		gaps: map[caseID]string{
+			caseFaultMidWindow: "fabtests is first exec'd after a provider and a peer are found; " + needsDeviceSimulation,
+			caseTimeout:        needsDeviceSimulation,
+			caseSIGTERM:        "the measurement window opens only with a provider and a live peer; " + needsDeviceSimulation,
+		},
+	},
+
+	"hpl-mxp": {
+		measurands: []string{"hplMxpGflops", "hplMxpPeakGflops", "hplMxpScaledResidual", "hplMxpResidualFailures",
+			"hplMxpSolves", "hplMxpRefinementSteps"},
+		exec: []execCase{
+			{
+				// The device probe is the solver binary at a fixed image path;
+				// without it nothing can say which accelerators are ours.
+				id: caseToolNotFound, name: "no solver binary to probe devices",
+				env:           map[string]string{"BURNIN_DURATION_SECONDS": "10"},
+				requireAbsent: []string{"/opt/hpl-mxp/bin/hpl-mxp-solver"},
+				want:          runner.VerdictError,
+				marker:        `^HPL_MXP_ERROR: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseNoDevice:        {"hpl-mxp/solver_test.go:TestParseProbe"},
+			caseFewerDevices:    {"hpl-mxp/solver_test.go:TestParseProbeExpectedAcceleratorMissing"},
+			caseFaultMidWindow:  {"hpl-mxp/metricnames_test.go:TestAFailedResidualReachesTheOperatorAsAFail"},
+			caseTruncatedOutput: {"hpl-mxp/metricnames_test.go:TestASolverErrorReachesTheOperatorAsAnError"},
+			caseTimeout: {
+				"hpl-mxp/control_test.go:TestGatherWorkersNamesTheMissingRank",
+				"hpl-mxp/control_test.go:TestAWorkerThatLosesRankZeroErrors",
+			},
+		},
+		gaps: map[caseID]string{
+			caseTelemetryMissing:  "power and temperature come from NVML inside the solver binary; " + needsDeviceSimulation,
+			caseCounterUnreadable: needsDeviceSimulation,
+			caseSIGTERM:           "the solve window opens only after the solver finds a GPU; " + needsDeviceSimulation,
+		},
+	},
+
+	"hpl-mxp-rocm": {
+		measurands: []string{"hplMxpGflops", "hplMxpPeakGflops", "hplMxpScaledResidual", "hplMxpResidualFailures",
+			"hplMxpSolves", "powerDrawW", "gpuTempC", "meanTempUnderLoadC"},
+		exec: []execCase{
+			{
+				id: caseNoDevice, name: "no render node",
+				env:           map[string]string{"BURNIN_DURATION_SECONDS": "10"},
+				requireAbsent: []string{"/dev/dri/renderD*"},
+				want:          runner.VerdictError,
+				marker:        `^HPL_MXP_ERROR: `,
+			},
+			{
+				// Asked before "no render node": a node known to carry cards
+				// the pod cannot see is a Fail of the node, not an Error.
+				id: caseFewerDevices, name: "node known to carry accelerators, none visible",
+				env:           map[string]string{"BURNIN_DURATION_SECONDS": "10", "BURNIN_EXPECTED_ACCELERATORS": "8"},
+				requireAbsent: []string{"/dev/dri/renderD*"},
+				want:          runner.VerdictFail,
+				marker:        `^HPL_MXP_FAIL: ExpectedHardwareAbsent`,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseFewerDevices: {
+				"hpl-mxp-rocm/solve_test.go:TestParseBudget",
+				"hpl-mxp-rocm/solve_test.go:TestExpectedAcceleratorsAreCheckedBeforeTheVisibleCountErrors",
+			},
+			caseCounterUnreadable: {"hpl-mxp-rocm/ras_test.go:TestRASWindowThatNeverOpensIsAnError"},
+			caseFaultMidWindow: {
+				"hpl-mxp-rocm/solve_test.go:TestAFailedResidualIsAFailEvenAfterACleanOrDirtyExit",
+				"hpl-mxp-rocm/ras_test.go:TestRASWindowRelaysDeltasAndJudges",
+			},
+			caseTruncatedOutput: {"hpl-mxp-rocm/solve_test.go:TestNothingButAResidualDecidesAVerdict"},
+			caseTimeout: {
+				"hpl-mxp-rocm/control_test.go:TestGatherWorkersNamesTheMissingRank",
+				"hpl-mxp-rocm/control_test.go:TestAWorkerThatLosesRankZeroErrors",
+			},
+		},
+		gaps: map[caseID]string{
+			caseTelemetryMissing: "the hwmon watcher reads /sys/class/drm with no override; " + needsDeviceSimulation,
+			caseToolNotFound:     "mpirun and rochplmxp are first exec'd after a render node is found; " + needsDeviceSimulation,
+			caseSIGTERM:          "the solve window opens only with an accelerator; " + needsDeviceSimulation,
+		},
+	},
+
+	"node-cycle": {
+		measurands: []string{"linkFlapsCompleted", "linkFlapFailures", "linkRetrainMaxS", "linkRetrainMeanS",
+			"linkErrorsDelta"},
+		exec: []execCase{
+			{
+				// Refused before any link is touched: a refusal judges
+				// nothing about the hardware, so it is exit 3, never a skip.
+				id: caseNoDevice, name: "link-flap on an interface that does not exist",
+				env: map[string]string{"BURNIN_CYCLE_ACTION": "link-flap", "BURNIN_CYCLE_INTERFACE": "burninabsent0",
+					"BURNIN_CYCLE_PROTECTED_IPS": "192.0.2.1"},
+				want:   runner.VerdictError,
+				marker: `^NODE_CYCLE_ERROR: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseFewerDevices:    {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
+			caseTruncatedOutput: {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
+			caseFaultMidWindow:  {"node-cycle/main_test.go:TestLinkFlapThatDoesNotRetrainFails"},
+			caseTimeout:         {"node-cycle/main_test.go:TestLinkFlapThatDoesNotRetrainFails"},
+		},
+		notApplicable: map[caseID]string{
+			caseTelemetryMissing: "reads no telemetry; power-cycle and reboot report nothing from the node, " +
+				"and link-flap reads only the interface's own state",
+			caseToolNotFound: "drives no external tool: Redfish over HTTPS, a signal to PID 1, and the " +
+				"SIOCSIFFLAGS ioctl made directly",
+		},
+		gaps: map[caseID]string{
+			caseCounterUnreadable: "linkErrorsDelta is omitted when the interface's error counters cannot be read, " +
+				"but no test drives an unreadable counter; follow-up",
+			caseSIGTERM: "no SIGTERM handling; a link-flap window needs CAP_NET_ADMIN on a real non-management " +
+				"interface to reach",
+		},
+	},
+
+	"redfish-oob": {
+		measurands: []string{"inletTempMaxC", "coolantFlowMinLpm", "leakDetectorsTriggered", "psuUnhealthy",
+			"sensorsCritical", "selCriticalNew"},
+		exec: []execCase{
+			{
+				id: caseNoDevice, name: "no BMC endpoint configured",
+				env:    map[string]string{"BURNIN_DURATION_SECONDS": "5"},
+				want:   runner.VerdictError,
+				marker: `^REDFISH_OOB_ERROR: `,
+			},
+			{
+				id: caseTelemetryMissing, name: "BMC unreachable",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "5", "BURNIN_REDFISH_ENDPOINT": "https://127.0.0.1:1",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				want:   runner.VerdictError,
+				marker: `^REDFISH_OOB_ERROR: `,
+			},
+		},
+		delegated: map[caseID][]string{
+			caseCounterUnreadable: {"redfish-oob/main_test.go:TestFailedReadsAreOmittedNotNA"},
+			caseTruncatedOutput:   {"redfish-oob/main_test.go:TestIncompleteDiscoveryIsAnError"},
+			caseFaultMidWindow: {
+				"redfish-oob/main_test.go:TestLeakDuringWindowIsReported",
+				"redfish-oob/main_test.go:TestNewCriticalLogEntryIsCounted",
+			},
+		},
+		notApplicable: map[caseID]string{
+			caseFewerDevices: "reads one BMC endpoint; there is no device budget",
+			caseToolNotFound: "drives no external tool; the HTTPS client is in-process",
+		},
+		gaps: map[caseID]string{
+			caseTimeout: "every GET is bounded (requestTimeout, 15s), but no test drives a BMC that stalls; follow-up",
+			caseSIGTERM: "no SIGTERM handling; the sampling window opens only after a complete discovery of a " +
+				"live https BMC, and no fixture BMC is wired into the black-box harness",
+		},
+	},
+
 	"dcgm-diag": {
 		measurands: []string{"tests_run", "tests_failed", "tests_warned", "tests_not_run", "tests_skipped",
 			"gpu_temp_c", "last_xid_code", "pcie_replay_count", "ecc_sbe_total", "ecc_dbe_total", "rows_remapped"},
@@ -163,10 +413,13 @@ var conformanceMatrix = map[string]conformance{
 		measurands: []string{"acceleratorCount", "nvmeCount"},
 		exec: []execCase{
 			{
+				// No skip: a probe that could not look has inventoried
+				// nothing, which is an Error, never "this node has none".
 				id: caseNoDevice, name: "host sysfs not mounted",
 				env:    map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/absent"},
-				want:   runner.VerdictSkip,
-				marker: `^FINGERPRINT_PROBE_SKIP: `,
+				want:   runner.VerdictError,
+				marker: `^FINGERPRINT_PROBE_ERROR: `,
+				absent: []string{"acceleratorCount", "nvmeCount"},
 			},
 			{
 				id: caseCounterUnreadable, name: "sysfs mounted but bus/pci unreadable",
@@ -562,10 +815,18 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke-rocm/gfx_gate_test.cc"},
 	}),
+	"compute-smoke-sm10x": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseNoDevice:     {"compute-smoke-sm10x/arch_match_test.cc"},
+	}),
 	"cpu-bench": cxxRow(nil),
 	"gemm-sweep": cxxRow(map[caseID][]string{
 		caseFewerDevices:      {"gpu-burn/device_fold_test.cc"},
 		caseCounterUnreadable: {"gemm-sweep/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
+	}),
+	"gemm-sweep-rocm": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+		caseNoDevice:     {"gemm-sweep-rocm/gfx_precision_test.cc"},
 	}),
 	"gpu-burn": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
@@ -583,6 +844,17 @@ var conformanceMatrix = map[string]conformance{
 	"nccl-rocm": cxxRow(nil),
 	"power-swing": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+	}),
+	"power-swing-rocm": cxxRow(map[caseID][]string{
+		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
+	}),
+	"vram-pattern": cxxRow(map[caseID][]string{
+		caseFewerDevices:   {"gpu-burn/device_fold_test.cc"},
+		caseFaultMidWindow: {"vram-pattern/vram_pattern_test.cc:testAbsorbAndSummarize"},
+	}),
+	"vram-pattern-rocm": cxxRow(map[caseID][]string{
+		caseFewerDevices:   {"gpu-burn/device_fold_test.cc"},
+		caseFaultMidWindow: {"vram-pattern/vram_pattern_test.cc:testAbsorbAndSummarize"},
 	}),
 	"thermal-soak": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"gpu-burn/device_fold_test.cc"},
