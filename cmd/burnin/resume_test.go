@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -17,6 +18,7 @@ import (
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 )
 
 // ─── #759: a soak that survives a dropped session and a reboot ───────────────
@@ -65,6 +67,11 @@ func stubEnv(t *testing.T, ticks string) (state string) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("STUB_STATE", state)
 	t.Setenv("STUB_TICKS", ticks)
+	// A resume right after a kill would otherwise wait out the whole create
+	// window before its second look.
+	old := createWindow
+	createWindow = 0
+	t.Cleanup(func() { createWindow = old })
 	return state
 }
 
@@ -209,6 +216,11 @@ func TestASoakKilledMidSegmentIsResumedSealedAndChained(t *testing.T) {
 	argv, _ := os.ReadFile(filepath.Join(state, "argv"))
 	if !strings.Contains(string(argv), "kill "+lost.Container+"\n") {
 		t.Errorf("resume never stopped %s, the container the killed session left; runtime calls:\n%s", lost.Container, argv)
+	}
+	// And looked for every container labelled with the run, twice: once at
+	// once and again after the create window (#1011).
+	if n := strings.Count(string(argv), "ps --all --no-trunc --filter label="+localrun.LabelRun+"="+st.RunUID+" "); n != 2 {
+		t.Errorf("resume looked for the run's labelled containers %d time(s); want 2; runtime calls:\n%s", n, argv)
 	}
 
 	var sess sessionRecord
@@ -470,5 +482,49 @@ func TestAStoppedRunsInterimResultsAreSupersededNotOverwritten(t *testing.T) {
 	}
 	if problems, err := verifyDir(dir); err != nil || len(problems) > 0 {
 		t.Fatalf("verify: %v %v", problems, err)
+	}
+}
+
+// lateCreate is a runtime whose killed session's container is created only
+// after the resume's first look has been answered.
+type lateCreate struct {
+	looks   int
+	stopped []string
+}
+
+func (l *lateCreate) ListRun(string) ([]string, error) {
+	l.looks++
+	if l.looks == 1 {
+		return nil, nil
+	}
+	return []string{"burnin-late"}, nil
+}
+
+func (l *lateCreate) StopContainer(name string) (string, bool) {
+	l.stopped = append(l.stopped, name)
+	return "killed container " + name, true
+}
+
+// #1011: the orphan a killed session's client created after the resume first
+// looked is stopped, and the new session's record says so.
+func TestAResumeRecordsAContainerCreatedAfterItFirstLooked(t *testing.T) {
+	old := createWindow
+	createWindow = 50 * time.Millisecond
+	t.Cleanup(func() { createWindow = old })
+
+	j := &fileJournal{st: journalState{RunUID: "run-1", InFlight: &localrun.InFlight{Test: "soak", StartedAt: time.Now()}}}
+	note := &resumeNote{}
+	rt := &lateCreate{}
+	sweepRunContainers(context.Background(), rt, j, note)
+
+	if len(rt.stopped) != 1 || rt.stopped[0] != "burnin-late" {
+		t.Fatalf("stopped %v; want the late-created container", rt.stopped)
+	}
+	if note.RunContainers == nil || len(note.RunContainers.Orphans) != 1 || !strings.Contains(note.RunContainers.Orphans[0], "burnin-late") {
+		t.Fatalf("note %+v; want the orphan recorded as evidence", note.RunContainers)
+	}
+	b, _ := json.Marshal(note)
+	if !strings.Contains(string(b), `"runContainers":{"orphans":["killed container burnin-late"]}`) {
+		t.Errorf("session record %s; want the orphan in runContainers", b)
 	}
 }

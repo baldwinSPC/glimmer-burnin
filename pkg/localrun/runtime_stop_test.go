@@ -263,3 +263,57 @@ func TestDeprecatedLabelRunMatchesDefaultDomain(t *testing.T) {
 		t.Errorf("LabelRun %q, LabelRunKey() %q", LabelRun, got) //nolint:staticcheck // same
 	}
 }
+
+// ListRun against the stub finds a container by the label `run` gave it.
+func TestListRunFindsContainersByTheirRunLabel(t *testing.T) {
+	s := newStubRuntime(t, 0, false)
+	s.rt.RunID = "run-1"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.rt.Run(ctx, RunSpec{Name: "burnin-labelled", Image: "example.invalid/x"})
+	}()
+	s.waitStarted(t)
+	s.startForeign(t, "unlabelled")
+
+	names, err := s.rt.ListRun("run-1")
+	if err != nil || len(names) != 1 || names[0] != "burnin-labelled" {
+		t.Errorf("ListRun = %v, %v; want only the labelled container", names, err)
+	}
+	if names, err := s.rt.ListRun("run-2"); err != nil || len(names) != 0 {
+		t.Errorf("ListRun(run-2) = %v, %v; want nothing", names, err)
+	}
+	cancel()
+	<-done
+}
+
+// A slow pull runs as its own call before the container's create, which then
+// never pulls.
+func TestPullFetchesBeforeTheRunAndTheRunNeverPulls(t *testing.T) {
+	s := newStubRuntime(t, 1, false)
+	t.Setenv("STUB_IMAGE_ABSENT", "1")
+	t.Setenv("STUB_PULL_SECONDS", "1")
+	begun := time.Now()
+	spec := s.rt.Pull(context.Background(), RunSpec{Image: "example.invalid/x"})
+	if time.Since(begun) < time.Second || !spec.pulled {
+		t.Fatalf("Pull returned after %s, pulled=%v; want the slow pull done and the spec marked", time.Since(begun), spec.pulled)
+	}
+	if _, err := s.rt.Run(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	calls := s.calls(t)
+	if len(calls) != 3 || !strings.HasPrefix(calls[0], "image inspect ") || calls[1] != "pull example.invalid/x" ||
+		!strings.HasPrefix(calls[2], "run --rm --name ") || !strings.Contains(calls[2], " --pull never ") {
+		t.Errorf("calls %q; want inspect, pull, then a run with --pull never", calls)
+	}
+}
+
+// An image already present is not pulled again.
+func TestPullSkipsAnImageAlreadyPresent(t *testing.T) {
+	s := newStubRuntime(t, 1, false)
+	spec := s.rt.Pull(context.Background(), RunSpec{Image: "example.invalid/x"})
+	if calls := s.calls(t); !spec.pulled || len(calls) != 1 || !strings.HasPrefix(calls[0], "image inspect ") {
+		t.Errorf("pulled=%v calls %q; want only the inspect", spec.pulled, calls)
+	}
+}

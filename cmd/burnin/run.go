@@ -470,6 +470,7 @@ func runRunWith(args []string, res *resumeRun) error {
 				"(it was edited, or a variant or image changed); a soak cannot be continued under a different test"))
 		}
 		id = runIdentityOf(journal.st.Node, journal.st.RunUID, journal.st.Fingerprint)
+		sweepRunContainers(ctx, rt, journal, res.note)
 		if f := journal.st.InFlight; f != nil && f.Container != "" {
 			// A session that was killed outright never stopped its container;
 			// it must not burn alongside the segment that replaces it.
