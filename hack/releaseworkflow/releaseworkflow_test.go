@@ -204,6 +204,8 @@ var wantPermissions = map[string]map[string]map[string]string{
 		"build":   {"contents": "read", "packages": "write"},
 		"scan":    {"packages": "read"},
 		"merge":   {"packages": "write", "id-token": "write", "attestations": "write"},
+		// Pushes the pin branch and opens or updates its pull request (#1014).
+		"pins": {"contents": "write", "pull-requests": "write"},
 	},
 	"publish-chart.yml": {
 		"guard":   {},

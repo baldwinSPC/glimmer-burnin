@@ -1168,6 +1168,16 @@ the invariants; the playbook is the procedure, and it does not restate them.
   node's readiness gate, so a bad tag degrades a whole fleet at once. Publish
   with `mode=verified` (the default) only after the kernel has been verified
   on real hardware.
+- **A verified publish proposes its pins; it never merges them.** The
+  `publish-runner.yml` `pins` job runs `hack/runnerpins` after a
+  `mode=verified` run and opens (or updates) ONE pull request from
+  `automation/runner-pins` that moves the default pins, by digest, for exactly
+  the runners whose merge leg recorded a publish, plus the doc tables
+  `hack/changelog` and `hack/docclaims` hold equal to them. An unverified
+  publish opens nothing. A runner with no default is reported, not given one.
+  The reviewer records the hardware verification in the comment above each
+  pin before merging; the job token cannot merge and does not start CI (close
+  and reopen the pull request to run it).
 - **`mode=unverified` publishes an image nobody has run on hardware**, for a
   site to opt into with `spec.runner.image`. The tag is `<version>-unverified`
   (the suffix is added by `hack/publish/resolve-runners.sh`; never type it into
