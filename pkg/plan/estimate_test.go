@@ -148,3 +148,49 @@ func TestTimelineSaysWhichNodesRunWhen(t *testing.T) {
 		t.Errorf("test b timeline: %+v", b)
 	}
 }
+
+// A concurrent group's members run at the same time on each node, so the
+// group counts as its longest member, not the sum (#966). Members are never
+// retried, so the worst case adds no retries for them either.
+func TestConcurrentGroupCountsAsItsLongestMember(t *testing.T) {
+	member := func(name string, hours int32) Test {
+		m := soak(name, hours)
+		m.Concurrent = "combined"
+		return m
+	}
+	tests := []Test{soak("before", 1), member("a", 4), member("b", 2), member("c", 4), soak("after", 1)}
+	e, err := EstimateRun(EstimateInput{
+		Tests: tests, Targets: 4, MaxConcurrentNodes: 2, RetryOnErrorLimit: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two waves each: before 2 h, the group 2 x 4 h = 8 h, after 2 h.
+	if e.Wall != 12*time.Hour {
+		t.Errorf("wall %v, want 12h (the group counted once, at its longest member)", e.Wall)
+	}
+	// Retries widen only the two ungrouped tests: 2 waves x 2 x 1 h each.
+	if e.WorstWall != 16*time.Hour {
+		t.Errorf("worst %v, want 16h (no retries for group members)", e.WorstWall)
+	}
+	// 4 nodes x (1 + 4 + 1) h.
+	if e.NodeHours != 24 || e.WorstNodeHours != 32 {
+		t.Errorf("node-hours %v worst %v, want 24 and 32", e.NodeHours, e.WorstNodeHours)
+	}
+	// Every member's waves start together, after "before", and the group's
+	// second wave starts when its longest member's first wave has ended.
+	for _, te := range e.Tests[1:4] {
+		if te.Group != "combined" {
+			t.Errorf("%s: group %q", te.Name, te.Group)
+		}
+		if te.Timeline[0].Start != 2*time.Hour || te.Timeline[1].Start != 6*time.Hour {
+			t.Errorf("%s: waves start at %v and %v, want 2h and 6h", te.Name, te.Timeline[0].Start, te.Timeline[1].Start)
+		}
+	}
+	if b := e.Tests[2]; b.Timeline[0].End != 4*time.Hour || b.Wall != 4*time.Hour {
+		t.Errorf("b: first wave ends %v, wall %v; want 4h and 4h", b.Timeline[0].End, b.Wall)
+	}
+	if after := e.Tests[4]; after.Timeline[0].Start != 10*time.Hour {
+		t.Errorf("after starts at %v, want 10h", after.Timeline[0].Start)
+	}
+}

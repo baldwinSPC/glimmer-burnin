@@ -123,3 +123,22 @@ func TestConcurrentVerdictSkeletonListsEveryMemberPerTarget(t *testing.T) {
 		t.Error("a plan with no group grew a verdict")
 	}
 }
+
+// status.estimate costs a concurrent group as its longest member, not the sum
+// (#966): the members hold the node at the same time.
+func TestStatusEstimateCountsAGroupOnce(t *testing.T) {
+	two := int32(2)
+	run := &burninv1alpha1.BurnInRun{Spec: burninv1alpha1.BurnInRunSpec{MaxConcurrentNodes: &two}}
+	member := func(name string) plannedTest {
+		return plannedTest{Name: name, Concurrent: "combined-load",
+			Spec: burninv1alpha1.BurnInTestSpec{DurationSeconds: 3600}}
+	}
+	p := &plan{Targets: []string{"n1", "n2"}, Tests: []plannedTest{member("burn"), member("mem")}}
+	e := estimateFor(run, p)
+	if e == nil {
+		t.Fatal("no estimate")
+	}
+	if e.TotalSeconds != 3600 || e.NodeHours != "2.0" {
+		t.Errorf("total %ds, node-hours %s; want 3600s and 2.0 (the group counted once)", e.TotalSeconds, e.NodeHours)
+	}
+}

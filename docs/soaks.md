@@ -299,6 +299,12 @@ rest when the profile is applied. Members are never retried on `Error`
 alone, after its partners had finished. The bare-metal `burnin run` refuses a
 profile with groups, because it runs tests one after another.
 
+**The estimate.** `status.estimate` and `burnin plan estimate` count a group
+once, at its longest member, in the wall-clock and node-hours — the members
+hold the node at the same time — and add no retries for its members to the
+worst case. Each member still gets its own row (marked `[group <name>]` by the
+CLI), so summing the rows overstates a group.
+
 **The verdicts.** Each member keeps its own `status.results[]` entry, judged
 against its own thresholds exactly as it would be alone. The kernel log is one
 log, and every member that watches it (`xidEvents` and the other window

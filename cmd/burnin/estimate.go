@@ -29,8 +29,10 @@ FLAGS
   --node-watts            average per-node draw under load, for an energy figure
 
 The arithmetic is docs/soaks.md's, per test: ceil(nodes / cap) waves of
-repeats x duration, with a segmented soak rounded up to whole segments. It
-does not model scheduling, image pulls or cordon time; treat it as a floor.
+repeats x duration, with a segmented soak rounded up to whole segments. A
+concurrent group's members run at the same time, so the totals count the
+group once, at its longest member. It does not model scheduling, image pulls
+or cordon time; treat it as a floor.
 `
 
 func runEstimate(args []string, out io.Writer) error {
@@ -76,6 +78,13 @@ func runEstimate(args []string, out io.Writer) error {
 		}
 		tests = append(tests, plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants)...)
 	}
+	// Concurrent groups resolve as the operator resolves them: the shared
+	// duration pinned on each member, the members contiguous, so the group is
+	// costed as its longest member rather than the sum (#966).
+	tests, err = plan.ApplyConcurrentGroups(tests, p.Spec.ConcurrentGroups)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
 	e, err := plan.EstimateRun(plan.EstimateInput{
 		Tests: tests, Targets: nodes, MaxConcurrentNodes: cap,
 		RetryOnErrorLimit: retries, NodePowerWatts: watts,
@@ -102,6 +111,9 @@ func printEstimate(w io.Writer, profile string, e plan.Estimate, retries, energy
 		if t.AssumedDefaultDuration {
 			mark = " *"
 		}
+		if t.Group != "" {
+			mark += " [group " + t.Group + "]"
+		}
 		fmt.Fprintf(w, "%-32s %-6s %5d %12s %5d %14s%s\n", t.Name, scope, t.Waves,
 			(time.Duration(t.ExecutionSeconds) * time.Second).String(), t.ExecutionsPerNode, human(t.Wall), mark)
 	}
@@ -112,6 +124,12 @@ func printEstimate(w io.Writer, profile string, e plan.Estimate, retries, energy
 	fmt.Fprintf(w, "node-hours  %.1f\n", e.NodeHours)
 	if energy {
 		fmt.Fprintf(w, "energy      %.1f kWh\n", e.KWh)
+	}
+	for _, t := range e.Tests {
+		if t.Group != "" {
+			fmt.Fprintf(w, "\n[group] members run at the same time; the totals count each group once, at its longest member.\n")
+			break
+		}
 	}
 	for _, t := range e.Tests {
 		if t.AssumedDefaultDuration {

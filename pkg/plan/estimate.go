@@ -48,6 +48,10 @@ type Wave struct {
 // TestEstimate is one expanded test's share of the total.
 type TestEstimate struct {
 	Name string
+	// Group is the concurrent group the test runs in, or empty. A group's
+	// members run at the same time, so Estimate's totals count the group as
+	// its longest member and summing the members' Wall overstates it.
+	Group string
 	// Scope is the resolved topology (empty reads as Node).
 	Scope api.TestScope
 	// Waves is how many sequential rounds of this test the cap forces.
@@ -96,6 +100,11 @@ func ceilDiv(a, b int) int { return (a + b - 1) / b }
 // or whole segments of soak.segmentSeconds (a soak overruns by < 1 segment),
 // times repeatCount. Node-hours count every targeted node for every execution.
 //
+// A concurrent group's members (Test.Concurrent, contiguous in the plan) run
+// at the same time on each node, so the group adds its LONGEST member to the
+// wall-clock and node-hours, not the sum, and adds no retries to the worst
+// case: the operator never retries a member.
+//
 // It is an estimate: pod scheduling, image pulls, cordon/uncordon and backoff
 // are not modelled, and a retry is costed as a full extra execution.
 func EstimateRun(in EstimateInput) (Estimate, error) {
@@ -125,79 +134,73 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 		}
 	}
 
-	for _, t := range in.Tests {
-		te := TestEstimate{Name: t.Name, Scope: t.Spec.Scope, ExecutionsPerNode: 1}
-		if t.Spec.RepeatCount != nil && *t.Spec.RepeatCount > 1 {
-			te.ExecutionsPerNode = int(*t.Spec.RepeatCount)
+	// A unit is one test, or one concurrent group's members (contiguous in
+	// the plan, ApplyConcurrentGroups): they run at the same time on each
+	// node, so the unit holds the node for its LONGEST member, not the sum.
+	for i := 0; i < len(in.Tests); {
+		j := i + 1
+		if g := in.Tests[i].Concurrent; g != "" {
+			for j < len(in.Tests) && in.Tests[j].Concurrent == g {
+				j++
+			}
 		}
+		unit := in.Tests[i:j]
+		i = j
 
-		d := int64(t.Spec.DurationSeconds)
-		if d <= 0 {
-			d = int64(DefaultDurationSeconds)
-			te.AssumedDefaultDuration = true
+		ests := make([]TestEstimate, len(unit))
+		pers := make([]float64, len(unit))
+		perWorsts := make([]float64, len(unit))
+		var span, spanWorst float64 // one wave of the unit, seconds
+		for k, t := range unit {
+			te, err := estimateOne(t, in.Targets, cap)
+			if err != nil {
+				return Estimate{}, err
+			}
+			per := float64(te.ExecutionSeconds) * float64(te.ExecutionsPerNode)
+			perWorst := float64(te.ExecutionSeconds) * float64(te.ExecutionsPerNode+in.RetryOnErrorLimit)
+			if t.Concurrent != "" {
+				// A member is never retried (retryLimitFor in the operator):
+				// a retry would run it alone, outside the group's window.
+				perWorst = per
+			}
+			ests[k], pers[k], perWorsts[k] = te, per, perWorst
+			span, spanWorst = math.Max(span, per), math.Max(spanWorst, perWorst)
 		}
-		if s := t.Spec.Soak; s != nil && s.SegmentSeconds > 0 {
-			seg := int64(s.SegmentSeconds)
-			d = (d + seg - 1) / seg * seg
-		}
-		te.ExecutionSeconds = d
-
-		switch t.Spec.Scope {
-		case api.ScopePair:
-			// The operator's rule (validatePairTopology): exactly two targets, one
-			// indivisible unit holding two slots.
-			if in.Targets != 2 {
-				return Estimate{}, fmt.Errorf(
-					"test %q is Pair scope and needs exactly two target nodes, got %d", t.Name, in.Targets)
-			}
-			if cap < 2 {
-				return Estimate{}, fmt.Errorf(
-					"test %q is a Pair and holds two slots, so maxConcurrentNodes %d can never admit it", t.Name, cap)
-			}
-			te.Waves = 1
-		case api.ScopeGroup:
-			if in.Targets < 2 {
-				return Estimate{}, fmt.Errorf(
-					"test %q is Group scope and needs at least two target nodes, got %d", t.Name, in.Targets)
-			}
-			if cap < in.Targets {
-				return Estimate{}, fmt.Errorf(
-					"test %q is a Group and needs maxConcurrentNodes >= its %d targets, got %d", t.Name, in.Targets, cap)
-			}
-			te.Waves = 1
-		default:
-			te.Waves = ceilDiv(in.Targets, cap)
-		}
-
-		per := float64(d) * float64(te.ExecutionsPerNode)
-		perWorst := float64(d) * float64(te.ExecutionsPerNode+in.RetryOnErrorLimit)
-		// Nodes per wave: cap for Node scope, 2*(cap/2) for Pair, everyone for Group.
+		// Every member of a group is Node scope, so one unit has one wave
+		// count and one wave width.
+		waves := ests[0].Waves
 		width := cap
-		switch t.Spec.Scope {
+		switch unit[0].Spec.Scope {
 		case api.ScopePair:
+			// Nodes per wave: cap for Node scope, 2 for Pair, everyone for Group.
 			width = 2
 		case api.ScopeGroup:
 			width = in.Targets
 		}
-		for w := 0; w < te.Waves; w++ {
-			lo, hi := w*width, (w+1)*width
-			if hi > in.Targets {
-				hi = in.Targets
+		for k := range unit {
+			te := &ests[k]
+			for w := 0; w < waves; w++ {
+				lo, hi := w*width, (w+1)*width
+				if hi > in.Targets {
+					hi = in.Targets
+				}
+				// Each wave starts when the whole unit's previous wave has
+				// ended; a shorter member ends early and holds nothing after.
+				te.Timeline = append(te.Timeline, Wave{
+					Start: secs(wall + span*float64(w)),
+					End:   secs(wall + span*float64(w) + pers[k]),
+					Nodes: append([]string(nil), names[lo:hi]...),
+				})
 			}
-			te.Timeline = append(te.Timeline, Wave{
-				Start: secs(wall + per*float64(w)),
-				End:   secs(wall + per*float64(w+1)),
-				Nodes: append([]string(nil), names[lo:hi]...),
-			})
+			te.Wall = secs(pers[k] * float64(waves))
+			te.WorstWall = secs(perWorsts[k] * float64(waves))
+			te.NodeHours = pers[k] * float64(in.Targets) / 3600
+			out.Tests = append(out.Tests, *te)
 		}
-		te.Wall = secs(per * float64(te.Waves))
-		te.WorstWall = secs(perWorst * float64(te.Waves))
-		te.NodeHours = per * float64(in.Targets) / 3600
-		wall += per * float64(te.Waves)
-		worst += perWorst * float64(te.Waves)
-		nodeSecs += per * float64(in.Targets)
-		worstNodeSecs += perWorst * float64(in.Targets)
-		out.Tests = append(out.Tests, te)
+		wall += span * float64(waves)
+		worst += spanWorst * float64(waves)
+		nodeSecs += span * float64(in.Targets)
+		worstNodeSecs += spanWorst * float64(in.Targets)
 	}
 
 	out.Wall, out.WorstWall = secs(wall), secs(worst)
@@ -205,6 +208,54 @@ func EstimateRun(in EstimateInput) (Estimate, error) {
 	out.KWh = out.NodeHours * in.NodePowerWatts / 1000
 	out.WorstKWh = out.WorstNodeHours * in.NodePowerWatts / 1000
 	return out, nil
+}
+
+// estimateOne is one test's execution length, repeats and wave count, with the
+// operator's topology refusals.
+func estimateOne(t Test, targets, cap int) (TestEstimate, error) {
+	te := TestEstimate{Name: t.Name, Scope: t.Spec.Scope, Group: t.Concurrent, ExecutionsPerNode: 1}
+	if t.Spec.RepeatCount != nil && *t.Spec.RepeatCount > 1 {
+		te.ExecutionsPerNode = int(*t.Spec.RepeatCount)
+	}
+
+	d := int64(t.Spec.DurationSeconds)
+	if d <= 0 {
+		d = int64(DefaultDurationSeconds)
+		te.AssumedDefaultDuration = true
+	}
+	if s := t.Spec.Soak; s != nil && s.SegmentSeconds > 0 {
+		seg := int64(s.SegmentSeconds)
+		d = (d + seg - 1) / seg * seg
+	}
+	te.ExecutionSeconds = d
+
+	switch t.Spec.Scope {
+	case api.ScopePair:
+		// The operator's rule (validatePairTopology): exactly two targets, one
+		// indivisible unit holding two slots.
+		if targets != 2 {
+			return TestEstimate{}, fmt.Errorf(
+				"test %q is Pair scope and needs exactly two target nodes, got %d", t.Name, targets)
+		}
+		if cap < 2 {
+			return TestEstimate{}, fmt.Errorf(
+				"test %q is a Pair and holds two slots, so maxConcurrentNodes %d can never admit it", t.Name, cap)
+		}
+		te.Waves = 1
+	case api.ScopeGroup:
+		if targets < 2 {
+			return TestEstimate{}, fmt.Errorf(
+				"test %q is Group scope and needs at least two target nodes, got %d", t.Name, targets)
+		}
+		if cap < targets {
+			return TestEstimate{}, fmt.Errorf(
+				"test %q is a Group and needs maxConcurrentNodes >= its %d targets, got %d", t.Name, targets, cap)
+		}
+		te.Waves = 1
+	default:
+		te.Waves = ceilDiv(targets, cap)
+	}
+	return te, nil
 }
 
 func secs(s float64) time.Duration { return time.Duration(math.Round(s)) * time.Second }
