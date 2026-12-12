@@ -200,6 +200,42 @@ mirrors.
 
 ---
 
+## A suite file is trusted code
+
+`burnin run` starts privileged containers from whatever the suite names, as the
+user running it. Treat a suite file like a script: read it, and take it only
+from a source you trust. What the CLI adds is a refusal of the careless cases,
+before any container starts:
+
+- **Images.** A reference must be a plain registry reference (it cannot start
+  with `-`, so it can never be read as a runtime option) and must be pinned by
+  digest, `name@sha256:<64 hex>`. A tag is accepted only for the images this
+  project ships, or when you accept that exact reference with `--allow-image`.
+- **Signatures.** With `--cosign-key`, or `--cosign-identity` (or
+  `--cosign-identity-regexp`) plus `--cosign-issuer`, every image is checked
+  with `cosign verify` and the container runs the verified digest, not
+  whatever the tag points at a moment later. The CLI adds no dependency: it runs
+  `cosign` if it is on `PATH`, and **refuses to run** if verification was asked
+  for and it is not. See [verifying-images.md](verifying-images.md).
+- **Host mounts.** A source must be a clean absolute path under `/dev`, `/sys`,
+  `/opt` or `/mnt`, or a root you add with `--allow-host-path`, after symlinks
+  are followed. `/`, `/etc`, `/root`, `/boot`, `/proc`, `/run`, `/var/run`,
+  container-runtime state directories, any `*.sock` of a container runtime, and
+  any directory containing one of those (such as `/var`) are refused even if
+  allowed. Mounts are passed as `--mount type=bind,source=,target=`, so a path
+  cannot add runtime options.
+- **Results.** `--results-dir`, and what `report` and `sanitize` write, are
+  created `0700` with files `0600`, and a result is never written through a
+  symlink.
+
+- **Devices.** Only `/dev/kmsg`, `/dev/kfd`, `/dev/dri/renderD*` and `card*`,
+  `/dev/infiniband/*`, `/dev/nvidia*` and `/dev/nvidia-caps/*` may be passed to
+  the runtime; any other device node is refused.
+- **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
+  runtime. `never` is refused for an image not pinned by digest.
+
+---
+
 ## What the CLI does not deliver, and why
 
 `cmd/burnin/envelope_parity_test.go` holds a **ledger** — the exact list of
@@ -393,13 +429,25 @@ than reporting a fabric fault. If the test declares a `tcpSocket`
 A collective needs N machines, and none of them has to be in a cluster.
 
 ```sh
-spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 --node spark-b --results-dir r/
-spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --root 10.0.0.11 --node spark-c --results-dir r/
+spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --collective-id "$ID" --node spark-a --results-dir r/
+spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-b --results-dir r/
+spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-c --results-dir r/
 
-# then, with every rank's ranks/rank-NN.json copied into one directory:
-$ burnin merge --results-dir merged/ --nranks 3
+# then, with each rank's whole (sealed) results directory copied here:
+$ burnin merge --results-dir a/ --results-dir b/ --results-dir c/ --nranks 3
 ```
+
+`$ID` is one string chosen once per run (for example `uuidgen`) and given to
+every rank; `--rank` without `--collective-id` is refused. `burnin merge`
+refuses a rank whose directory fails `burnin verify` (unsealed or edited), and
+records whose collective ids are missing or differ, so a record from an earlier
+run cannot be folded into this verdict. Give each rank its own results
+directory: ranks sealing one shared directory overwrite each other's seal.
+
+`--allow-unsealed` is the explicit opt-out for hand-copied `rank-NN.json` files.
+Each input that fails verification is still named in a warning, and listed in
+`merge-inputs.json` beside the merged envelope, under the merged directory's
+seal, so the result says it rests on records nobody can verify.
 
 **There is no `--role`, and that is not an omission.** Group scope has no roles.
 The contract is `BURNIN_RANK`, `BURNIN_NRANKS`, `BURNIN_ROOT_HOST` and

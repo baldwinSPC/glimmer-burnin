@@ -57,6 +57,19 @@ FLAGS
                     when docker is podman-docker's shim
   --retry-on-error  how many times an Error may be retried, per test (default 0)
   --dry-run         resolve and print what would run, then stop
+  --allow-host-path extra host directory a test may mount from (repeatable).
+                    Defaults: /dev /sys /opt /mnt. /, /etc, /root, /boot, /proc,
+                    /run, /var/run, container-runtime state and *.sock files
+                    are refused whatever is allowed
+  --pull            always|missing|never (default missing). never is refused
+                    for an image not pinned by digest
+  --allow-image     a tag-pinned image reference to accept as written
+                    (repeatable). Any other image must be name@sha256:<digest>
+  --cosign-key      verify every image's signature with this cosign public key
+  --cosign-identity, --cosign-identity-regexp, --cosign-issuer
+                    verify keyless signatures instead. Verification shells out
+                    to cosign and refuses to run without it; the image that
+                    runs is the verified digest, not the tag
   --manifest        expected-inventory manifest (JSON: {"components": [{"metric":
                     "biosVersion", "allowed": ["2.3.4"]}]}). Every result is compared
                     with it, deriving <metric>Conformant and manifestNonConformant for
@@ -162,16 +175,17 @@ N MACHINES (Group-scope tests)
   and BURNIN_ROLE is deliberately never set, so a runner cannot mistake rank 4
   for a client.
 
-    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --node spark-a --results-dir r/
-    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --root 10.0.0.11 \
+    spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --collective-id "$ID" --node spark-a --results-dir r/
+    spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 10.0.0.11 \
                         --node spark-b --results-dir r/
 
+  --collective-id s one string, identical on every rank of this run and new for
+                    each run (for example from uuidgen). Required with --rank.
+                    burnin merge refuses records whose ids are missing or
+                    differ, and derives the merged run's identity from it
   --rank i          this machine's 0-based rank
   --nranks n        how many ranks the collective has
   --root <ip|host>  rank 0's address; required on every rank but 0
-  --collective-id   a label shared by every rank of this collective (recommended).
-                    burnin merge refuses records whose ids differ, and derives
-                    the merged run's identity from it
 
   START RANK 0 FIRST, wait for its listener, then start the rest. There is no
   scheduler here to gate on readiness, so the ordering is yours.
@@ -199,6 +213,7 @@ type runFlags struct {
 	pair       pairFlags
 	group      groupFlags
 	sink       sinkFlags
+	policy     policyFlags
 
 	detach           bool
 	logPath          string
@@ -235,7 +250,7 @@ func runRunWith(args []string, res *resumeRun) error {
 	fs.StringVar(&f.pair.peerNode, "peer-node", "", "the peer's name, for messages only")
 	fs.IntVar(&f.group.rank, "rank", 0, "this machine's 0-based rank, for a Group-scope collective")
 	fs.IntVar(&f.group.nranks, "nranks", 0, "how many ranks the collective has")
-	fs.StringVar(&f.group.collective, "collective-id", "", "an id every rank of one collective shares; `burnin merge` refuses records with different ids")
+	fs.StringVar(&f.group.collective, "collective-id", "", "with --rank: an id every rank of this run shares; `burnin merge` refuses records whose ids are missing or differ")
 	fs.StringVar(&f.group.root, "root", "", "rank 0's address, which every other rank dials")
 	fs.StringVar(&f.sink.url, "sink-url", "", "POST the envelope here when the run finishes")
 	fs.StringVar(&f.sink.tokenFile, "sink-token-file", "", "file holding the bearer token")
@@ -246,6 +261,8 @@ func runRunWith(args []string, res *resumeRun) error {
 	fs.StringVar(&f.logPath, "log", "", "where a detached run writes its output")
 	fs.IntVar(&f.maxInterruptions, "max-interruptions", 0, "a soak's interruption budget")
 	fs.StringVar(&f.signKey, "sign-key", "", "private key that signs the results and deliveries")
+
+	f.policy.register(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -290,6 +307,13 @@ func runRunWith(args []string, res *resumeRun) error {
 	rz, err := f.rendezvous(node)
 	if err != nil {
 		return exitWith(exitError, err)
+	}
+	if f.group.isGroup() {
+		if err := checkCollectiveID(f.group.collective); err != nil {
+			return exitWith(exitError, err)
+		}
+	} else if f.group.collective != "" {
+		return exitWith(exitError, fmt.Errorf("--collective-id is for --rank runs; nothing else records one"))
 	}
 
 	// The sink is built BEFORE anything runs. A missing token file or a
@@ -360,7 +384,15 @@ func runRunWith(args []string, res *resumeRun) error {
 	// hardware hours later.
 	lintPlan(resolved)
 
+	policy, err := f.policy.build()
+	if err != nil {
+		return exitWith(exitError, err)
+	}
+
 	if f.dryRun {
+		if err := checkPolicy(resolved, policy); err != nil {
+			return exitWith(exitError, err)
+		}
 		printPlan(resolved)
 		return nil
 	}
@@ -378,6 +410,14 @@ func runRunWith(args []string, res *resumeRun) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+
+	// Every image and mount is checked, and every image verified, before the
+	// first container starts: a refusal in the first second, not after the
+	// first test of a long suite has run.
+	if err := verifyPolicy(context.Background(), resolved, policy); err != nil {
+		return exitWith(exitError, err)
+	}
+	rt.Policy = policy
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -830,7 +870,10 @@ func writeResults(dir string, rep localrun.Report, rz *localrun.Rendezvous, p lo
 func writeResultsAs(dir string, id *RunIdentity, rep localrun.Report, rz *localrun.Rendezvous, p localrun.Plan) error {
 	// raw/ always; the verdict directory only where a verdict is produced. An
 	// empty envelopes/ on a server end reads as a run that lost its results.
-	if err := os.MkdirAll(filepath.Join(dir, "raw"), 0o755); err != nil {
+	if err := privateDir(dir); err != nil {
+		return err
+	}
+	if err := privateSubdir(filepath.Join(dir, "raw")); err != nil {
 		return err
 	}
 
@@ -902,14 +945,11 @@ func writeResultsAs(dir string, id *RunIdentity, rep localrun.Report, rz *localr
 }
 
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return writePrivateFile(path, append(b, '\n'))
 }
 
 // amdPreflight checks the host for AMD device nodes. A variable so a test that

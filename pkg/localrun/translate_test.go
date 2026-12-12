@@ -236,7 +236,7 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	joined := strings.Join(docker, " ")
 	for _, want := range []string{
 		"run --rm", "--network host", "--ulimit memlock=-1:-1",
-		"--gpus all", "-v /dev/kmsg:/dev/kmsg:ro", "--device /dev/kmsg",
+		"--gpus all", "--mount type=bind,source=/dev/kmsg,target=/dev/kmsg,readonly", "--device /dev/kmsg",
 		"-e A=1 -e B=2", // sorted, so the command is stable and readable
 	} {
 		if !strings.Contains(joined, want) {

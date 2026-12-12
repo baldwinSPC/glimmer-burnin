@@ -84,6 +84,10 @@ type CLIRuntime struct {
 	// Logf receives one line for each container stopped because its run's
 	// context ended, saying whether the stop was confirmed. Nil discards them.
 	Logf func(format string, args ...any)
+	// Policy, when set, is applied to every spec before a container starts:
+	// image and mount checks, and signature verification if configured. Nil
+	// applies nothing.
+	Policy *Policy
 }
 
 // LabelRun is the label naming the run a container belongs to: the key the
@@ -221,6 +225,13 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, spec.Timeout)
 		defer cancel()
+	}
+
+	if r.Policy != nil {
+		var err error
+		if spec, err = r.Policy.Apply(ctx, spec); err != nil {
+			return Execution{}, fmt.Errorf("refused by policy: %w", err)
+		}
 	}
 
 	// The heartbeat watchdog cancels its own child of the deadline context, so
@@ -432,6 +443,9 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRun+"="+r.RunID)
 	}
+	if r.Policy != nil && r.Policy.Pull != "" {
+		args = append(args, "--pull", r.Policy.Pull)
+	}
 
 	if spec.HostNetwork {
 		args = append(args, "--network", "host")
@@ -472,11 +486,14 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	}
 
 	for _, m := range spec.Mounts {
-		v := m.Source + ":" + m.Target
+		// --mount names each field, so a path holding ':' cannot add options
+		// the way it could in -v's source:target:opts. Policy.Check refuses
+		// the commas that would do the same here.
+		v := "type=bind,source=" + m.Source + ",target=" + m.Target
 		if m.ReadOnly {
-			v += ":ro"
+			v += ",readonly"
 		}
-		args = append(args, "-v", v)
+		args = append(args, "--mount", v)
 	}
 	for _, d := range spec.Devices {
 		args = append(args, "--device", d)
