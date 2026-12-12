@@ -1358,6 +1358,22 @@ func TestSkipMustUseAMarkerTheKindCanPrint(t *testing.T) {
 	}
 }
 
+// Aliases hands out a copy: the generated runner reference reads it, and a
+// caller editing what it got must not change how the parser maps keys.
+func TestAliasesReturnsACopy(t *testing.T) {
+	a := Aliases("nccl")
+	if a["busbw"] != "busBandwidthGBs" {
+		t.Fatalf("Aliases(nccl)[busbw] = %q, want busBandwidthGBs", a["busbw"])
+	}
+	a["busbw"] = "tampered"
+	if Parse("nccl", "busbw=1\n", 0).Metrics["busBandwidthGBs"] != "1" {
+		t.Fatal("editing the returned map changed the parser's alias table")
+	}
+	if Aliases("no-such-kind") != nil {
+		t.Fatal("an unknown kind should have no alias table")
+	}
+}
+
 // The soak family's reference keys must reach the registered names with the
 // digest kept as the exact integer the runner printed (a 52-bit value, so a
 // float64 holds it, but the stored string is what a golden gate compares).

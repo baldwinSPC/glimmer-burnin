@@ -103,9 +103,9 @@ RUNNING THE REPEATS
 ALSO WRITTEN (each only when its flag is given)
   --fixtures-dir DIR   copies every envelope used (and any raw/ files beside
                        them) under DIR/run-NN, with MANIFEST.json holding each
-                       file's SHA-256 and the inputs digest. "burnin run" does
-                       not persist a runner's raw stdout today; raw/ holds each
-                       test's node-telemetry.jsonl, copied where it exists.
+                       file's SHA-256 and the inputs digest. raw/<test>/ holds
+                       each attempt's stdout and stderr and the test's
+                       node-telemetry.jsonl, each copied where it exists.
   --catalog-file FILE  a pkg/hwcatalog source file; with it, --catalog-patch
   --catalog-patch OUT  writes a unified diff proposing "measured" facts for the
                        part's entry where the catalog leaves them unknown

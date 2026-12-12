@@ -5,10 +5,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
@@ -43,25 +40,9 @@ func startNodeTelemetry(ctx context.Context, interval time.Duration, resultsDir 
 	nt := &localrun.NodeTelemetry{Sampler: s, Warn: warn}
 	if resultsDir != "" {
 		nt.Open = func(test string, _ int32) (io.WriteCloser, error) {
-			if !safePathElement(test) {
-				return nil, fmt.Errorf("test name %q is not usable as a directory name", test)
-			}
-			raw := filepath.Join(resultsDir, "raw")
-			if err := privateSubdir(raw); err != nil {
-				return nil, err
-			}
-			if err := privateSubdir(filepath.Join(raw, test)); err != nil {
-				return nil, err
-			}
 			// Appended: a retry or a soak's next segment is another window in
-			// the same file, each opened by its own header line. Through an
-			// os.Root on raw/, so a planted symlink cannot redirect it.
-			root, err := os.OpenRoot(raw)
-			if err != nil {
-				return nil, err
-			}
-			defer func() { _ = root.Close() }() // the opened file outlives the root handle
-			return root.OpenFile(filepath.Join(test, "node-telemetry.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			// the same file, each opened by its own header line.
+			return openRawTestFile(resultsDir, test, "node-telemetry.jsonl")
 		}
 	}
 	return nt, func() {

@@ -183,6 +183,9 @@ func (k *kernelLogProbe) scanRecords(visit func(kmwRecord)) error {
 	if ks, ok := k.src.(*kmsgSource); ok {
 		return ks.Scan(visit)
 	}
+	if as, ok := k.src.(*agentSource); ok {
+		return as.ScanRecords(visit)
+	}
 	return k.src.scan(func(m string) { visit(kmwRecord{Level: -1, Msg: m}) })
 }
 

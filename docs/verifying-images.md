@@ -168,6 +168,41 @@ unverified image is only ever used by naming it in `spec.runner.image`. The
 pull request is not merged automatically: each pin is a hardware-verification
 claim, recorded in review.
 
+### The pins GitHub App
+
+The `pins` job pushes `automation/runner-pins` and opens its pull request with
+a GitHub App installation token, not `GITHUB_TOKEN`: a pull request opened with
+`GITHUB_TOKEN` starts no CI, so it could never pass its required checks. The
+job mints the token with `actions/create-github-app-token`, scoped to this
+repository only with `contents: write` and `pull-requests: write`; the job's
+own `GITHUB_TOKEN` keeps only `contents: read`. There is no fallback: if either
+secret below is missing, the job's first step fails with an `::error::` naming
+both, and no pull request is opened.
+
+To set it up, once:
+
+1. Create a GitHub App owned by the account that owns this repository. It needs
+   no webhook (clear **Active**) and no callback URL. Under **Repository
+   permissions** grant exactly **Contents: Read and write** and **Pull
+   requests: Read and write** (**Metadata: Read-only** is added
+   automatically), and leave every other permission at **No access**.
+2. Install the App on that account, choose **Only select repositories**, and
+   select only this repository.
+3. Generate a private key for the App (a `.pem` file).
+4. Add two repository secrets (**Settings → Secrets and variables → Actions**):
+   - `PINS_APP_ID`: the App's numeric App ID, from its settings page.
+   - `PINS_APP_PRIVATE_KEY`: the whole `.pem` file, including its `BEGIN` and
+     `END` lines.
+
+   The job runs in the `publish` environment, where an environment secret of
+   the same name would override the repository secret; do not add one there.
+
+To rotate the key, generate a new one, replace `PINS_APP_PRIVATE_KEY`, and
+delete the old key from the App. The App has no `workflows` permission, so
+GitHub may refuse a push that brings changes to `.github/workflows/` from
+`main` into an open pins pull request; the job then fails at the push and the
+pull request needs a person.
+
 ### Opting in
 
 To run one, name it yourself in `spec.runner.image`, preferably by digest:

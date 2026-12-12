@@ -233,6 +233,9 @@ type config struct {
 	// deadline bounds the entire run. Zero means unbounded (tests).
 	deadline time.Time
 
+	// agentSocket is the node agent's socket. When something is there the
+	// kernel log is read through the agent and nothing else (agentlog.go).
+	agentSocket  string
 	kmsgPath     string
 	kernLogPaths []string
 	sysfsRoot    string
@@ -262,6 +265,7 @@ func configFromEnv(start time.Time) config {
 	cfg := config{
 		window:       time.Duration(clampWindowSeconds(envInt("BURNIN_DURATION_SECONDS", 0))) * time.Second,
 		deadline:     start.Add(maxTotalSeconds * time.Second),
+		agentSocket:  envOr(envNodeAgentSocket, defaultNodeAgentSocket),
 		kmsgPath:     envOr("BURNIN_KMSG_PATH", "/dev/kmsg"),
 		kernLogPaths: splitPaths(envOr("BURNIN_KERN_LOG_PATHS", "/var/log/kern.log:/var/log/messages:/var/log/syslog")),
 		sysfsRoot:    envOr("BURNIN_SYSFS_ROOT", "/sys"),

@@ -19,7 +19,7 @@ something discovered in production.
 | Source | Counters | Needs |
 |--------|----------|-------|
 | NVML (via injected `nvidia-smi`) | aggregate ECC totals, retired pages, row remapper, PCIe replay counter, temperature, power | NVIDIA driver + Container Toolkit (`utility` capability) |
-| Kernel log (`/dev/kmsg`, else a text kernel log) | Xid events, generic hardware-error lines | a readable kernel log — see [What the pod needs](#what-the-pod-needs) |
+| Kernel log (the node agent's socket when mounted, else `/dev/kmsg`, else a text kernel log) | Xid events, generic hardware-error lines | the node agent's socket, or a readable kernel log — see [What the pod needs](#what-the-pod-needs) |
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
 | sysfs EDAC (`/sys/devices/system/edac/mc/mc*`) | host memory controller corrected / uncorrected counts, per controller and per `dimm*` / `csrow*` slot | nothing (an EDAC driver on the host: `amd64_edac`, `skx_edac`, `i10nm_edac`, …) |
@@ -310,6 +310,8 @@ spec:
     # `xidEvents Equal 0` gate below failed OPEN rather than closed.
     # Both of these are for the /dev/kmsg Xid scan and nothing else; see
     # "What the pod needs". Drop them and xidEvents is omitted, not zeroed.
+    # On a node running the node agent, mount its socket instead and drop
+    # both: see "The kernel log through the node agent".
     privileged: true
     hostPaths:
       - path: /dev/kmsg
@@ -354,8 +356,46 @@ Xid or ECC error provoked by that load is still in the log.
 | PCIe AER | nothing — `/sys` is already mounted read-only in any container | `aer_status=absent` |
 | NIC link state | `hostNetwork: true` | `nic_status=absent` + `nic_absent_reason`; `nicCount`, `nicUp` and `nicLinkDownEvents` omitted |
 | NVML | NVIDIA Container Toolkit; the image requests `NVIDIA_DRIVER_CAPABILITIES=utility` | `nvml_status=absent`, all NVML counters omitted |
-| Xid scan | a readable `/dev/kmsg`, mounted with `spec.runner.hostPaths` — see below | `xid_source=none`, `xidEvents` omitted (never a false zero) |
+| Xid scan | the node agent's socket ([below](#the-kernel-log-through-the-node-agent), no privilege), or a readable `/dev/kmsg` mounted with `spec.runner.hostPaths` | `xid_source=none`, `xidEvents` omitted (never a false zero); with the agent's socket mounted and its answer unusable, Error |
 | NVMe SMART log | `CAP_SYS_ADMIN` and `/dev/nvmeN` in the container: `privileged: true` + `runAsUser: 0` (no narrower grant exists; `capabilities` admits only `SYSLOG`) | `nvmeSmartDrives` below the controller count, and `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` and `nvmeMediaErrors` omitted; `nvmeTempC` falls back to the unprivileged hwmon reading |
+
+### The kernel log through the node agent
+
+When the [node agent](../../docs/node-agent.md) runs on the node, the runner
+does not need `privileged: true` or `runAsUser: 0` for the kernel log. It asks
+the agent, which holds the `/dev/kmsg` grant, over the agent's socket. Mount
+the socket's directory and give the runner the socket's group (the agent's
+`--socket-gid`, `2001` by default):
+
+```yaml
+  runner:
+    hostPaths:
+      - path: /run/glimmer-burnin
+        mountPath: /run/glimmer-burnin
+        type: Directory # readOnly defaults to true
+    supplementalGroups: [2001]
+```
+
+The agent drains `/dev/kmsg` afresh for each request (`GET /v1/kmsg`) and
+returns every record verbatim, at every level. The runner makes the same two
+reads it makes of `/dev/kmsg` itself: the first is pre-existing, the second,
+for records after the first, is the window. The same matcher classifies them,
+so every kernel-log counter (Xid, MCE, EDAC, AER, amdgpu, GHES) means what it
+means on the direct path. `xid_source` is `agent`.
+
+**The socket decides, and there is no fallback.** With anything at
+`BURNIN_NODE_AGENT_SOCKET` (default `/run/glimmer-burnin/agent.sock`), the
+agent is the only kernel-log source. If the agent cannot be reached, answers
+with an error or in another schema, or answers with a gap (the kernel
+overwrote records before they were read, or the log went backwards across a
+reboot), the kernel-log counters are omitted, `xid_source_detail` says why,
+and the run is **Error**: the node is unjudged. It is not re-read through a
+narrower source the container happens to see. A measured fault elsewhere
+still fails the node. With nothing at that path, the direct sources below are
+tried as before.
+
+The agent's socket covers the kernel log only. The NVMe SMART log still needs
+`CAP_SYS_ADMIN` (below), and without it those keys are omitted as before.
 
 **NVMe.** The reader (`nvme.go`, `nvme_linux.go`) is disk-io's, copied byte for
 byte and held identical by `runners/sharedsource_test.go`, so the names mean
@@ -536,6 +576,7 @@ destroy the evidence and be reported as an infrastructure Error.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `BURNIN_DURATION_SECONDS` | 15 (max 30) | observation window |
+| `BURNIN_NODE_AGENT_SOCKET` | `/run/glimmer-burnin/agent.sock` | the node agent's socket; when anything is there, the kernel log is read through the agent only ([details](#the-kernel-log-through-the-node-agent)) |
 | `BURNIN_KMSG_PATH` | `/dev/kmsg` | kernel log device, or a captured log to scan |
 | `BURNIN_KERN_LOG_PATHS` | `/var/log/kern.log:/var/log/messages:/var/log/syslog` | text kernel-log fallback, first readable wins |
 | `BURNIN_SYSFS_ROOT` | `/sys` | sysfs root (relocatable for testing) |

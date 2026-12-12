@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -318,13 +319,57 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 			"container exceeded its %s deadline %s %s", spec.Timeout, killed, out.Stderr))
 
 	case isExitError(err, &out):
-		// A non-zero exit is the runner's verdict, delivered.
+		// A non-zero exit is the runner's verdict, delivered — unless the
+		// runtime never started the container. nerdctl and podman exit 1 for
+		// their own launch failures too (a network that cannot be set up, an
+		// OCI runtime that refuses the bundle), which would read as a runner's
+		// FAIL and condemn hardware no runner touched (#607). Their own
+		// diagnostic tells the two apart; the streams are kept either way.
+		if out.ExitCode == 1 && strings.TrimSpace(out.Stdout) == "" {
+			if diagnostic := runtimeLaunchDiagnostic(r.Binary, stderr.String()); diagnostic != "" {
+				return out, errors.New(diagnostic)
+			}
+		}
 
 	default:
 		return Execution{}, fmt.Errorf("running %s: %w", r.Binary, err)
 	}
 
 	return out, nil
+}
+
+// runtimeLaunchDiagnostic is the line in which nerdctl or podman says it could
+// not start the container, or "" when stderr has none. Only the CLI's own fatal
+// formats match, so a runner's own exit 1 still reaches the verdict as Failed;
+// an ambiguous diagnostic is left as the runner's. docker reports its own
+// launch failures with 125, never 1.
+func runtimeLaunchDiagnostic(binary, stderr string) string {
+	engine := strings.TrimSuffix(filepath.Base(binary), ".exe")
+	if engine == "docker" && strings.Contains(stderr, podmanDockerBanner) {
+		engine = "podman"
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		switch engine {
+		case "nerdctl":
+			if strings.HasPrefix(line, "FATA[") ||
+				(strings.HasPrefix(line, `time="`) && strings.Contains(line, ` level=fatal msg=`)) {
+				return line
+			}
+		case "podman":
+			lower := strings.ToLower(line)
+			for _, prefix := range []string{
+				"error: initializing source ", "error: copying system image ",
+				"error: oci runtime error", "error: unable to start container",
+				"error: creating container ", "error: netavark:",
+			} {
+				if strings.HasPrefix(lower, prefix) {
+					return line
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // liveBuffer accumulates a command's stdout and announces each write.
