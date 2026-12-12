@@ -40,7 +40,7 @@ import (
 // threshold would turn every result Error at the end of a run that drew the
 // rack's power for nothing.
 func refuseMalformedRackAlignment(run *burninv1alpha1.BurnInRun, tests []plannedTest) error {
-	raw, ok := run.Annotations[rackpulse.AlignmentAnnotation]
+	raw, ok := run.Annotations[rackpulse.AlignmentAnnotation()]
 	if !ok {
 		return nil
 	}
@@ -54,7 +54,7 @@ func refuseMalformedRackAlignment(run *burninv1alpha1.BurnInRun, tests []planned
 	}
 	return fmt.Errorf("the BurnInRun annotation %s sets rack alignment thresholds, but no test in this run is a "+
 		"Group-scope power-swing in pulse mode (runner.env %s=pulse) for them to judge",
-		rackpulse.AlignmentAnnotation, rackPulseModeEnv)
+		rackpulse.AlignmentAnnotation(), rackPulseModeEnv)
 }
 
 // isRackPulseStep reports whether a planned test is a Group pulse run.
@@ -78,7 +78,7 @@ func (r *BurnInRunReconciler) applyRackPulseAlignment(ctx context.Context, run *
 	}
 	var th rackpulse.Thresholds
 	var badBar error
-	if raw, ok := run.Annotations[rackpulse.AlignmentAnnotation]; ok {
+	if raw, ok := run.Annotations[rackpulse.AlignmentAnnotation()]; ok {
 		// Refused at start when malformed; failing here means it changed
 		// after. A bar that cannot be read is not "no bar", so the results it
 		// was meant to judge are unjudged.
@@ -135,7 +135,7 @@ func (r *BurnInRunReconciler) applyRackPulseAlignment(ctx context.Context, run *
 			}
 			res.Phase = burninv1alpha1.RunError
 			res.Message = clampStatusMessage(fmt.Sprintf("rack alignment unjudged (thresholds are set in %s, and a rack "+
-				"alignment that could not be computed is never a pass): %s", rackpulse.AlignmentAnnotation, strings.Join(reasons, "; ")))
+				"alignment that could not be computed is never a pass): %s", rackpulse.AlignmentAnnotation(), strings.Join(reasons, "; ")))
 		}
 	}
 	return nil

@@ -183,7 +183,7 @@ func TestRackPulseAlignmentWithoutTheShelfIsNeverAPass(t *testing.T) {
 			}
 			objs := rackPulseObjects(ns, nodes, "2800")
 			if c.thresholds != "" {
-				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[rackpulse.AlignmentAnnotation] = c.thresholds
+				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[rackpulse.AlignmentAnnotation()] = c.thresholds
 			}
 			create(t, objs...)
 

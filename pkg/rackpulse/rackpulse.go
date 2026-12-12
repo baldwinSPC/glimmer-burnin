@@ -49,13 +49,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
-// AlignmentAnnotation is the BurnInRun annotation carrying the thresholds.
-// TODO(#1002): move this key into pkg/identity with the configurable label
-// domain. It is the only place the literal is spelled; every reader, test and
-// envtest names this constant.
-const AlignmentAnnotation = "burnin.glimmer.ai/rack-pulse-alignment"
+// AlignmentAnnotation is the BurnInRun annotation carrying the thresholds,
+// under the configured label domain (pkg/identity).
+func AlignmentAnnotation() string { return identity.Key("rack-pulse-alignment") }
 
 // ShelfArtifact is the artifact name redfish-oob returns its timed shelf
 // readings under.
@@ -111,39 +111,39 @@ func ParseThresholds(raw string) (Thresholds, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&t); err != nil {
 		return t, fmt.Errorf("annotation %s is not a valid rack alignment threshold (want e.g. "+
-			`{"maxOnsetSpreadMs":5,"minShelfToNodePeakPct":80}): %v`, AlignmentAnnotation, err)
+			`{"maxOnsetSpreadMs":5,"minShelfToNodePeakPct":80}): %v`, AlignmentAnnotation(), err)
 	}
 	if dec.More() {
-		return t, fmt.Errorf("annotation %s holds more than one JSON value", AlignmentAnnotation)
+		return t, fmt.Errorf("annotation %s holds more than one JSON value", AlignmentAnnotation())
 	}
 	// encoding/json matches field names case-insensitively, so a key spelt
 	// "maxOnsetSpreadMS" would be taken. Spelling is part of the contract here.
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &keys); err != nil {
-		return t, fmt.Errorf("annotation %s: %v", AlignmentAnnotation, err)
+		return t, fmt.Errorf("annotation %s: %v", AlignmentAnnotation(), err)
 	}
 	for k := range keys {
 		switch k {
 		case "maxOnsetSpreadMs", "minShelfToNodePeakPct", "maxShelfToNodePeakPct":
 		default:
 			return t, fmt.Errorf("annotation %s: unknown field %q (want maxOnsetSpreadMs, minShelfToNodePeakPct or "+
-				"maxShelfToNodePeakPct)", AlignmentAnnotation, k)
+				"maxShelfToNodePeakPct)", AlignmentAnnotation(), k)
 		}
 	}
 	if !t.Configured() {
-		return t, fmt.Errorf("annotation %s sets no threshold; remove it to keep the figures evidence-only", AlignmentAnnotation)
+		return t, fmt.Errorf("annotation %s sets no threshold; remove it to keep the figures evidence-only", AlignmentAnnotation())
 	}
 	for name, v := range map[string]*float64{
 		"maxOnsetSpreadMs": t.MaxOnsetSpreadMs, "minShelfToNodePeakPct": t.MinShelfToNodePeakPct,
 		"maxShelfToNodePeakPct": t.MaxShelfToNodePeakPct,
 	} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0) {
-			return t, fmt.Errorf("annotation %s: %s=%v must be a finite, non-negative number", AlignmentAnnotation, name, *v)
+			return t, fmt.Errorf("annotation %s: %s=%v must be a finite, non-negative number", AlignmentAnnotation(), name, *v)
 		}
 	}
 	if t.MinShelfToNodePeakPct != nil && t.MaxShelfToNodePeakPct != nil && *t.MinShelfToNodePeakPct > *t.MaxShelfToNodePeakPct {
 		return t, fmt.Errorf("annotation %s: minShelfToNodePeakPct %v is above maxShelfToNodePeakPct %v",
-			AlignmentAnnotation, *t.MinShelfToNodePeakPct, *t.MaxShelfToNodePeakPct)
+			AlignmentAnnotation(), *t.MinShelfToNodePeakPct, *t.MaxShelfToNodePeakPct)
 	}
 	return t, nil
 }
@@ -315,7 +315,7 @@ func Correlate(group map[string]string, shelf []ShelfSample, shelfSources int, t
 			}
 			if !have {
 				a.Unjudged = append(a.Unjudged, Finding{Index: index, Metric: metric,
-					Reason: fmt.Sprintf("%s could not be computed, so its threshold (%s) is unjudged, never passed", metric, AlignmentAnnotation)})
+					Reason: fmt.Sprintf("%s could not be computed, so its threshold (%s) is unjudged, never passed", metric, AlignmentAnnotation())})
 				return
 			}
 			if (over && v > *bar) || (!over && v < *bar) {
@@ -324,7 +324,7 @@ func Correlate(group map[string]string, shelf []ShelfSample, shelfSources int, t
 					cmp = "below the minimum"
 				}
 				a.Violations = append(a.Violations, Finding{Index: index, Metric: metric,
-					Reason: fmt.Sprintf("%s %s is %s of %s set in %s", metric, format(v), cmp, format(*bar), AlignmentAnnotation)})
+					Reason: fmt.Sprintf("%s %s is %s of %s set in %s", metric, format(v), cmp, format(*bar), AlignmentAnnotation())})
 			}
 		}
 		check(0, th.MaxOnsetSpreadMs, MetricOnsetSpread, haveSpread, spread, true)
