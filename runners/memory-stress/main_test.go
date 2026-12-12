@@ -45,6 +45,17 @@ func metrics(t *testing.T, out string) map[string]string {
 func runExecute(t *testing.T, satOutput string, satExit int, extraEnv map[string]string) (code int, reason, stdout, stderr string) {
 	t.Helper()
 	root := fakeRoot(t, map[string]string{"proc/meminfo": meminfo128G})
+	return runExecuteIn(t, root, satOutput, satExit, extraEnv)
+}
+
+// runExecuteAt runs against a caller-built root (one carrying a sysfs fixture).
+func runExecuteAt(t *testing.T, root, satOutput string, satExit int) (int, string, string, string) {
+	t.Helper()
+	return runExecuteIn(t, root, satOutput, satExit, nil)
+}
+
+func runExecuteIn(t *testing.T, root, satOutput string, satExit int, extraEnv map[string]string) (code int, reason, stdout, stderr string) {
+	t.Helper()
 	vars := map[string]string{
 		"BURNIN_DURATION_SECONDS":  "60",
 		"BURNIN_STRESSAPPTEST_BIN": fakeSat(t, satOutput, satExit),

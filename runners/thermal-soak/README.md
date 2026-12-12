@@ -142,7 +142,17 @@ evidence for.
 
 ### Fail (exit 1) — a verdict about the hardware
 
-Checked in this order, so the most serious finding is the one reported:
+**The burn stops at the first fault.** The first iteration that returns a wrong
+or non-finite element, or a device that stops responding after it has completed
+an iteration (off the bus, an uncorrectable ECC error, a kernel that dies
+mid-soak), ends every device's window at once. The runner prints a `fault:` line
+naming the device, flushes it, and exits 1 with the fault as its reason. Waiting
+for the window to end would lose the fault if anything ended the pod first, and
+the operator would record a retryable `Error`. A device that fails before its
+first iteration completes is still exit 3, below: that is a runner or driver
+problem until proven otherwise.
+
+Otherwise, checked in this order, so the most serious finding is the one reported:
 
 1. `miscompares > 0` — silent data corruption. Reported first because a part
    that got the wrong answer has failed regardless of how cool it stayed.
@@ -299,6 +309,18 @@ test in the profile — is never counted against this soak's window.
 [`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h) is the implementation, shared
 byte-identically by all four soak-family runners and unit-tested without a GPU
 in [`kmsg/kmsg_watch_test.cc`](kmsg/kmsg_watch_test.cc).
+
+**Fatal events are classified and attributed by PCI address.** Beyond counting,
+the watch classifies each line with the signature table in
+[`kmsg/kernsig_table.h`](kmsg/kernsig_table.h), generated from `pkg/kernsig` by
+`go run ./hack/kernsigstamp` (the same table host-health uses). A line the table
+classes fatal (for example Xid 48, 79 or 95, an amdgpu ring timeout, RAS poison,
+critical temperature) on a device this run exercised is a **runner-level Fail**.
+`xid_fatal_count` is that number; `xid_fatal_other_devices` counts fatal lines on
+other PCI devices, which are recorded and never attributed to this test;
+`kernel_fatal_devices` names each by address. A fatal line that names no device
+cannot be ruled out and counts against the devices under test. A watch that read
+nothing can never fail a node: only a line that was actually read can.
 
 **It is opt-in, and it degrades honestly.** `/dev/kmsg` is not in a container's
 default `/dev`, and this image runs as uid 65532 with no privileges. The pod
@@ -563,7 +585,7 @@ record of what a new runner still owes.
    `.github/workflows/publish-runner.yml`. Without it the image cannot be built
    by the workflow at all, and `runners/pins_test.go` fails a runner that is
    missing from that list.
-2. `internal/controller/pods.go` pins a `defaultRunnerImages` entry. Before a tag
+2. `pkg/runnerimages/images.go` pins a `defaults` entry. Before a tag
    existed the kind deliberately had none, so it failed fast at plan time asking
    for an explicit `spec.runner.image` rather than pull-failing on every node —
    which is still the correct state for a kind whose runner has not been

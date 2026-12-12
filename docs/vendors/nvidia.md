@@ -16,6 +16,7 @@ verified, in tree, planned — is defined once in
 | `gemm-sweep` | GEMM across FP64→FP4/INT8, one precision per cell | **verified** on GB10; publish [#350] |
 | `gpu-burn` | sustained compute, SDC detection | shipped |
 | `thermal-soak` | power and thermal behaviour, throttling | shipped |
+| `power-swing` | power-delivery transient: alternating load on/off, response after each ramp | in tree, **not hardware-verified** ([runner README](../../runners/power-swing/README.md)) |
 | `clockprobe` | sustained clock under load | shipped |
 | `memory-bw` | host↔device and device-local bandwidth | shipped; p2p cases in tree, verify [#279] |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | shipped |
@@ -28,9 +29,6 @@ verified, in tree, planned — is defined once in
 | `disk-io` | storage throughput and latency (direct I/O) | in tree (vendor-free), verify [#242] |
 | `fingerprint-probe` | what the hardware says about itself | in tree (vendor-free), verify [#354] |
 
-Planned, not written: `power-swing` ([#166]).
-
-[#166]: https://github.com/baldwinSPC/glimmer-burnin/issues/166
 [#237]: https://github.com/baldwinSPC/glimmer-burnin/issues/237
 [#242]: https://github.com/baldwinSPC/glimmer-burnin/issues/242
 [#279]: https://github.com/baldwinSPC/glimmer-burnin/issues/279
@@ -63,9 +61,13 @@ emulated.
 Do not widen a gencode list to make a build succeed. A widened target turns a
 proof into a plausible number.
 
-Compute capabilities outside `12.x` are reported as a **skip**, not a failure —
-the kernel does not exist for them, which is a fact about the part and not a
-fault in it.
+Compute capability outside the NVFP4 families is reported as a **skip**, not a
+failure: a part with no block-scaled FP4 hardware has not failed a test it
+cannot run. Both `12.x` (consumer/workstation Blackwell, this image's kernel)
+and `10.x` (datacenter Blackwell) are *in scope*. A `10.x` part does NVFP4 in
+hardware by a different instruction path (`tcgen05.mma`) that this image does
+not implement, so it is an **Error** (exit 3), never a Skip: the hardware is
+unjudged, not inapplicable. See `runners/compute-smoke/arch_match.h`.
 
 ## dcgm-diag: site-supplied
 

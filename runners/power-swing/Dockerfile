@@ -71,7 +71,7 @@ COPY vram_budget.h /src/vram_budget.h
 COPY soak_series.h /src/soak_series.h
 COPY load_ramp.h /src/load_ramp.h
 COPY sync_schedule.h /src/sync_schedule.h
-COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change. -static-libstdc++/-static-libgcc are host-compiler

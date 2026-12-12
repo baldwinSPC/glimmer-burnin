@@ -658,6 +658,19 @@ the runners that carry it and unit-tested under `make test`;
 EXEMPT with a reason, or PENDING with the delivery step, so a new accelerator
 runner cannot regress to device 0 silently.
 
+- **An accelerator mode the profile did not declare is refused.** MIG, vGPU,
+  confidential computing and AMD compute or memory (NPS) partitions change what
+  a runner measures without changing the part, so a verdict taken in one is a
+  statement about the mode. A profile declares the modes it accepts in
+  `spec.acceleratorModes` (default: only the whole-device mode). A run refuses
+  at start, before cordoning, any target whose NodeFingerprint records an
+  undeclared mode, and host-health, given the same policy as
+  `BURNIN_ACCELERATOR_MODES`, exits 3 (`Error`) on one it reads live. It is not `Fail`, because the
+  mode is configuration rather than a fault and `Fail` is never retried, and
+  it is not `Skip`, because a skip never stops a run from passing. A mode that
+  could not be read is not refused; the run says which targets went unchecked. See
+  [`accelerator-modes.md`](accelerator-modes.md).
+
 ---
 
 ## Where these are enforced

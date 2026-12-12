@@ -536,6 +536,26 @@ is a permanent error at build time, reported on the sink's `status.lastError` on
 the first attempt: a sink pointing at a Secret that does not exist will not start
 working because the operator asked again.
 
+### OTLP
+
+```yaml
+spec:
+  type: OTLP
+  otlp:
+    endpoint: https://collector.example:4318   # base URL, no signal path
+    tokenSecretRef: {name: otlp-token, key: token}   # optional
+```
+
+POSTs OTLP/HTTP JSON: metrics to `<endpoint>/v1/metrics` on every delivery, and
+logs to `<endpoint>/v1/logs` for verdict events only (`burnin.test.settled` on a
+TestCompleted delivery, `burnin.run.settled` on a terminal phase change).
+Metric names and the Error/Failed distinction are described in
+[reports](./reports.md#ocp-diag-and-otlp). Status handling matches the webhook.
+
+A bearer token is **refused at build time with a plain `http` endpoint**: no
+credential is ever sent unencrypted. Endpoints must be `http`/`https` with a
+host and no embedded credentials.
+
 ### ConfigMap
 
 ```yaml

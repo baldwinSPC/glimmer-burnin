@@ -49,7 +49,7 @@ RUN set -eu; \
     }
 
 COPY thermal_soak_rocm.cc soak_core_rocm.h device_fold.h gfx_offload.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h thermal_ceiling.h vram_budget.h /src/
-COPY kmsg/kmsg_watch.h /src/kmsg/kmsg_watch.h
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 RUN mkdir -p /out && cd /src && /opt/rocm/bin/hipcc \
       -std=c++17 -O3 \
       $(for t in ${GPU_TARGETS}; do printf -- '--offload-arch=%s ' "$t"; done) \

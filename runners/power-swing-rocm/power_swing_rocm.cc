@@ -176,6 +176,16 @@ static int runMain() {
 	// #755: the bucketed series and event log, whatever the outcome below.
 	if (!devlog::process().empty()) std::fputs(devlog::process().render(devlog::kArtifactBudget).c_str(), stdout);
 	if (m.skip) return soak::skip(kKeys, m.error);
+	// A device that faulted after it was measured is the runner's own Fail,
+	// never an Error: an Error is retried, and the retry can pass.
+	if (m.fault) return soak::fail(kKeys, m.error);
+	// A fatal kernel-log line on a device this run exercised is a hardware
+	// finding and outranks an Error. A watch that read nothing cannot reach here.
+	if (m.xidFatalOnTest > 0) {
+		return soak::fail(kKeys, std::to_string(m.xidFatalOnTest) +
+		                             " fatal kernel-log event(s) on a device under test (" + m.xidFatalLabel +
+		                             "); the signature table classes these as hardware damage");
+	}
 	if (!m.ok) return soak::errored(kKeys, m.error + "; hardware unjudged");
 
 	// Correctness only. No swing_* gate and no temperature or clock gate: those

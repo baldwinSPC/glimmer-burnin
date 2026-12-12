@@ -40,9 +40,10 @@ import (
 // target node under the run's concurrency interlock, evaluate thresholds
 // against parsed metrics, and export the verdict to the plan's sinks.
 //
-// v1 executes Node-scope tests. Pair/Group tests are recorded as Error rather
-// than silently skipped: a required acceptance test the operator cannot run
-// must never let hardware pass by omission.
+// Node, Pair and Group scope tests are all executed (pair.go and group.go). A
+// required test the operator cannot run — a Pair or Group test whose topology
+// or image cannot be satisfied — is recorded as Error rather than silently
+// skipped: hardware must never pass by omission.
 //
 // The reconciler is vendor-neutral by construction. There is no accelerator,
 // no vendor and no product name in any branch here, and there must not be one:
@@ -615,7 +616,7 @@ func (r *BurnInRunReconciler) resolveProfile(ctx context.Context, run *burninv1a
 			return &profile, nil, fmt.Errorf("profile test %d names no testRef and no inline spec", i)
 		}
 	}
-	return &profile, tests, nil
+	return r.withManifest(ctx, run, &profile, tests) // spec.manifestRef; see manifest.go
 }
 
 // expandVariants is pkg/plan's, and lives there so cmd/burnin gets the same
@@ -1196,6 +1197,7 @@ func (r *BurnInRunReconciler) advance(
 			return advancePending, none, nil
 		}
 		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
+		setRunNodeCount(newPod, len(p.Targets))
 		if buildErr != nil {
 			// Unbuildable pod (no image for the kind): machinery error, and
 			// asking again cannot fix it.
@@ -1393,7 +1395,7 @@ func collisionMessage(pod *corev1.Pod, planned string) string {
 func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod *corev1.Pod) (runner.Result, error) {
 	exitCode, _, reason, detail := podOutcome(pod)
 	stdout, logErr := r.fetchLogs(ctx, pod)
-	parsed := runner.Parse(string(t.Spec.Kind), stdout, exitCode)
+	parsed := r.applyManifest(ctx, t, pod.Spec.NodeName, runner.Parse(string(t.Spec.Kind), stdout, exitCode)) // see manifest.go
 	if parsed.Verdict == runner.VerdictError {
 		// THE KUBELET'S OWN DETAIL, and it is the whole point of carrying it
 		// (#52). A container that never started produces no stdout at all, so
@@ -1616,6 +1618,16 @@ func (r *BurnInRunReconciler) completeAttempt(
 	now := metav1.NewTime(r.now())
 	phase, message, ev := attemptOutcome(t, parsed)
 
+	// A SEGMENT THAT STOPPED SHORT WAS INTERRUPTED, whatever it exited with.
+	// Counting it as completed would shorten the soak by every early exit, so
+	// it takes the Error path below: no segment advanced, nothing folded into
+	// the aggregate, and the retry budget decides what happens next.
+	if phase == burninv1alpha1.RunPassed && res.SegmentsRequired > 0 {
+		if short, why := shortSegment(&t.Spec, parsed.Metrics); short {
+			phase, message, ev = burninv1alpha1.RunError, why, attemptEvidence{unmeasurable: ev.unmeasurable}
+		}
+	}
+
 	a := &res.Attempts[len(res.Attempts)-1]
 	exit := int32(parsed.ExitCode)
 	a.Phase = phase
@@ -1699,12 +1711,58 @@ func (r *BurnInRunReconciler) completeAttempt(
 		settle(burninv1alpha1.RunFailed, message, parsed.Metrics, ev)
 
 	case burninv1alpha1.RunSkipped:
+		// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE. The runner skips
+		// when it can see no accelerator, and on segment one that means the
+		// test does not apply. On segment forty, after the devices were there
+		// and measured, it means they went away under load — and settling
+		// Skipped would let the run pass on the segments before.
+		if res.SegmentsRequired > 0 && soakMeasured(res) {
+			settle(burninv1alpha1.RunFailed,
+				fmt.Sprintf(devicesLostMessage, res.SegmentsCompleted+1, res.SegmentsRequired,
+					strings.TrimSpace(message), res.SegmentsCompleted),
+				res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
+			return
+		}
 		// The test does not apply to this hardware. Repeating it will not make
 		// it start applying, retrying it will not either, and neither will
 		// burning another 287 windows of it.
 		settle(burninv1alpha1.RunSkipped, message, parsed.Metrics, ev)
 
 	default:
+		// A FAULT COUNTED BEFORE THE ERROR IS STILL A FAULT. An Error is
+		// retryable because it says the hardware was not judged, but a runner
+		// that counted miscompares or Xids before it crashed, hung or was
+		// killed at its deadline did judge it, and a retry that comes out
+		// clean must not erase that. A segment's counts are kept in
+		// InterruptedFaults so a later one can add to them; an unsegmented
+		// test's retry re-measures the whole test, so only this attempt's
+		// counts are read. Either way, only a gate the counts break beyond
+		// retraction fails the test (see verdict.InterruptedFaults).
+		var proven []verdict.Violation
+		if res.SegmentsRequired > 0 {
+			foldInterrupted(res, parsed.Metrics)
+			proven = interruptedBreaches(t, res)
+		} else {
+			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
+		}
+		if len(proven) > 0 {
+			out := verdict.Outcome{Violations: proven}
+			msg := fmt.Sprintf("attempt %d errored (%s), but the faults it had already counted break a gate "+
+				"no retry could retract: %s", attempt, message, proven[0].Reason)
+			if more := out.ViolationSummary(); more != "" {
+				msg = strings.TrimSpace(msg + " [" + more + "]")
+			}
+			metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
+			if res.SegmentsRequired > 0 {
+				metrics = foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults)
+				unmeasurable = res.Unmeasurable
+			}
+			settle(burninv1alpha1.RunFailed, msg, metrics, attemptEvidence{
+				violations:   violationsFor(out),
+				unmeasurable: unmeasurable,
+			})
+			return
+		}
 		if res.ErrorRetries < retryOnErrorLimit(run) {
 			res.ErrorRetries++
 			// An errored attempt measured nothing, so it consumes neither a
@@ -1781,6 +1839,21 @@ func segmentVerdict(
 
 	if res.SegmentsCompleted >= res.SegmentsRequired {
 		phase, message, ev := gateOutcome(res.AggregatedMetrics, declared, t.Spec.Thresholds, parsed.Message)
+		if phase == burninv1alpha1.RunPassed {
+			// The aggregate holds only clean segments. Faults counted by the
+			// ones that errored still happened, and are added here for the
+			// gates they can break (see interruptedBreaches) — never for a
+			// floor, which they could only help to clear.
+			if proven := interruptedBreaches(t, res); len(proven) > 0 {
+				out := verdict.Outcome{Violations: proven}
+				phase = burninv1alpha1.RunFailed
+				message = "counting the faults of interrupted segments: " + proven[0].Reason
+				if more := out.ViolationSummary(); more != "" {
+					message = strings.TrimSpace(message + " [" + more + "]")
+				}
+				ev = attemptEvidence{violations: violationsFor(out)}
+			}
+		}
 		ev.unmeasurable = append([]string(nil), res.Unmeasurable...)
 		// How much was actually burned in leads the message, because it is the
 		// first thing anyone reading a soak's verdict wants and the only place

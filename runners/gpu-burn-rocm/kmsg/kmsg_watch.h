@@ -101,22 +101,27 @@
 // exact bug the fails-closed rule exists to prevent. Absence beats a wrong
 // number: xid_source=none, xidEvents omitted, exactly as host-health degrades.
 //
-// xidEvents is METRIC ONLY. Neither this header nor soak_core.cuh's run() lets
-// an observed Xid change the runner's OWN pass/fail decision — that decision
-// stays exactly what it was: miscompares, nonfiniteCount, throttleEvents, the
-// clock floor, the optional temperature ceiling. xidEvents joins eccErrors as a
-// metric a PROFILE gates externally via spec.thresholds, not one the runner
-// bakes in — because, like eccErrors, it is only ever measurable when the
-// operator has granted host access this runner does not have by default, and a
-// runner's own hard verdict must never depend on whether that grant happened to
-// be remembered. See runners/thermal-soak/README.md's "What the pod needs".
+// xidEvents is METRIC ONLY, and the count of every Xid or amdgpu fault line
+// never changes the runner's own pass/fail decision: that stays miscompares,
+// nonfiniteCount, throttleEvents, the clock floor, the optional temperature
+// ceiling. xidEvents joins eccErrors as a metric a PROFILE gates externally via
+// spec.thresholds, because it is only measurable when the operator has granted
+// host access this runner does not have by default, and a runner's own hard
+// verdict must never depend on whether that grant happened to be remembered.
 //
-// PATTERNS ARE VENDOR-SPECIFIC; THE MECHANISM IS NOT. This file supplies the
-// NVIDIA Xid pattern and code extraction, used identically by both NVIDIA soak
-// kinds. runners/thermal-soak-rocm/soak_core_rocm.h supplies its OWN,
-// deliberately narrower amdgpu reset/RAS pattern to the generic multi-substring
-// matcher below — see that file for why it is narrower than
-// runners/host-health's own amdgpu heuristic.
+// ONE POSITIVE FINDING IS THE EXCEPTION: a line the signature table
+// (kernsig_table.h, generated from pkg/kernsig) classes FATAL, attributed to a
+// PCI device this run was exercising, is a runner-level Fail. That cannot be
+// the "forgot the mount" case: a watch that read nothing observed nothing, so
+// it can never fail a node, only a line that was actually read can. A fatal
+// line on a device this run was NOT exercising is recorded (kernel_fatal_devices,
+// xid_fatal_other_devices) and attributed to no verdict; a fatal line that names
+// no device cannot be ruled out, so it counts against the devices under test.
+//
+// PATTERNS ARE VENDOR-SPECIFIC; THE MECHANISM IS NOT. LineHasXid/ExtractXidCode
+// keep the loose NVIDIA match that COUNTS every Xid. Classification (which code
+// is fatal, which amdgpu line is a ring timeout or a poisoned page) comes from
+// kernsig_table.h, the same table host-health uses, generated from pkg/kernsig.
 
 #ifndef GLIMMER_BURNIN_KMSG_WATCH_H
 #define GLIMMER_BURNIN_KMSG_WATCH_H
@@ -128,9 +133,13 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
+#include <map>
+#include <regex>
 #include <string>
 #include <unistd.h>
 #include <vector>
+
+#include "kernsig_table.h"
 
 namespace burnin {
 namespace kmsg {
@@ -177,16 +186,11 @@ inline bool ContainsCI(const std::string &haystack, const std::string &needle) {
   return false;
 }
 
-// MatchesAll is the generic AND-matcher runners/thermal-soak-rocm/
-// soak_core_rocm.h drives with its own amdgpu pattern list. Every substring in
-// `all` must appear somewhere in the line, case-insensitively, IN ANY ORDER.
-// That is deliberately WIDER than host-health's ordered
-// `(?i)amdgpu.*(gpu reset|ras)` regex, not equivalent to it: a line shaped
-// "GPU reset requested for amdgpu ..." matches here and not there. Wider is
-// the correct direction for a fault this must not miss, and the pattern SETS
-// this is driven with are already far narrower than host-health's (see
-// soak_core_rocm.h's amdFaultPatterns) — but do not treat the two matchers as
-// interchangeable when reconciling counts between the two runners.
+// MatchesAll is a generic AND-matcher: every substring in `all` must appear
+// somewhere in the line, case-insensitively, IN ANY ORDER. Nothing in the soak
+// engines drives it any more: the ROCm engine classifies with the signature
+// table (ClassifyLine), which replaced its two-pattern amdgpu list. It stays as
+// a tested utility.
 inline bool MatchesAll(const std::string &line, const std::vector<std::string> &all) {
   for (const auto &needle : all) {
     if (!ContainsCI(line, needle)) return false;
@@ -318,6 +322,74 @@ inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<
   }
 }
 
+// ── classification ──────────────────────────────────────────────────────────
+
+// Signature is what kernsig_table.h says one kernel line is.
+struct Signature {
+  bool isXid = false;
+  long xidCode = 0;
+  std::string cls;                              // "unclassified" for an Xid code the table has no row for
+  kernsig::Severity severity = kernsig::kInfo;
+  std::string pci;                              // normalised "dddd:bb:dd.f", or "" when the line names none
+};
+
+// NormalizePci gives a PCI address one spelling, the same as host-health's
+// normalizePCI: lower case, a four-digit domain (NVML prints eight, with leading
+// zeros) and a function number (an Xid line omits it, meaning function 0).
+inline std::string NormalizePci(const std::string &raw) {
+  std::string s;
+  for (char c : raw) s += ToLowerAscii(c);
+  const size_t colon = s.find(':');
+  if (colon != std::string::npos && colon > 4 && s.find_first_not_of('0') >= colon - 4) {
+    s = s.substr(colon - 4);
+  }
+  if (s.find('.') == std::string::npos) s += ".0";
+  return s;
+}
+
+// ClassifyLine reports whether a line is in the signature table, and what it is.
+// Xid first, then the ordered amdgpu rows, the first match winning.
+inline bool ClassifyLine(const std::string &line, Signature *out) {
+  static const std::regex xidRe(kernsig::kXidLinePattern, std::regex::ECMAScript | std::regex::icase);
+  static const std::regex devRe(kernsig::kAmdgpuDevicePattern, std::regex::ECMAScript);
+  static const std::vector<std::regex> amdRes = [] {
+    std::vector<std::regex> v;
+    for (const auto &row : kernsig::amdgpuRows()) v.emplace_back(row.pattern, std::regex::ECMAScript);
+    return v;
+  }();
+
+  std::smatch m;
+  if (std::regex_search(line, m, xidRe)) {
+    Signature s;
+    s.isXid = true;
+    s.xidCode = std::strtol(m[2].str().c_str(), nullptr, 10);
+    if (m[1].matched) s.pci = NormalizePci(m[1].str());
+    s.cls = "unclassified";
+    for (const auto &row : kernsig::xidRows()) {
+      if (row.code == s.xidCode) {
+        s.cls = row.cls;
+        s.severity = row.severity;
+        break;
+      }
+    }
+    *out = s;
+    return true;
+  }
+  const auto &rows = kernsig::amdgpuRows();
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (rows[i].requires_[0] != '\0' && line.find(rows[i].requires_) == std::string::npos) continue;
+    if (!std::regex_search(line, amdRes[i])) continue;
+    Signature s;
+    s.cls = rows[i].cls;
+    s.severity = rows[i].severity;
+    std::smatch d;
+    if (std::regex_search(line, d, devRe)) s.pci = NormalizePci(d[1].str());
+    *out = s;
+    return true;
+  }
+  return false;
+}
+
 // Tally accumulates matches across however many drains the caller makes —
 // CUMULATIVELY, across the whole soak, not reset between calls. That is what
 // lets it be updated on the same periodic cadence soak_core.cuh already uses
@@ -327,16 +399,22 @@ inline std::string VisitKmsgChunk(const std::string &chunk, const std::function<
 struct Tally {
   // ONE counter for both vendors, deliberately: the emitted key is xid_count
   // on both (the metric name means the severity class, not the literal NVIDIA
-  // word — see soak_core_rocm.h's amdFaultPatterns), and a parallel
-  // per-vendor pair here would be write-only on one side of every build,
-  // inviting an increment to land on one and not the other with nothing
-  // compiled that could notice.
+  // word), and a parallel per-vendor pair here would be write-only on one side
+  // of every build, inviting an increment to land on one and not the other with
+  // nothing compiled that could notice. On AMD it counts lines the signature
+  // table classes FATAL.
   long xidCount = 0;
   bool haveLastXidCode = false;
   long lastXidCode = 0;
 
+  // Fatal lines by device, then class. The device key is a normalised PCI
+  // address, or kernsig::kNoDevice. Which of these were on a device under test
+  // is decided at the END, when the caller knows its devices — see FatalOn().
+  std::map<std::string, std::map<std::string, long>> fatalByDevice;
+
   // ObserveNvidia is what kmsg_watch.h's own OS-facing reader calls for the
-  // NVIDIA soak kinds.
+  // NVIDIA soak kinds. It counts EVERY Xid line (loosely, as before) and
+  // additionally records the ones the table classes fatal.
   void ObserveNvidia(const std::string &line) {
     if (!LineHasXid(line)) return;
     xidCount++;
@@ -345,20 +423,64 @@ struct Tally {
       haveLastXidCode = true;
       lastXidCode = code;
     }
+    RecordIfFatal(line);
   }
 
-  // ObserveGeneric is what runners/thermal-soak-rocm/soak_core_rocm.h drives
-  // with its own amdgpu pattern list. No code is ever extracted here — AMD's
-  // kernel messages carry no single canonical numeric field the way NVIDIA's
-  // "Xid: NN" does, and inventing one would be declaring a measurement this
-  // runner never took.
-  void ObserveGeneric(const std::string &line, const std::vector<std::vector<std::string>> &patternSets) {
-    for (const auto &set : patternSets) {
-      if (MatchesAll(line, set)) {
-        xidCount++;
-        return; // one line counts once, even if it happens to match two sets
+  // ObserveAmdgpu is what the ROCm engine drives. It counts a line only when the
+  // table classes it FATAL: ring timeout, GPU reset, RAS poison, uncorrectable
+  // error, bad-page threshold, SMU failure, critical temperature, KFD eviction
+  // failure. No code is ever extracted — AMD's kernel messages carry no single
+  // canonical numeric field the way NVIDIA's "Xid: NN" does.
+  void ObserveAmdgpu(const std::string &line) {
+    if (RecordIfFatal(line)) xidCount++;
+  }
+
+  // FatalOn counts fatal lines attributable to the devices under test: those
+  // whose PCI address is in `devices`, plus every line that names no device (it
+  // cannot be ruled out). An empty `devices` means the caller could not name
+  // its devices, so everything counts — the fail-closed direction.
+  long FatalOn(const std::vector<std::string> &devices) const { return Sum(devices, true); }
+  // FatalElsewhere counts the rest: attributed to a device this run was not
+  // exercising. Recorded, never a verdict.
+  long FatalElsewhere(const std::vector<std::string> &devices) const { return Sum(devices, false); }
+
+  // FatalLabel renders "0000:01:00.0=xid48:ecc_double_bitx1;..." for the report,
+  // sorted, the same shape host-health prints as kernel_fatal_devices.
+  std::string FatalLabel() const {
+    std::string out;
+    for (const auto &dev : fatalByDevice) {
+      if (!out.empty()) out += ";";
+      out += dev.first + "=";
+      bool first = true;
+      for (const auto &c : dev.second) {
+        if (!first) out += ",";
+        first = false;
+        out += c.first + "x" + std::to_string(c.second);
       }
     }
+    return out;
+  }
+
+ private:
+  bool RecordIfFatal(const std::string &line) {
+    Signature s;
+    if (!ClassifyLine(line, &s) || s.severity != kernsig::kFatal) return false;
+    const std::string cls = s.isXid ? "xid" + std::to_string(s.xidCode) + ":" + s.cls : s.cls;
+    fatalByDevice[s.pci.empty() ? kernsig::kNoDevice : s.pci][cls]++;
+    return true;
+  }
+
+  long Sum(const std::vector<std::string> &devices, bool onTest) const {
+    long n = 0;
+    for (const auto &dev : fatalByDevice) {
+      bool mine = devices.empty() || dev.first == kernsig::kNoDevice;
+      for (const auto &d : devices) {
+        if (NormalizePci(d) == dev.first) mine = true;
+      }
+      if (mine != onTest) continue;
+      for (const auto &c : dev.second) n += c.second;
+    }
+    return n;
   }
 };
 
@@ -435,8 +557,7 @@ class Watch {
   // positioned the descriptor, on the first call), calling onMessage with each
   // record's text. A no-op, safely, when the probe is unavailable. The caller
   // supplies the vendor's own observation logic — Tally::ObserveNvidia for the
-  // NVIDIA soak kinds, or ObserveGeneric with an amdgpu pattern list from
-  // soak_core_rocm.h — so this class stays vendor-neutral.
+  // NVIDIA soak kinds, or ObserveAmdgpu for the ROCm engine — so this class stays vendor-neutral.
   void Collect(const std::function<void(const std::string &)> &onMessage) {
     if (!available_) return;
     char buf[16384];
