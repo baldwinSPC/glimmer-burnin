@@ -113,7 +113,7 @@ func TestEveryKindDeclaresWhetherItSoaks(t *testing.T) {
 		contract.KindNCCL: false, contract.KindIBWriteBW: false,
 		contract.KindGPUDirect: false, contract.KindTCPBaseline: false,
 		contract.KindMemoryRetention: false,
-		contract.KindHPLMxP: false, contract.KindFabricBW: false,
+		contract.KindHPLMxP:          false, contract.KindFabricBW: false,
 	}
 	for _, k := range contract.BuiltInKinds {
 		w, ok := want[k]

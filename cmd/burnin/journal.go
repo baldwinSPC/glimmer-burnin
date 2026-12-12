@@ -102,7 +102,6 @@ type hostFacts struct {
 	Accelerators []string `json:"accelerators,omitempty"`
 }
 
-
 func factsOf(h hostinfo.Host) hostFacts {
 	f := hostFacts{Arch: h.Arch, Kernel: h.Kernel, OS: h.OSImage}
 	for _, a := range h.Accelerators {
