@@ -523,53 +523,38 @@ func TestEnvelopeCarriesStages(t *testing.T) {
 	}
 }
 
-func TestEnvelopeCarriesSchemaMajor(t *testing.T) {
+func TestEnvelopeCarriesSchemaVersion(t *testing.T) {
 	run := sampleRun()
 	env := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, PhaseKey(run.Status.Phase), time.Unix(1, 0), nil, false, nil)
-	if env.SchemaVersionMajor != contract.SchemaMajor {
-		t.Fatalf("schemaVersionMajor = %d, want %d", env.SchemaVersionMajor, contract.SchemaMajor)
+	if env.SchemaVersion != contract.SchemaVersion {
+		t.Fatalf("schemaVersion = %q, want %q", env.SchemaVersion, contract.SchemaVersion)
 	}
 }
 
-func TestCheckpointDeltaCarriesOnlyChangedMetrics(t *testing.T) {
+// v1 is summary-only (decision of 2026-12-12): every delivery, a checkpoint
+// included, carries the run's cumulative results, and a later checkpoint
+// carries the earlier metrics that did not move as well as the ones that did.
+func TestCheckpointIsASummaryNotADelta(t *testing.T) {
 	run := sampleRun()
-	run.UID = "delta-uid"
+	run.UID = "summary-uid"
 	run.Status.Phase = burninv1alpha1.RunRunning
 	run.Status.Results[0].Metrics = map[string]string{"same": "1", "moves": "1"}
 	now := time.Unix(1, 0)
-	cp := func(n int) *contract.Envelope {
-		return EnvelopeFor(run, "p", contract.ReasonCheckpoint, CheckpointKey(n), now, nil, false, nil)
-	}
-	if first := cp(1); first.Delta != nil {
-		t.Fatalf("first checkpoint has nothing to diff against, got %+v", first.Delta)
-	}
+	_ = EnvelopeFor(run, "p", contract.ReasonCheckpoint, CheckpointKey(1), now, nil, false, nil)
 	run.Status.Results[0].Metrics = map[string]string{"same": "1", "moves": "2", "new": "9"}
-	second := cp(2)
-	if second.Delta == nil || second.Delta.SinceSequence != 1 || len(second.Delta.Results) != 1 {
-		t.Fatalf("unexpected delta: %+v", second.Delta)
+	second := EnvelopeFor(run, "p", contract.ReasonCheckpoint, CheckpointKey(2), now, nil, false, nil)
+	raw, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got := second.Delta.Results[0].Metrics
-	if len(got) != 2 || got["moves"] != "2" || got["new"] != "9" {
-		t.Fatalf("delta must hold exactly the changed metrics, got %v", got)
+	if strings.Contains(string(raw), `"delta"`) {
+		t.Fatalf("a v1 checkpoint must not carry a delta: %s", raw)
 	}
-	// The full envelope is still sent, so existing consumers are unaffected.
-	if len(second.Results[0].Metrics) != 3 {
-		t.Fatalf("full metrics must remain: %v", second.Results[0].Metrics)
+	if got := second.Results[0].Metrics; len(got) != 3 || got["same"] != "1" {
+		t.Fatalf("checkpoint must carry every metric, unchanged ones included: %v", got)
 	}
-	// A re-build of an earlier sequence cannot be diffed honestly.
-	if again := cp(2); again.Delta != nil {
-		t.Fatalf("rebuilding a sequence must not carry a delta, got %+v", again.Delta)
-	}
-	// A non-checkpoint never carries one, and a terminal envelope forgets the run.
-	run.Status.Phase = burninv1alpha1.RunPassed
-	if fin := EnvelopeFor(run, "p", contract.ReasonPhaseChanged, "Passed", now, nil, false, nil); fin.Delta != nil {
-		t.Fatal("terminal envelope must not carry a delta")
-	}
-	lastCheckpointMu.Lock()
-	_, kept := lastCheckpoint["delta-uid"]
-	lastCheckpointMu.Unlock()
-	if kept {
-		t.Fatal("terminal envelope must release the run's checkpoint state")
+	if second.Summary != (contract.Summary{Passed: run.Status.Passed, Failed: run.Status.Failed, Errored: run.Status.Errored, Skipped: run.Status.Skipped}) {
+		t.Fatalf("summary = %+v", second.Summary)
 	}
 }
 

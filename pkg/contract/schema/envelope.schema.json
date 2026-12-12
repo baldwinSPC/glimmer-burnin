@@ -40,45 +40,6 @@
       },
       "type": "object"
     },
-    "Delta": {
-      "properties": {
-        "results": {
-          "items": {
-            "properties": {
-              "metrics": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              "name": {
-                "type": "string"
-              },
-              "nodes": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "name",
-              "metrics"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "sinceSequence": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "sinceSequence",
-        "results"
-      ],
-      "type": "object"
-    },
     "Producer": {
       "properties": {
         "commit": {
@@ -202,9 +163,6 @@
     },
     "deliveryId": {
       "type": "string"
-    },
-    "delta": {
-      "$ref": "#/$defs/Delta"
     },
     "fingerprint": {
       "additionalProperties": {
@@ -530,8 +488,10 @@
     "run": {
       "$ref": "#/$defs/RunRef"
     },
-    "schemaVersionMajor": {
-      "type": "integer"
+    "schemaVersion": {
+      "description": "Envelope schema major, \"v1\" for this schema. Absent means v1. Refuse a major you do not understand.",
+      "pattern": "^v[1-9][0-9]*$",
+      "type": "string"
     },
     "sentAt": {
       "format": "date-time",

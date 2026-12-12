@@ -30,7 +30,7 @@ func validate(root, schema map[string]any, doc any, path string) []string {
 	for k := range schema {
 		switch k {
 		case "type", "format", "const", "enum", "required", "properties", "items",
-			"additionalProperties", "$schema", "$id", "title", "description", "$defs":
+			"additionalProperties", "$schema", "$id", "title", "description", "$defs", "pattern":
 		default:
 			return []string{path + ": validator does not support keyword " + k}
 		}
@@ -52,6 +52,9 @@ func validate(root, schema map[string]any, doc any, path string) []string {
 		s, ok := doc.(string)
 		if !ok {
 			return append(errs, path+": not a string")
+		}
+		if p, ok := schema["pattern"].(string); ok && !regexp.MustCompile(p).MatchString(s) {
+			errs = append(errs, fmt.Sprintf("%s: %q does not match %s", path, s, p))
 		}
 		if schema["format"] == "date-time" {
 			if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
@@ -129,6 +132,7 @@ func TestValidatorRejects(t *testing.T) {
 	for name, doc := range map[string]string{
 		"missing deliveryId": `{"version":"burnin.glimmer.ai/v1alpha1","reason":"Checkpoint","sentAt":"2026-01-01T00:00:00Z","run":{"namespace":"a","name":"b","uid":"c"},"phase":"Running","baseline":false,"summary":{"passed":0,"failed":0,"errored":0,"skipped":0}}`,
 		"wrong type":         `{"version":"burnin.glimmer.ai/v1alpha1","deliveryId":1}`,
+		"bad schemaVersion":  `{"version":"burnin.glimmer.ai/v1alpha1","schemaVersion":"1","deliveryId":"d","reason":"Checkpoint","sentAt":"2026-01-01T00:00:00Z","run":{"namespace":"a","name":"b","uid":"c"},"phase":"Running","baseline":false,"summary":{"passed":0,"failed":0,"errored":0,"skipped":0}}`,
 	} {
 		var d any
 		_ = json.Unmarshal([]byte(doc), &d)
@@ -138,8 +142,8 @@ func TestValidatorRejects(t *testing.T) {
 	}
 }
 
-// Envelopes the operator builds, one per reason plus a checkpoint carrying a
-// delta, must satisfy the schema generated from the same types.
+// Envelopes the operator builds, one per reason plus a second checkpoint, must
+// satisfy the schema generated from the same types.
 func TestBuiltEnvelopesMatchSchema(t *testing.T) {
 	s := loadSchema(t)
 	started := metav1.NewTime(time.Unix(1750000000, 0))
@@ -166,11 +170,7 @@ func TestBuiltEnvelopesMatchSchema(t *testing.T) {
 		build(contract.ReasonCheckpoint, "1"),
 	}
 	run.Status.Results[0].Metrics["b"] = "3"
-	last := build(contract.ReasonCheckpoint, "2")
-	if last.Delta == nil {
-		t.Fatal("second checkpoint carries no delta")
-	}
-	envs = append(envs, last)
+	envs = append(envs, build(contract.ReasonCheckpoint, "2"))
 	for i, e := range envs {
 		raw, err := json.Marshal(e)
 		if err != nil {
