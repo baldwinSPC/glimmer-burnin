@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // ContainerRuntime runs one container to completion.
@@ -76,7 +78,7 @@ type CLIRuntime struct {
 	// GPUFlagStyle selects how accelerator access is requested. Empty means
 	// autodetected at construction.
 	GPUFlagStyle GPUFlagStyle
-	// RunID labels every container this runtime starts with LabelRun=RunID,
+	// RunID labels every container this runtime starts with LabelRunKey()=RunID,
 	// so another process can find a run's containers when this one was
 	// SIGKILLed before it could stop them. Empty starts them unlabelled; each
 	// is still named, and stopped by that name.
@@ -90,8 +92,13 @@ type CLIRuntime struct {
 	Policy *Policy
 }
 
-// LabelRun is the label naming the run a container belongs to: the key the
+// LabelRunKey is the label naming the run a container belongs to: the key the
 // operator puts on a run's pods, so one query finds a run on either path.
+func LabelRunKey() string { return identity.Key("run") }
+
+// LabelRun is LabelRunKey() under the default label domain.
+//
+// Deprecated: use LabelRunKey(); correct only for the default label domain.
 const LabelRun = "burnin.glimmer.ai/run"
 
 // StopTimeout bounds stopping one container after its run's context ended. A
@@ -227,7 +234,7 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 		defer cancel()
 	}
 
-	if r.Policy != nil {
+	if r.Policy != nil && !spec.pulled {
 		var err error
 		if spec, err = r.Policy.Apply(ctx, spec); err != nil {
 			return Execution{}, fmt.Errorf("refused by policy: %w", err)
@@ -404,7 +411,7 @@ func (r *CLIRuntime) stop(name string) (report string, confirmed bool) {
 	report = fmt.Sprintf("container %s may still be running: %s kill: %s; %s rm --force: %s",
 		name, r.Binary, failure(killOut, killErr), r.Binary, failure(rmOut, rmErr))
 	if r.RunID != "" {
-		report += fmt.Sprintf("; this run's containers carry the label %s=%s", LabelRun, r.RunID)
+		report += fmt.Sprintf("; this run's containers carry the label %s=%s", LabelRunKey(), r.RunID)
 	}
 	return report, false
 }
@@ -441,9 +448,13 @@ func isExitError(err error, out *Execution) bool {
 func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	args := []string{"run", "--rm", "--name", name}
 	if r.RunID != "" {
-		args = append(args, "--label", LabelRun+"="+r.RunID)
+		args = append(args, "--label", LabelRunKey()+"="+r.RunID)
 	}
-	if r.Policy != nil && r.Policy.Pull != "" {
+	switch {
+	case spec.pulled:
+		// docker, podman and nerdctl all take --pull never on run.
+		args = append(args, "--pull", "never")
+	case r.Policy != nil && r.Policy.Pull != "":
 		args = append(args, "--pull", r.Policy.Pull)
 	}
 

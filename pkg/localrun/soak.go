@@ -120,6 +120,9 @@ type Resume struct {
 	InProgress *TestResult
 	// InFlight is the attempt that was running when the session ended, or nil.
 	InFlight *InFlight
+	// StageInFlight are the attempts of a mixed-load stage's members that were
+	// running together when the session ended, or nil. See StageJournal.
+	StageInFlight []InFlight
 	// Cause is the lost attempt's message, led by HostInterruptedCause.
 	Cause string
 	// From names the session being continued, for Continuity.ResumedFrom.

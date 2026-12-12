@@ -3,9 +3,12 @@
 # a container outlives the client that started it, as theirs do.
 #
 #   STUB_STATE        directory holding argv (one line per call) and one
-#                     running.<name> file per running container
+#                     running.<name> file per running container, holding its
+#                     --label
 #   STUB_TICKS        50 ms ticks a container runs before exiting 0 by itself;
 #                     unset or 0 runs it until it is killed
+#   STUB_PULL_SECONDS how long a pull takes; an image is present unless
+#                     STUB_IMAGE_ABSENT is 1
 #   STUB_DAEMON_DOWN  when 1, kill and rm fail as they do with no daemon
 #   STUB_HEARTBEAT    "once" prints heartbeat_seq=1 and then never again (a
 #                     hung runner); "tick" prints an advancing one every tick
@@ -15,14 +18,16 @@ printf '%s\n' "$*" >>"$state/argv"
 case "$1" in
 run)
 	name=
+	label=
 	prev=
 	window=
 	for a in "$@"; do
 		if [ "$prev" = --name ]; then name=$a; fi
+		if [ "$prev" = --label ]; then label=$a; fi
 		case "$a" in BURNIN_DURATION_SECONDS=*) window=${a#BURNIN_DURATION_SECONDS=} ;; esac
 		prev=$a
 	done
-	: >"$state/running.$name"
+	printf '%s' "$label" >"$state/running.$name"
 	# The client relays SIGTERM to the container's PID 1, which has no handler
 	# and drops it, so the client stays attached and the container runs on.
 	trap '' TERM INT
@@ -57,6 +62,28 @@ kill | rm)
 	# docker's rm --force exits 0 for a container that is already gone.
 	if [ "$1" = rm ]; then exit 0; fi
 	exit 1
+	;;
+image)
+	if [ "${STUB_IMAGE_ABSENT:-}" = 1 ]; then exit 1; fi
+	exit 0
+	;;
+pull)
+	sleep "${STUB_PULL_SECONDS:-0}" >/dev/null 2>&1
+	exit 0
+	;;
+ps)
+	# Only the form ListRun uses: --filter label=KEY=VALUE --format {{.Names}}.
+	want=
+	prev=
+	for a in "$@"; do
+		if [ "$prev" = --filter ]; then want=${a#label=}; fi
+		prev=$a
+	done
+	for f in "$state"/running.*; do
+		[ -f "$f" ] || continue
+		if [ "$(cat "$f")" = "$want" ]; then echo "${f##*/running.}"; fi
+	done
+	exit 0
 	;;
 esac
 echo "stub runtime: unexpected call: $*" >&2

@@ -87,6 +87,7 @@ type (
 	AcceleratorModePolicy     = v1alpha1.AcceleratorModePolicy
 	ManifestRef               = v1alpha1.ManifestRef
 	FaultWatchSpec            = v1alpha1.FaultWatchSpec
+	NodeAgentSpec             = v1alpha1.NodeAgentSpec
 	InventorySource           = v1alpha1.InventorySource
 	StageResult               = v1alpha1.StageResult
 	ExecutionOrder            = v1alpha1.ExecutionOrder
@@ -118,9 +119,7 @@ type (
 )
 
 const (
-	AnnotationCordonOwner                            = v1alpha1.AnnotationCordonOwner
-	AnnotationHeatExpected                           = v1alpha1.AnnotationHeatExpected
-	AnnotationPriorUnschedulable                     = v1alpha1.AnnotationPriorUnschedulable
+	DefaultNodeAgentSocketGroup                      = v1alpha1.DefaultNodeAgentSocketGroup
 	AttemptErrorRetry                                = v1alpha1.AttemptErrorRetry
 	AttemptInitial                                   = v1alpha1.AttemptInitial
 	AttemptRepeat                                    = v1alpha1.AttemptRepeat
@@ -195,12 +194,8 @@ const (
 	SyntheticResultResolve                           = v1alpha1.SyntheticResultResolve
 	AdmissionQueue                                   = v1alpha1.AdmissionQueue
 	AdmissionRefuse                                  = v1alpha1.AdmissionRefuse
-	AnnotationFailureHold                            = v1alpha1.AnnotationFailureHold
-	AnnotationNodePowerWatts                         = v1alpha1.AnnotationNodePowerWatts
-	AnnotationReleaseHold                            = v1alpha1.AnnotationReleaseHold
 	ConditionRackCapacity                            = v1alpha1.ConditionRackCapacity
 	DefaultDrainTimeoutSeconds                       = v1alpha1.DefaultDrainTimeoutSeconds
-	DefaultFailureTaintKey                           = v1alpha1.DefaultFailureTaintKey
 	DefaultRackTopologyKey                           = v1alpha1.DefaultRackTopologyKey
 	DrainEvict                                       = v1alpha1.DrainEvict
 	DrainNone                                        = v1alpha1.DrainNone
@@ -225,20 +220,14 @@ const (
 	PreflightOccupancyCheck                          = v1alpha1.PreflightOccupancyCheck
 	ReasonPreflightCheckFailed                       = v1alpha1.ReasonPreflightCheckFailed
 	ReasonPreflightCheckPassed                       = v1alpha1.ReasonPreflightCheckPassed
-	AnnotationLoadedSince                            = v1alpha1.AnnotationLoadedSince
-	LabelTray                                        = v1alpha1.LabelTray
 	ReasonRackRamping                                = v1alpha1.ReasonRackRamping
 	ScopeRack                                        = v1alpha1.ScopeRack
-	AnnotationFabricRails                            = v1alpha1.AnnotationFabricRails
-	AnnotationPowerFeeds                             = v1alpha1.AnnotationPowerFeeds
-	LabelScaleUpDomain                               = v1alpha1.LabelScaleUpDomain
 	ScaleUpDomainAny                                 = v1alpha1.ScaleUpDomainAny
 	ScaleUpDomainSame                                = v1alpha1.ScaleUpDomainSame
 	TopologyFabricRail                               = v1alpha1.TopologyFabricRail
 	TopologyPowerFeed                                = v1alpha1.TopologyPowerFeed
 	TopologyScaleUpDomain                            = v1alpha1.TopologyScaleUpDomain
 	ReasonFingerprintInventoryChanged                = v1alpha1.ReasonFingerprintInventoryChanged
-	LabelRequalify                                   = v1alpha1.LabelRequalify
 	ManifestKeyDefault                               = v1alpha1.ManifestKeyDefault
 	ConditionNodeFingerprintSoftwareDrifted          = v1alpha1.ConditionNodeFingerprintSoftwareDrifted
 	ConditionAcceleratorModesVerified                = v1alpha1.ConditionAcceleratorModesVerified
@@ -279,7 +268,6 @@ const (
 	ApplicabilityIfPresent                           = v1alpha1.ApplicabilityIfPresent
 	CycleStageBaseline                               = v1alpha1.CycleStageBaseline
 	CycleStageAwaitingReady                          = v1alpha1.CycleStageAwaitingReady
-	BMCCredentialLabel                               = v1alpha1.BMCCredentialLabel
 	MaxCycles                                        = v1alpha1.MaxCycles
 	CycleMethodLinkFlap                              = v1alpha1.CycleMethodLinkFlap
 	ThermalStageBaseline                             = v1alpha1.ThermalStageBaseline
@@ -294,4 +282,42 @@ const (
 	PairRailByRail                                   = v1alpha1.PairRailByRail
 	KindPCIeLinkSoak                                 = v1alpha1.KindPCIeLinkSoak
 	KindGPUDirectStorage                             = v1alpha1.KindGPUDirectStorage
+)
+
+// Label, annotation and taint keys follow the configured label domain
+// (pkg/identity), so they are functions, not constants.
+var (
+	AnnotationCordonOwnerKey        = v1alpha1.AnnotationCordonOwnerKey
+	AnnotationFabricRailsKey        = v1alpha1.AnnotationFabricRailsKey
+	AnnotationFailureHoldKey        = v1alpha1.AnnotationFailureHoldKey
+	AnnotationHeatExpectedKey       = v1alpha1.AnnotationHeatExpectedKey
+	AnnotationLoadedSinceKey        = v1alpha1.AnnotationLoadedSinceKey
+	AnnotationNodePowerWattsKey     = v1alpha1.AnnotationNodePowerWattsKey
+	AnnotationPowerFeedsKey         = v1alpha1.AnnotationPowerFeedsKey
+	AnnotationPriorUnschedulableKey = v1alpha1.AnnotationPriorUnschedulableKey
+	AnnotationReleaseHoldKey        = v1alpha1.AnnotationReleaseHoldKey
+	BMCCredentialLabelKey           = v1alpha1.BMCCredentialLabelKey
+	FailureTaintKey                 = v1alpha1.FailureTaintKey
+	LabelRequalifyKey               = v1alpha1.LabelRequalifyKey
+	LabelScaleUpDomainKey           = v1alpha1.LabelScaleUpDomainKey
+	LabelTrayKey                    = v1alpha1.LabelTrayKey
+)
+
+// Deprecated default-domain constants, kept so importers keep compiling; see
+// the functions above.
+const (
+	AnnotationCordonOwner        = v1alpha1.AnnotationCordonOwner        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationFabricRails        = v1alpha1.AnnotationFabricRails        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationFailureHold        = v1alpha1.AnnotationFailureHold        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationHeatExpected       = v1alpha1.AnnotationHeatExpected       //nolint:staticcheck // re-exported deprecated alias
+	AnnotationLoadedSince        = v1alpha1.AnnotationLoadedSince        //nolint:staticcheck // re-exported deprecated alias
+	AnnotationNodePowerWatts     = v1alpha1.AnnotationNodePowerWatts     //nolint:staticcheck // re-exported deprecated alias
+	AnnotationPowerFeeds         = v1alpha1.AnnotationPowerFeeds         //nolint:staticcheck // re-exported deprecated alias
+	AnnotationPriorUnschedulable = v1alpha1.AnnotationPriorUnschedulable //nolint:staticcheck // re-exported deprecated alias
+	AnnotationReleaseHold        = v1alpha1.AnnotationReleaseHold        //nolint:staticcheck // re-exported deprecated alias
+	BMCCredentialLabel           = v1alpha1.BMCCredentialLabel           //nolint:staticcheck // re-exported deprecated alias
+	DefaultFailureTaintKey       = v1alpha1.DefaultFailureTaintKey       //nolint:staticcheck // re-exported deprecated alias
+	LabelRequalify               = v1alpha1.LabelRequalify               //nolint:staticcheck // re-exported deprecated alias
+	LabelScaleUpDomain           = v1alpha1.LabelScaleUpDomain           //nolint:staticcheck // re-exported deprecated alias
+	LabelTray                    = v1alpha1.LabelTray                    //nolint:staticcheck // re-exported deprecated alias
 )

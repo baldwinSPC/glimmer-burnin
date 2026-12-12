@@ -40,11 +40,11 @@ func (h *harness) podsByTest(runName string) map[string]map[string]bool {
 	h.t.Helper()
 	out := map[string]map[string]bool{}
 	for _, pod := range h.livePods(runName) {
-		test := pod.Labels[labelTest]
+		test := pod.Labels[labelTest()]
 		if out[test] == nil {
 			out[test] = map[string]bool{}
 		}
-		out[test][pod.Labels[labelNode]] = true
+		out[test][pod.Labels[labelNode()]] = true
 	}
 	return out
 }
@@ -122,7 +122,7 @@ func TestStage_MembersShareOneWindow(t *testing.T) {
 
 	pods := map[string]string{}
 	for _, pod := range h.livePods("run1") {
-		pods[pod.Labels[labelTest]] = envOf(pod, "BURNIN_DURATION_SECONDS")
+		pods[pod.Labels[labelTest()]] = envOf(pod, "BURNIN_DURATION_SECONDS")
 	}
 	if pods["health"] != "1800" || pods["soak"] != "1800" {
 		t.Errorf("durations = %v, want both duration-honouring members at the stage window of 1800", pods)
@@ -157,7 +157,7 @@ func TestStage_AMemberIsNeverRetriedAlone(t *testing.T) {
 	h.nowVal = h.nowVal.Add(10 * time.Minute)
 	// The soak passes; host-health dies at the very end, machinery not hardware.
 	for _, pod := range h.livePods("run1") {
-		if pod.Labels[labelTest] == "health" {
+		if pod.Labels[labelTest()] == "health" {
 			h.finishPod(pod, 137, "", "OOMKilled")
 		} else {
 			h.finishPod(pod, 0, measured, "Completed")
@@ -228,7 +228,7 @@ func TestStage_NonSustainedMemberKeepsTheSoaksHeatDeclaration(t *testing.T) {
 	h.reconcile("run1")
 	h.nowVal = h.nowVal.Add(time.Minute)
 	for _, pod := range h.livePods("run1") {
-		if pod.Labels[labelTest] == "health" {
+		if pod.Labels[labelTest()] == "health" {
 			h.finishPod(pod, 0, measured, "Completed")
 		}
 	}
@@ -266,7 +266,7 @@ func TestNodeMajor_EachNodeRunsItsWholeProfileFirst(t *testing.T) {
 		if len(live) != 1 {
 			t.Fatalf("live pods = %v, want exactly %s", h.podsByTest("run1"), want)
 		}
-		got := live[0].Labels[labelTest] + "@" + live[0].Labels[labelNode]
+		got := live[0].Labels[labelTest()] + "@" + live[0].Labels[labelNode()]
 		if got != want {
 			t.Fatalf("running %s, want %s — node-major runs a node's whole profile before the next node", got, want)
 		}
@@ -335,7 +335,7 @@ func TestNodeMajor_HoldsANodeBetweenItsTests(t *testing.T) {
 		h.reconcile("run1")
 	}
 	live = h.livePods("run1")
-	if len(live) != 1 || live[0].Labels[labelTest] != "post" || live[0].Labels[labelNode] != "spark-a" {
+	if len(live) != 1 || live[0].Labels[labelTest()] != "post" || live[0].Labels[labelNode()] != "spark-a" {
 		t.Fatalf("live pods = %v after resume, want post on spark-a", h.podsByTest("run1"))
 	}
 }
@@ -354,7 +354,7 @@ func TestTestMajor_IsStillTheDefault(t *testing.T) {
 	for i := 0; i < 20 && len(order) < 4; i++ {
 		h.reconcile("run1")
 		for _, pod := range h.livePods("run1") {
-			order = append(order, pod.Labels[labelTest]+"@"+pod.Labels[labelNode])
+			order = append(order, pod.Labels[labelTest()]+"@"+pod.Labels[labelNode()])
 			h.startPod(pod)
 			h.finishPod(pod, 0, fp4Stdout, "Completed")
 		}
@@ -521,7 +521,7 @@ func TestFoldStage_Precedence(t *testing.T) {
 // whole jitter bound.
 func TestStage_MembersShareOneStartJitter(t *testing.T) {
 	run := newRun("r", "mixed", "a")
-	run.Annotations = map[string]string{loadShapingAnnotation: `{"startJitterSeconds":120}`}
+	run.Annotations = map[string]string{loadShapingAnnotation(): `{"startJitterSeconds":120}`}
 	h := newHarness(t,
 		gb10Node("a"),
 		stageSoak("soak", 600),
@@ -665,7 +665,7 @@ func TestStageJitterExempt(t *testing.T) {
 	if stageJitterExempt(run, p, "mix") {
 		t.Error("no power-sync pinned, yet the stage with a power-swing member skips the jitter")
 	}
-	run.Annotations = map[string]string{powerSyncPinnedAnnotation: `{"periodMs":60000,"dutyPct":50,"maxHighNodes":1}`}
+	run.Annotations = map[string]string{powerSyncPinnedAnnotation(): `{"periodMs":60000,"dutyPct":50,"maxHighNodes":1}`}
 	if !stageJitterExempt(run, p, "mix") {
 		t.Error("power-sync pinned: the stage holding the synced swing must skip the jitter as a whole")
 	}

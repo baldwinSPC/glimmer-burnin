@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -68,7 +70,7 @@ const faultWatchResultName = "fault-watch"
 
 // labelFaultWatch marks a watcher pod with its run's name. Deliberately NOT
 // labelRun: see the file comment.
-const labelFaultWatch = "burnin.glimmer.ai/fault-watch"
+func labelFaultWatch() string { return identity.Key("fault-watch") }
 
 // faultWatchInterval is the cadence the operator asks the watcher to re-read its
 // counters at. It is passed explicitly so the wait below is sized from the same
@@ -109,9 +111,9 @@ func (r *BurnInRunReconciler) watcherPod(ctx context.Context, run *burninv1alpha
 	}
 	pod.Name = faultWatchPodName(run, node)
 	pod.Labels = map[string]string{
-		labelFaultWatch: run.Name,
-		labelNode:       node,
-		labelTest:       fw.Name,
+		labelFaultWatch(): run.Name,
+		labelNode():       node,
+		labelTest():       fw.Name,
 	}
 	// No deadline of its own: its window is the run's, and the run ends it.
 	pod.Spec.ActiveDeadlineSeconds = nil
@@ -134,14 +136,14 @@ func (r *BurnInRunReconciler) watcherPod(ctx context.Context, run *burninv1alpha
 // watcherPods returns this run's watcher pods by node.
 func (r *BurnInRunReconciler) watcherPods(ctx context.Context, run *burninv1alpha1.BurnInRun) (map[string]*corev1.Pod, error) {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch: run.Name}); err != nil {
+	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch(): run.Name}); err != nil {
 		return nil, err
 	}
 	out := map[string]*corev1.Pod{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if ownedBy(pod, run) {
-			out[pod.Labels[labelNode]] = pod
+			out[pod.Labels[labelNode()]] = pod
 		}
 	}
 	return out, nil
@@ -280,7 +282,7 @@ func (r *BurnInRunReconciler) harvestFaultWatch(ctx context.Context, run *burnin
 		var logs string
 		var logErr error
 		if pod != nil {
-			logs, logErr = r.fetchLogs(ctx, pod)
+			logs, logErr = readWatcherLog(r.fetchLogs(ctx, pod))
 		}
 		rep, ok := runner.ParseFaultWatch(string(p.FaultWatch.Spec.Kind), logs)
 
@@ -310,6 +312,20 @@ func (r *BurnInRunReconciler) harvestFaultWatch(ctx context.Context, run *burnin
 	}
 	recount(run)
 	return 0, nil
+}
+
+// readWatcherLog accepts a log whose head was dropped. A watcher's log is
+// EXPECTED to outgrow the read window on any run longer than a few hours, and
+// the protocol is built for that: the report is the last self-contained block,
+// at the end, and the head read adds only identity lines, never a marker. So a
+// truncated read that returned text is a good read; whether that text holds a
+// current block is ParseFaultWatch's question, and "no block" is still an
+// Error. A truncated read with no text, or any other error, is a read failure.
+func readWatcherLog(text string, err error) (string, error) {
+	if errors.Is(err, ErrLogTruncated) && strings.TrimSpace(text) != "" {
+		return text, nil
+	}
+	return text, err
 }
 
 func dropFaultWatchResult(run *burninv1alpha1.BurnInRun, node string) {

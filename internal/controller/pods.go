@@ -15,33 +15,36 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // Pod labels used to find a run's pods and attribute them to a test/node/attempt.
-const (
-	labelRun  = "burnin.glimmer.ai/run"
-	labelTest = "burnin.glimmer.ai/test"
-	labelNode = "burnin.glimmer.ai/node"
-	// labelAttempt carries the 1-based attempt index. It exists because a test
-	// no longer maps to one pod: RepeatCount and RetryOnErrorLimit both mint
-	// further executions on the same (test, node), and each one is its own pod
-	// with its own exit code and its own log. Without the label, `kubectl get
-	// pods -l burnin.glimmer.ai/test=soak` returns a pile of pods with no way
-	// to tell the third repeat from the retry that followed an error.
-	labelAttempt = "burnin.glimmer.ai/attempt"
-	// labelPairRole is "server" or "client" on the two pods of a Pair-scope
-	// execution, and is absent at Node scope. It is also the headless Service's
-	// selector discriminator, so it is what makes the rendezvous addressable.
-	labelPairRole = "burnin.glimmer.ai/pair-role"
-	// labelRank carries the 0-based rank on the pods of a Group-scope execution,
-	// and is absent at every other scope. It is not a selector — the rendezvous
-	// Service matches on (run, test, attempt) and addresses individual pods by
-	// hostname — it exists so that `kubectl get pods -l burnin.glimmer.ai/rank=0`
-	// finds the root of a collective without anybody decoding a name hash.
-	labelRank = "burnin.glimmer.ai/rank"
-)
+// Each is a function because the label domain is set at start-up.
+func labelRun() string  { return identity.Key("run") }
+func labelTest() string { return identity.Key("test") }
+func labelNode() string { return identity.Key("node") }
+
+// labelAttempt carries the 1-based attempt index. It exists because a test
+// no longer maps to one pod: RepeatCount and RetryOnErrorLimit both mint
+// further executions on the same (test, node), and each one is its own pod
+// with its own exit code and its own log. Without the label, `kubectl get
+// pods -l burnin.glimmer.ai/test=soak` returns a pile of pods with no way
+// to tell the third repeat from the retry that followed an error.
+func labelAttempt() string { return identity.Key("attempt") }
+
+// labelPairRole is "server" or "client" on the two pods of a Pair-scope
+// execution, and is absent at Node scope. It is also the headless Service's
+// selector discriminator, so it is what makes the rendezvous addressable.
+func labelPairRole() string { return identity.Key("pair-role") }
+
+// labelRank carries the 0-based rank on the pods of a Group-scope execution,
+// and is absent at every other scope. It is not a selector — the rendezvous
+// Service matches on (run, test, attempt) and addresses individual pods by
+// hostname — it exists so that `kubectl get pods -l burnin.glimmer.ai/rank=0`
+// finds the root of a collective without anybody decoding a name hash.
+func labelRank() string { return identity.Key("rank") }
 
 // defaultDurationSeconds bounds a test whose spec does not: an unbounded
 // acceptance pod that hangs would wedge the whole run.
@@ -147,15 +150,15 @@ func podNameForRole(run *burninv1alpha1.BurnInRun, testIndex int, node string, a
 // run in flight across an operator upgrade must keep finding the pods it
 // already created: changing the width under it would look exactly like every
 // pod vanishing at once.
-const podNameSchemeAnnotation = "burnin.glimmer.ai/pod-name-scheme"
+func podNameSchemeAnnotation() string { return identity.Key("pod-name-scheme") }
 
-// podNameSchemeWide is the only value podNameSchemeAnnotation takes.
+// podNameSchemeWide is the only value podNameSchemeAnnotation() takes.
 const podNameSchemeWide = "hash64"
 
 // podNameHashBytes is how many bytes of the identity hash a pod name carries:
 // eight for a run pinned by this version, four for one pinned before.
 func podNameHashBytes(run *burninv1alpha1.BurnInRun) int {
-	if run.Annotations[podNameSchemeAnnotation] == podNameSchemeWide {
+	if run.Annotations[podNameSchemeAnnotation()] == podNameSchemeWide {
 		return 8
 	}
 	return 4
@@ -657,17 +660,17 @@ func podForTest(
 	}
 
 	labels := map[string]string{
-		labelRun:     run.Name,
-		labelTest:    testName,
-		labelNode:    node,
-		labelAttempt: strconv.Itoa(int(attempt)),
+		labelRun():     run.Name,
+		labelTest():    testName,
+		labelNode():    node,
+		labelAttempt(): strconv.Itoa(int(attempt)),
 	}
 	if rv != nil {
 		switch rv.scope {
 		case burninv1alpha1.ScopeGroup:
-			labels[labelRank] = strconv.Itoa(rv.rank)
+			labels[labelRank()] = strconv.Itoa(rv.rank)
 		default:
-			labels[labelPairRole] = rv.role
+			labels[labelPairRole()] = rv.role
 		}
 	}
 
@@ -793,18 +796,18 @@ func headlessServiceForRendezvous(run *burninv1alpha1.BurnInRun, testIndex int, 
 			Name:      rendezvousServiceName(run, testIndex, attempt),
 			Namespace: run.Namespace,
 			Labels: map[string]string{
-				labelRun:     run.Name,
-				labelTest:    testName,
-				labelAttempt: strconv.Itoa(int(attempt)),
+				labelRun():     run.Name,
+				labelTest():    testName,
+				labelAttempt(): strconv.Itoa(int(attempt)),
 			},
 		},
 		Spec: corev1.ServiceSpec{
 			ClusterIP:                corev1.ClusterIPNone,
 			PublishNotReadyAddresses: true,
 			Selector: map[string]string{
-				labelRun:     run.Name,
-				labelTest:    testName,
-				labelAttempt: strconv.Itoa(int(attempt)),
+				labelRun():     run.Name,
+				labelTest():    testName,
+				labelAttempt(): strconv.Itoa(int(attempt)),
 			},
 		},
 	}
@@ -1008,7 +1011,7 @@ func interruptionDetail(pod *corev1.Pod) string {
 // execution and record its result as theirs. The node label and the node-name
 // pin are what podForTest wrote; both must name the node we expect.
 func podOnNode(pod *corev1.Pod, node string) bool {
-	return pod.Labels[labelNode] == node && pinnedNodeName(pod) == node
+	return pod.Labels[labelNode()] == node && pinnedNodeName(pod) == node
 }
 
 // pinnedNodeName is the node a pod is pinned to by pinToNodeName, or "" when it

@@ -31,14 +31,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // labelSchedule attributes a BurnInRun to the BurnInSchedule that created it.
 // The owner reference is the authority — it is UID-bearing and drives both the
-// Owns() watch and history GC — but a label is what an operator can select on
+// Owns watch and history GC — but a label is what an operator can select on
 // (`kubectl get burninruns -l burnin.glimmer.ai/schedule=weekly-soak`), and
 // reading a schedule's history back is the whole point of keeping it.
-const labelSchedule = "burnin.glimmer.ai/schedule"
+func labelSchedule() string { return identity.Key("schedule") }
 
 // annotationScheduledAt records the cron tick a run was created for, in RFC3339.
 //
@@ -47,7 +48,7 @@ const labelSchedule = "burnin.glimmer.ai/schedule"
 // started eleven minutes late (slow watch, controller restart, busy apiserver)
 // is still attributable to the 03:00 Sunday tick rather than looking like an
 // unscheduled ad-hoc run.
-const annotationScheduledAt = "burnin.glimmer.ai/scheduled-at"
+func annotationScheduledAt() string { return identity.Key("scheduled-at") }
 
 // conditionScheduleValid is False when spec.schedule or spec.timeZone does not
 // parse. A schedule that cannot be parsed creates nothing, so without a
@@ -309,8 +310,8 @@ func (r *BurnInScheduleReconciler) runForTick(sched *burninv1alpha1.BurnInSchedu
 			// piece of evidence about one tick, and reusing a name would
 			// invite a later tick to overwrite an earlier tick's verdict.
 			GenerateName: truncate(sched.Name, 200) + "-",
-			Labels:       map[string]string{labelSchedule: sched.Name},
-			Annotations:  map[string]string{annotationScheduledAt: tick.UTC().Format(time.RFC3339)},
+			Labels:       map[string]string{labelSchedule(): sched.Name},
+			Annotations:  map[string]string{annotationScheduledAt(): tick.UTC().Format(time.RFC3339)},
 		},
 		Spec: burninv1alpha1.BurnInRunSpec{
 			ProfileRef: sched.Spec.ProfileRef,
@@ -681,7 +682,7 @@ func concurrencyPolicy(sched *burninv1alpha1.BurnInSchedule) burninv1alpha1.Sche
 // controller, so it ties easily and can disagree with our clock — and a tie
 // decides which evidence history GC destroys.
 func runOrderKey(run *burninv1alpha1.BurnInRun) time.Time {
-	if v := run.Annotations[annotationScheduledAt]; v != "" {
+	if v := run.Annotations[annotationScheduledAt()]; v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			return t
 		}

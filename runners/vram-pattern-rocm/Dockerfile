@@ -8,7 +8,8 @@
 #
 # Licensing:
 #   - our source        Apache-2.0   (vram_pattern_rocm.cc, vram_pattern.h,
-#                                     vram_budget.h, device_fold.h, gfx_offload.h)
+#                                     vram_budget.h, device_fold.h, gfx_offload.h,
+#                                     amd_health.h, amd_ras.h, kmsg/)
 #   - third-party       none linked beyond the HIP runtime
 #   - shipped runtime   MIT          (ROCm HIP runtime and its ROCm deps)
 #
@@ -43,6 +44,7 @@ RUN set -eu; \
     }
 
 COPY vram_pattern_rocm.cc vram_pattern.h vram_budget.h device_fold.h gfx_offload.h rocm_targets check_offload.sh amd_health.h amd_ras.h /src/
+COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the
 # build when any listed target is missing from the code objects.

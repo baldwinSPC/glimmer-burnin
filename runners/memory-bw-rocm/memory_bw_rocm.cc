@@ -120,7 +120,7 @@ int emitMarker(const char *marker, const std::string &why, int code) {
 	// The RAS deltas as evidence on every path; a no-op once the pass path
 	// has already printed and judged them.
 	amdras::process().Close(stdout, nullptr);
-	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", configWarnings.c_str());
+	if (!configWarnings.empty()) std::printf("config_warnings=%s\n", burnin::devices::sanitizeValue(configWarnings).c_str());
 	if (why.empty()) {
 		std::printf("%s\n", marker);
 	} else {
@@ -455,6 +455,8 @@ struct PeerOutcome {
 	int exitCode = kExitPass;
 	std::string reason;
 	std::vector<peermatrix::Cell> cells;
+	std::vector<std::string> topology;  // one evidence line per device
+	bool topologyKnown = false;         // sysfs stated the XGMI topology of at least one device
 	bool floorsDisabled = false;
 	double elapsedS = 0;
 };
@@ -528,6 +530,10 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 		devs[d].pciAddress = addr;
 		devs[d].pciIdKnown = peermatrix::parsePciId(
 		    readSmallFile(std::string("/sys/bus/pci/devices/") + addr + "/device"), &devs[d].pciDevice);
+		// The hive and XGMI device ID name each cell's link independently of
+		// this boot's ordinals, and gate the floor; see peer_matrix.h.
+		devs[d].xgmi = peermatrix::readXgmiIdentity("/sys/bus/pci/devices", addr);
+		out->topology.push_back(peermatrix::topologyLine(di, devs[d]));
 
 		if ((e = hipMalloc(&src[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc src", e); return; }
 		if ((e = hipMalloc(&dst[d], bytes)) != hipSuccess) { setError(tag + "hipMalloc dst", e); return; }
@@ -538,6 +544,8 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 			return;
 		}
 	}
+
+	out->topologyKnown = peermatrix::anyTopologyKnown(devs);
 
 	// Peer access, enabled once per ordered pair. A cell needs both ways: the
 	// write direction runs on the source and touches the destination's memory,
@@ -568,6 +576,9 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 			peermatrix::Cell c;
 			c.src = si;
 			c.dst = dI;
+			c.srcXgmi = devs[s].xgmi;
+			c.dstXgmi = devs[d].xgmi;
+			c.topologyUnjudged = peermatrix::topologyUnjudged(devs, si, dI);
 			std::uint32_t linkType = 0, hops = 0;
 			if (hipExtGetLinkTypeAndHopCount(si, dI, &linkType, &hops) == hipSuccess) {
 				c.linkType = static_cast<int>(linkType);
@@ -586,7 +597,7 @@ void runPeerMatrix(int count, long bufferMiB, long passes, bool floorsDisabled, 
 				c.floorGBs = 0;
 				c.noFloorWhy = "floors disabled by MEMORY_BW_PEER_FLOOR=off";
 			}
-			const std::string pair = peermatrix::pairName(si, dI);
+			const std::string pair = peermatrix::cellName(c);
 
 			// Two directions, each into a cleared destination, each verified.
 			struct Dir {
@@ -750,7 +761,7 @@ static int runMain() {
 	}
 	const long windowS = devices::deviceWindowSeconds(durationSeconds, planCount, conc.mode);
 	std::printf("device_window_s=%ld\n", windowS);
-	std::printf("device_concurrency=%s\n", devices::concurrencyName(conc.mode));
+	std::printf("device_concurrency=%s\n", burnin::devices::sanitizeValue(devices::concurrencyName(conc.mode)).c_str());
 
 	// ── run every device ─────────────────────────────────────────────────────
 	std::vector<DeviceResult> results(planCount);
@@ -777,8 +788,8 @@ static int runMain() {
 	// why identity keys keep the first device's meaning.
 	if (!results.empty() && results.front().identityRead) {
 		const DeviceResult &d0 = results.front();
-		std::printf("gpu_name=%s\n", d0.name.c_str());
-		std::printf("gfx_target=%s\n", d0.gfxTarget.c_str());
+		std::printf("gpu_name=%s\n", burnin::devices::sanitizeValue(d0.name).c_str());
+		std::printf("gfx_target=%s\n", burnin::devices::sanitizeValue(d0.gfxTarget).c_str());
 		std::printf("device_memory_total_bytes=%llu\n", d0.deviceMemoryTotalBytes);
 	}
 
@@ -790,6 +801,7 @@ static int runMain() {
 	PeerOutcome peer;
 	if (planCount >= 2) {
 		runPeerMatrix(planCount, bufferMiB, peerPasses, peerFloorsOff, &peer);
+		for (const std::string &line : peer.topology) std::printf("%s\n", line.c_str());
 		for (const peermatrix::Cell &c : peer.cells) {
 			std::printf("%s\n", peermatrix::cellLine(c).c_str());
 		}
@@ -821,6 +833,22 @@ static int runMain() {
 			std::printf("peerLinkFloorGBs=n/a\n");
 		}
 		std::printf("peer_links_floored=%d\npeerLinksBelowFloor=%d\n", ps.floored, ps.belowFloor);
+		// Pairs the XGMI topology could not judge (read for one end only).
+		// n/a where no device exposed a topology at all: those links are
+		// identified and judged by HIP ordinal and runtime link type alone.
+		if (peer.topologyKnown) {
+			std::printf("xgmiLinksUnjudged=%d\n", ps.unjudged);
+		} else {
+			if (peer.topology.size() == static_cast<std::size_t>(planCount)) {  // every device was read
+				std::printf("peer topology: xgmi topology not exposed on any device; links identified by HIP "
+				            "ordinal and judged by the runtime link type only\n");
+			}
+			std::printf("xgmiLinksUnjudged=n/a\n");
+		}
+		for (const std::string &p : ps.unjudgedPairs) {
+			std::fprintf(stderr, "memory-bw-rocm: xgmi link %s unjudged: topology read for one device only\n",
+			             p.c_str());
+		}
 		std::printf("peer_matrix_elapsed_s=%.1f\n", peer.elapsedS);
 	}
 
@@ -840,7 +868,7 @@ static int runMain() {
 			std::string untimed;
 			for (const peermatrix::Cell &c : peer.cells) {
 				if (c.reachable && (!c.read.measured() || !c.write.measured())) {
-					untimed += (untimed.empty() ? "" : ", ") + peermatrix::pairName(c.src, c.dst);
+					untimed += (untimed.empty() ? "" : ", ") + peermatrix::cellName(c);
 				}
 			}
 			if (!untimed.empty()) {
@@ -851,6 +879,14 @@ static int runMain() {
 				for (const std::string &s : ps.violations) v += (v.empty() ? "" : "; ") + s;
 				peer.exitCode = kExitFail;
 				peer.reason = "peer link below floor: " + v;
+			} else if (ps.unjudged > 0) {
+				// Not a skipped floor: a pair the hive may link could not be
+				// judged, so the matrix as a whole is unjudged.
+				std::string pairs;
+				for (const std::string &p : ps.unjudgedPairs) pairs += (pairs.empty() ? "" : ", ") + p;
+				peer.exitCode = kExitError;
+				peer.reason = "peer matrix: xgmi topology read for one device only on " + pairs +
+				              "; those links are unjudged, hardware unjudged";
 			}
 		}
 	}

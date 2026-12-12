@@ -189,18 +189,6 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 		// Every check below (the duplicate-name check, the cluster-only
 		// warnings) then applies PER CELL, which is what makes a cell's name a
 		// result identity here as well.
-		if pt.Stage != "" {
-			// REFUSED, not warned about. This engine runs tests one after
-			// another, so a stage here would be its members run apart: every
-			// member's verdict would be honest, but the run would exist only
-			// to answer "does this node hold up under these loads AT ONCE",
-			// and it would answer a question nobody asked while a warning
-			// scrolled past. The operator runs a stage concurrently.
-			return localrun.Plan{}, nil, fmt.Errorf(
-				"profile %s: %s is in mixed-load stage %q, and burnin run executes tests one after another, "+
-					"so the stage's combined load would never be applied — run this profile under the operator, "+
-					"or remove the stage field to run its members one at a time", profile.Name, name, pt.Stage)
-		}
 		for _, cell := range plan.ExpandVariants(name, spec, pt.Required == nil || *pt.Required, pt.Variants) {
 			// Test name is result identity, and the operator enforces
 			// uniqueness at plan time. Enforced here too, or two results would
@@ -215,6 +203,9 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 
 			warnings = append(warnings, clusterOnlyFields(cell.Name, cell.Spec, rz)...)
 			warnings = append(warnings, unresolvableEnvWarnings(p, cell.Name, cell.Spec)...)
+			// Every cell of a staged entry joins the entry's stage, as in the
+			// operator; pkg/localrun runs the stage's members concurrently.
+			cell.Stage = pt.Stage
 			p.Tests = append(p.Tests, cell)
 		}
 	}
@@ -231,6 +222,12 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 	// that refuses at start and says which axis and why.
 	if err := plan.RefuseUnreachableAxes(p.Tests); err != nil {
 		return localrun.Plan{}, nil, err
+	}
+	// Mixed-load stages: refused here by the operator's rules, and each
+	// stage's combined window pinned onto its members, so the plan (and its
+	// digest) says what will run. pkg/localrun runs the members together.
+	if err := plan.PlanStages(p.Tests); err != nil {
+		return localrun.Plan{}, nil, fmt.Errorf("profile %s: %w", profile.Name, err)
 	}
 	// The CRD's capability enum (#302: SYSLOG only), which no apiserver
 	// enforces here — without this, a value the operator would never admit
@@ -297,7 +294,7 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 			return localrun.Plan{}, nil, fmt.Errorf(
 				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+
 					"Kubernetes Secret labelled %s, and there is none on bare metal — run it through the operator",
-				t.Name, api.KindRedfishOOB, api.BMCCredentialLabel)
+				t.Name, api.KindRedfishOOB, api.BMCCredentialLabelKey())
 		}
 	}
 	// And the host-access deny-lists, which nothing else checks here: these

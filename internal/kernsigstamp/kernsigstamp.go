@@ -32,13 +32,14 @@ var GoDirs = []string{"host-health", "memory-stress", "memory-retention", "disk-
 // HeaderName is the header's file name inside each kmsg/ directory.
 const HeaderName = "kernsig_table.h"
 
-// HeaderDirs are the kmsg/ directories (under runners/) that carry the header,
-// the same eleven that carry kmsg_watch.h: the six soak runners, the four link
-// soaks, and cpu-bench.
+// HeaderDirs are the kmsg/ directories (under runners/) that the generator
+// writes the header into: the six soak runners, the four link soaks, cpu-bench,
+// and vram-pattern-rocm (#953). The NVIDIA memory runners' copies (#952) are
+// held to these by runners/sharedsource_test.go.
 var HeaderDirs = []string{
 	"gpu-burn/kmsg", "gpu-burn-rocm/kmsg", "thermal-soak/kmsg", "thermal-soak-rocm/kmsg", "power-swing/kmsg",
 	"power-swing-rocm/kmsg", "pcie-link-soak/kmsg", "pcie-link-soak-rocm/kmsg", "p2p-link-soak/kmsg",
-	"p2p-link-soak-rocm/kmsg", "cpu-bench/kmsg",
+	"p2p-link-soak-rocm/kmsg", "cpu-bench/kmsg", "vram-pattern-rocm/kmsg",
 }
 
 // MachineCheckHeaderName is the host machine-check table, carried only where a
@@ -117,6 +118,14 @@ const (
 			b.WriteString(", ")
 		}
 		fmt.Fprintf(&b, "%q", c)
+	}
+	b.WriteString("}\n\n// Ordered: the first matching row wins. Warn is corrected, Fatal uncorrected.\nvar kmwMachineCheckSigs = []kmwMachineCheckRow{\n")
+	for _, r := range kernsig.MachineChecks {
+		fmt.Fprintf(&b, "\t{%q, %s, regexp.MustCompile(%s), %q, %q},\n", r.Class, goSev[r.Severity], raw(r.Pattern), r.Requires, r.Source)
+	}
+	b.WriteString("}\n\n// Ordered: the first matching row wins.\nvar kmwMemoryLocationSigs = []kmwMemoryLocationRow{\n")
+	for _, r := range kernsig.MemoryLocations {
+		fmt.Fprintf(&b, "\t{%q, regexp.MustCompile(%s), %q, %q},\n", r.Class, raw(r.Pattern), r.Requires, r.Source)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString(matcherSrc)

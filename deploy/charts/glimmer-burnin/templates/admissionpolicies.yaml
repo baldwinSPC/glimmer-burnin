@@ -7,8 +7,12 @@ step. They are cluster-scoped and need Kubernetes 1.30+. See docs/tenancy.md.
 limits.yaml's bindings name the parameter ConfigMap in the default namespace
 glimmer-burnin-system; it is rewritten to the release namespace here, where the
 ConfigMap below (built from admissionPolicies.limits) is created.
+
+The namespace labels the policies read (burnin.glimmer.ai/node-pool, /admin,
+/privileged-runners) follow labelDomain, as the operator's own keys do. Only
+"burnin.glimmer.ai/" with its slash is rewritten, so the API group is not.
 */}}
-{{ .Files.Get "admission/policies.yaml" }}
+{{ .Files.Get "admission/policies.yaml" | replace "burnin.glimmer.ai/" (printf "burnin.%s/" .Values.labelDomain) }}
 {{ .Files.Get "admission/limits.yaml" | replace "namespace: glimmer-burnin-system" (printf "namespace: %s" .Release.Namespace) }}
 ---
 apiVersion: v1

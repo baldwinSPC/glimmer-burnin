@@ -203,8 +203,8 @@ func describe(groups map[string][]string) string {
 }
 
 func sortedNames(m map[string]map[string][]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
+	out := make([]string, 0, len(pinnedShared))
+	for k := range pinnedShared {
 		out = append(out, k)
 	}
 	sort.Strings(out)
@@ -262,6 +262,78 @@ func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
 			t.Errorf("%s differs between vram-pattern and vram-pattern-rocm; copy the NVIDIA runner's over the other", name)
 		}
 	}
+}
+
+// pinnedShared are copies that MUST exist, byte-identical, in every runner
+// listed. The sweep above only compares files that happen to share a name, so a
+// copy renamed or deleted in one runner silently leaves it; and it skips
+// _test.go files, so the ABI test that travels with a reader is not covered.
+var pinnedShared = map[string][]string{
+	// The NVMe SMART reader (#539): disk-io's, read by host-health too.
+	"nvme.go":            {"disk-io", "host-health"},
+	"nvme_linux.go":      {"disk-io", "host-health"},
+	"nvme_other.go":      {"disk-io", "host-health"},
+	"nvme_linux_test.go": {"disk-io", "host-health"},
+}
+
+func TestPinnedSharedFilesAreIdentical(t *testing.T) {
+	for _, name := range pinnedNames() {
+		var want []byte
+		for i, r := range pinnedShared[name] {
+			got, err := os.ReadFile(filepath.Join(r, name))
+			if err != nil {
+				t.Errorf("%s/%s: %v — this copy is pinned in pinnedShared", r, name, err)
+				continue
+			}
+			if i == 0 {
+				want = got
+				continue
+			}
+			if string(got) != string(want) {
+				t.Errorf("%s/%s differs from %s/%s; the copies are pinned byte-identical",
+					r, name, pinnedShared[name][0], name)
+			}
+		}
+	}
+}
+
+// TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling names the headers the
+// two power-swing images share, so the pair cannot quietly stop being a pair.
+//
+// The derived sweep above would keep passing if one copy were deleted or
+// renamed (one carrier is "not shared"), and power-swing-rocm's pulse mode
+// would then refuse, grid and judge by rules nothing holds to the CUDA image's.
+// pulse_core.h is the configuration refusals, step grid, FMA reference values,
+// verdict order and rack-alignment fold (#686); rack_barrier.h is the Group
+// start barrier both images meet at (#961). A mixed rack runs as one group
+// only while both are byte-identical.
+func TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling(t *testing.T) {
+	for _, name := range []string{"pulse_core.h", "rack_barrier.h"} {
+		var want []byte
+		for _, dir := range []string{"power-swing", "power-swing-rocm"} {
+			body, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatalf("%s must carry %s (shared with the other power-swing image): %v", dir, name, err)
+			}
+			if want == nil {
+				want = body
+				continue
+			}
+			if string(body) != string(want) {
+				t.Errorf("%s/%s differs from power-swing/%s; both images must stay byte-identical "+
+					"(copy it, do not edit one side)", dir, name, name)
+			}
+		}
+	}
+}
+
+func pinnedNames() []string {
+	out := make([]string, 0, len(pinnedShared))
+	for k := range pinnedShared {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TestPCIeLinkHeaderIsSharedWithTheROCmSibling is the same promise for

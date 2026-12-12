@@ -201,8 +201,8 @@ func TestACordonOwnedBySomeoneElseIsNeitherStolenNorReleased(t *testing.T) {
 
 	const otherOwner = "other-ns/other-run/11111111-2222-3333-4444-555555555555"
 	stampNode(t, node, map[string]string{
-		burninv1alpha1.AnnotationCordonOwner:        otherOwner,
-		burninv1alpha1.AnnotationPriorUnschedulable: burninv1alpha1.PriorUnschedulableTrue,
+		burninv1alpha1.AnnotationCordonOwnerKey():        otherOwner,
+		burninv1alpha1.AnnotationPriorUnschedulableKey(): burninv1alpha1.PriorUnschedulableTrue,
 	}, true)
 
 	create(t,
@@ -220,7 +220,7 @@ func TestACordonOwnedBySomeoneElseIsNeitherStolenNorReleased(t *testing.T) {
 		t.Fatalf("phase = %q, want Passed: %s", run.Status.Phase, summarise(run))
 	}
 	after := getNode(t, node)
-	if got := after.Annotations[burninv1alpha1.AnnotationCordonOwner]; got != otherOwner {
+	if got := after.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()]; got != otherOwner {
 		t.Errorf("cordon owner annotation is now %q, want it left as %q — this run took over somebody else's hold",
 			got, otherOwner)
 	}
@@ -345,7 +345,7 @@ func TestAHeldNodeDeclaresTheHeatAndStopsWhenReleased(t *testing.T) {
 
 	run := getRun(t, ns, "run")
 	held := getNode(t, node)
-	raw, present := held.Annotations[burninv1alpha1.AnnotationHeatExpected]
+	raw, present := held.Annotations[burninv1alpha1.AnnotationHeatExpectedKey()]
 	if !present {
 		t.Fatalf("node %s is under a burn-in and declares no heat — the watchdog reads the soak as a "+
 			"cooling failure, drains the node and kills the runner", node)
@@ -458,13 +458,13 @@ func assertNoOperatorAnnotations(t *testing.T, name string) {
 	t.Helper()
 	node := getNode(t, name)
 	for _, key := range []string{
-		burninv1alpha1.AnnotationCordonOwner,
-		burninv1alpha1.AnnotationPriorUnschedulable,
+		burninv1alpha1.AnnotationCordonOwnerKey(),
+		burninv1alpha1.AnnotationPriorUnschedulableKey(),
 		// The heat declaration is released with the cordon, in the same update.
 		// A node back in the scheduler still declaring heat is one the agent's
 		// thermal watchdog has been told to stand down for while ordinary
 		// workload lands on it.
-		burninv1alpha1.AnnotationHeatExpected,
+		burninv1alpha1.AnnotationHeatExpectedKey(),
 	} {
 		if v, ok := node.Annotations[key]; ok {
 			t.Errorf("node %s still carries %s=%q — an ownership stamp with no owner misleads the next run",

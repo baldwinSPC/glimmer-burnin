@@ -22,6 +22,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 // S3 PUTs each envelope as an object in an S3-compatible bucket.
@@ -223,7 +224,7 @@ func uriEncode(s string, encodeSlash bool) string {
 }
 
 // SinkCredentialLabel must be "true" on any Secret a sink reads credentials from.
-const SinkCredentialLabel = "burnin.glimmer.ai/sink-credential"
+func SinkCredentialLabel() string { return identity.Key("sink-credential") }
 
 func buildS3(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink, timeout time.Duration) (Deliverer, error) {
 	if s.Spec.S3 == nil {
@@ -237,9 +238,9 @@ func buildS3(ctx context.Context, c client.Client, s *burninv1alpha1.BurnInSink,
 	// A Secret is only usable as a sink credential if someone labelled it so. The
 	// operator can read any Secret in the namespace, and a BurnInSink must not be
 	// a way to point it at one that was never meant for export.
-	if secret.Labels[SinkCredentialLabel] != "true" {
+	if secret.Labels[SinkCredentialLabel()] != "true" {
 		return nil, Permanent(fmt.Errorf("secret %s/%s is not labelled %s=%q; label it to allow sinks to use it",
-			s.Namespace, cfg.CredentialsSecretRef.Name, SinkCredentialLabel, "true"))
+			s.Namespace, cfg.CredentialsSecretRef.Name, SinkCredentialLabel(), "true"))
 	}
 	get := func(key string, required bool) (string, error) {
 		v := string(secret.Data[key])

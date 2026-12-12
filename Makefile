@@ -67,6 +67,7 @@ undeploy: ## Remove the operator. CRDs are left ALONE: deleting them deletes eve
 helm-lint: ## Lint and render the chart.
 	helm lint deploy/charts/glimmer-burnin
 	helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system >/dev/null
+	helm template burnin deploy/charts/glimmer-burnin --namespace glimmer-burnin-system --set nodeAgent.enabled=true >/dev/null
 # There must be exactly ONE chart. A stray copy — deploy/deploy/charts, say —
 # lints clean, because linting names the good path and never looks elsewhere, so
 # nothing would report it. What it does instead is rot: a fix lands in one copy,

@@ -259,7 +259,7 @@ func New() *Exporter {
 
 	e.stuck = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "burnin_run_stuck",
-		Help: "1 while a run has decided its terminal phase but cannot write it to status. Its pods and cordons are released regardless; the run's burnin.glimmer.ai/terminating annotation names the phase it is trying to record. Absent otherwise.",
+		Help: "1 while a run has decided its terminal phase but cannot write it to status. Its pods and cordons are released regardless; the run's burnin.<label-domain>/terminating annotation names the phase it is trying to record. Absent otherwise.",
 	}, []string{"namespace", "run"})
 
 	e.collectors = []prometheus.Collector{

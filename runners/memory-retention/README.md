@@ -65,6 +65,18 @@ miscompare. **Absence of a flip is a different fact from "clean so far"** —
 an interruption with nothing found yet is Error (unjudged), not Pass, because
 only part of the plan was actually checked.
 
+**A memory fault on the region.** On an ECC host an uncorrectable error
+usually reaches this runner as a fault, not a flip: the machine check poisons
+the page and the kernel raises SIGBUS when it is read. The fill and verify
+workers run with `debug.SetPanicOnFault`, so the fault is caught and located
+(offset into the region) instead of killing the runner without a verdict. It
+is then judged exactly as memory-stress judges a SIGBUS (`memfault.go`, shared
+byte for byte): a **Fail** when an uncorrected machine-check line was logged
+in the window or the EDAC uncorrected counters grew, naming the DIMM or
+channel where the kernel log or EDAC did; otherwise an **Error** that says no
+machine check corroborated it, or that the kernel log could not be read. A
+flip found before the fault is a Fail regardless.
+
 ### Skip (exit 2) / Error (exit 3)
 
 - **Skip**: the node's own usable memory, with no cgroup limit in force, is
@@ -232,6 +244,10 @@ What genuinely is **not** verified:
   fleet. The default (a ~1785s hold per pattern, from the 3600s default
   duration) is a reasonable starting point, not a measured one — see
   [Longer holds find more](#configuration) above.
+- **A real poisoned page.** The fault path is tested with a truncated file
+  mapping, which raises SIGBUS from the same instruction a poisoned page
+  would; the kernel-log lines it is corroborated with are hand-written
+  fixtures, not captured from a machine that had the error.
 - **`mlock` behaviour under real cluster memory pressure.** Confirmed working
   in a local, lightly-loaded container; not confirmed against a node under
   the kind of memory pressure that would actually test whether the lock

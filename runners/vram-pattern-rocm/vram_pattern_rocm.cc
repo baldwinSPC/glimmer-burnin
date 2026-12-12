@@ -24,7 +24,15 @@
 //     and it is a declared skip, checked BEFORE the gfx-offload refusal so a
 //     part this image was never meant to test is not reported as an error.
 //   - hipErrorECCNotCorrectable during a pass is a Fail, as
-//     cudaErrorECCUncorrectable is on NVIDIA.
+//     cudaErrorECCUncorrectable is on NVIDIA. It is not the only ECC signal:
+//     amd_ras.h reads the amdgpu RAS counters per block around the whole run
+//     (#953), and the kernel log is watched over the device windows through
+//     the soak family's kmsg/kmsg_watch.h, so an uncorrectable error the HIP
+//     call never surfaced still fails the run. The watch prints the NVIDIA
+//     sibling's keys (xid_source, xid_count, xid_fatal_count, ...): one kind,
+//     one vocabulary. A fatal amdgpu line on a device under test is a Fail; a
+//     watch that could not open /dev/kmsg says xid_source=none and omits the
+//     counts, so a gate on them fails closed.
 //   - #564: a part this image carries no device code for is refused before
 //     any launch (gfx_offload.h); HIP has no JIT fallback.
 //
@@ -46,12 +54,14 @@
 #include "amd_ras.h"
 #include "device_fold.h"
 #include "gfx_offload.h"
+#include "kmsg/kmsg_watch.h"
 #include "vram_budget.h"
 #include "vram_pattern.h"
 
 namespace {
 
 namespace devices = burnin::devices;
+namespace kmsg = burnin::kmsg;
 namespace vram = burnin::vram;
 namespace vp = burnin::vrampattern;
 
@@ -326,6 +336,56 @@ devices::DeviceReport toReport(const DeviceResult &r) {
 	return rep;
 }
 
+// KernelLog is the kernel-log verdict over the device windows.
+struct KernelLog {
+	long fatalOnTest = 0;
+	std::string fatalLabel;
+};
+
+// watchedDevices lists the PCI addresses of the devices this run drove. An
+// EMPTY list means some address is unknown, which Tally reads as "count every
+// fatal line": the fail-closed direction, as the ROCm soak's pciAddressesOf.
+std::vector<std::string> watchedDevices(const std::vector<DeviceResult> &results) {
+	std::vector<std::string> out;
+	for (const auto &r : results) {
+		if (!r.identityRead || r.busId.empty()) return {};
+		out.push_back(r.busId);
+	}
+	return out;
+}
+
+// reportKernelLog drains the watch opened before the first device window and
+// prints the NVIDIA sibling's Xid block (mem_health.h's xidKeys) with its
+// discipline: a count only from a watch that saw the whole window, and the
+// reason when it did not. amdgpu lines carry no Xid code, so there is never a
+// last_xid_code here.
+KernelLog reportKernelLog(kmsg::Watch *watch, kmsg::Tally *tally, const std::vector<DeviceResult> &results) {
+	watch->Collect([&](const kmsg::Record &r) { tally->ObserveAmdgpu(r); });
+	const bool clean = watch->Available() && !watch->Dropped();
+	std::printf("xid_source=%s\n", watch->Available() ? "kmsg" : "none");
+	std::printf("xid_windows_watched=%d\n", clean ? 1 : 0);
+	if (clean) {
+		std::printf("xid_count=%ld\n", tally->xidCount);
+	} else if (watch->Available()) {
+		std::printf("xid_log_dropped=1\n");
+	} else if (!watch->Why().empty()) {
+		std::printf("xid_source_detail=%s\n", devices::sanitizeValue(watch->Why()).c_str());
+	}
+	const std::vector<std::string> under = watchedDevices(results);
+	KernelLog k;
+	k.fatalOnTest = tally->FatalOn(under);
+	const long elsewhere = tally->FatalElsewhere(under);
+	k.fatalLabel = tally->FatalLabel();
+	if (clean || k.fatalOnTest > 0 || elsewhere > 0) {
+		std::printf("xid_fatal_count=%ld\n", k.fatalOnTest);
+		std::printf("xid_fatal_other_devices=%ld\n", elsewhere);
+		if (!k.fatalLabel.empty()) {
+			std::printf("kernel_fatal_devices=%s\n", devices::sanitizeValue(k.fatalLabel).c_str());
+		}
+	}
+	return k;
+}
+
 int wholeRun(const char *marker, int code, const std::string &why) {
 	// The RAS deltas as evidence on every path; a no-op once the pass path
 	// has already printed and judged them.
@@ -396,6 +456,12 @@ int main() {
 	std::printf("faults_injected=%ld\n", cfg.injectFaults);
 	if (!warnings.empty()) std::printf("config_warnings=%s\n", devices::sanitizeValue(warnings).c_str());
 
+	// The kernel-log watch is positioned at the tail of /dev/kmsg here, just
+	// before the first pattern, so only what the driver logs during the device
+	// windows is attributed to them (kmsg/kmsg_watch.h).
+	kmsg::Watch xidWatch;
+	kmsg::Tally xidTally;
+
 	std::vector<DeviceResult> results(plan.count);
 	if (conc.mode == devices::Concurrency::All) {
 		std::vector<std::thread> threads;
@@ -456,9 +522,19 @@ int main() {
 
 	devices::printFold(stdout, reports, visible, windowS, conc.mode, folded, /*spreads=*/{}, /*underMig=*/false);
 	if (reports.size() > 1) std::fputs(devices::renderPerDeviceArtifact(reports).c_str(), stdout);
+	const KernelLog klog = reportKernelLog(&xidWatch, &xidTally, results);
 
 	std::vector<int> codes;
 	for (const auto &r : results) codes.push_back(r.exitCode);
+	// A fatal amdgpu kernel-log line on a device under test during the window is
+	// a measured fact about the hardware: it fails the node even when every
+	// pattern read back clean, and outranks an Error, as on NVIDIA.
+	std::string klogFail;
+	if (klog.fatalOnTest > 0) {
+		klogFail = std::to_string(klog.fatalOnTest) +
+		           " fatal kernel-log event(s) on the devices under test during the window (" + klog.fatalLabel + ")";
+		codes.push_back(kExitFail);
+	}
 	// An integrated device beside measured ones is set aside, not allowed to turn
 	// the board into a Skip: the measured devices are judged, and the set-aside
 	// ones are counted and named (device_fold.h, combineDeviceOutcomes).
@@ -485,6 +561,7 @@ int main() {
 			reasons += (reasons.empty() ? "" : "; ") + ("device " + std::to_string(r.index) + ": " + r.reason);
 		}
 	}
+	if (combined == kExitFail && !klogFail.empty()) reasons += (reasons.empty() ? "" : "; ") + klogFail;
 	if (reasons.empty()) reasons = "no device could be measured";
 	const char *marker = combined == kExitFail   ? "VRAM_PATTERN_FAIL"
 	                     : combined == kExitSkip ? "VRAM_PATTERN_SKIP"

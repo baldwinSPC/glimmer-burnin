@@ -71,7 +71,7 @@ func (h *harness) attemptPod(runName string, attempt int) *corev1.Pod {
 	h.t.Helper()
 	want := strconv.Itoa(attempt)
 	for _, pod := range h.allPods(runName) {
-		if pod.Labels[labelAttempt] == want {
+		if pod.Labels[labelAttempt()] == want {
 			return pod
 		}
 	}

@@ -648,6 +648,13 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"xgmiLinksUnjudged": {
+		Name: "xgmiLinksUnjudged", Unit: UnitNone,
+		Description:       "count of ordered pairs in the ROCm peer matrix whose XGMI topology sysfs stated for one device only, so the pair may be a link but could not be judged against its per-link floor; any nonzero count already settles the runner Error. Evidence: the gate is the runner's own. Unmeasurable (n/a) when no device exposed an XGMI topology at all, where links are identified by HIP ordinal and judged by the runtime link type alone",
+		Aggregation:       AggMax,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
 	"deviceToDeviceBandwidthGBs": {
 		Name: "deviceToDeviceBandwidthGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "on-device copy bandwidth, device memory to device memory; bounded by the memory subsystem rather than by the host link",
@@ -1861,7 +1868,7 @@ var registry = map[string]Metric{
 	"xidEvents": {
 		Name: "xidEvents", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern",
+		Description:  "count of driver-logged catastrophic GPU faults during the test window — NVIDIA Xid errors, or on AMD hardware the soak family's own amdgpu reset/uncorrectable-RAS pattern. host-health declares it n/a on a node it positively established has no NVIDIA GPU and no NVIDIA driver, where an Xid cannot occur; amdgpu faults are amdgpuFatalEvents there",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -3094,6 +3101,77 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 	},
 
+	// --- Rack alignment (power-swing pulse mode, #686) ----------------------
+	//
+	// Each node says when its step train began and ended and what its devices
+	// peaked at; the Group fold turns the onsets into one spread, and the
+	// operator lines the window up against the power shelf's own out-of-band
+	// readings (redfish-oob) at the end of the run. EVIDENCE: nobody has
+	// measured a rack's alignment yet, so there is no number to gate on. A site
+	// that has one sets it in the BurnInRun annotation
+	// burnin.glimmer.ai/rack-pulse-alignment, and then a figure that cannot be
+	// computed is unjudged (the result is an Error), never a pass. See
+	// pkg/rackpulse.
+	"pulseOnsetLagMs": {
+		Name: "pulseOnsetLagMs", Unit: UnitMilliseconds,
+		Description:  "how long after the grid anchor this node's step train began: the latest of its devices' first launches, against the shared start (the Group barrier's or BURNIN_SYNC_START_UNIX_NS) or, on a node-local grid, its own first edge. Across a Group the latest rank's figure",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulseOnsetSpreadMs": {
+		Name: "pulseOnsetSpreadMs", Unit: UnitMilliseconds,
+		Description:  "the rack-level alignment of a Group-scope pulse run: the latest rank's pulseOnsetLagMs minus the earliest's. Computed by the Group fold only when EVERY rank reported an onset; omitted otherwise. Each onset is on its rank's own clock against the start the barrier gave that clock, so syncBarrierSkewBoundMs is the uncertainty on top",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"pulseWindowStartUnixMs": {
+		Name: "pulseWindowStartUnixMs", Unit: UnitMilliseconds,
+		Description:  "when this node's first load step launched, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the earliest rank's; the window the shelf readings are matched to",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseWindowEndUnixMs": {
+		Name: "pulseWindowEndUnixMs", Unit: UnitMilliseconds,
+		Description:  "when this node's last completed load step ended, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the latest rank's",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulsePowerPeakW": {
+		Name: "pulsePowerPeakW", Unit: UnitWatts,
+		Description:  "the node's peak on-phase power as its own devices report it: each device's highest on-phase sample, summed over devices (NVML board power, or amdgpu hwmon). Across a Group the sum over ranks, which is what the shelf's peak is compared with. The same averaging caveat as pulsePowerOnW. Omitted unless every device reported a sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"rackPulseShelfPeakW": {
+		Name: "rackPulseShelfPeakW", Unit: UnitWatts,
+		Description:  "the highest power-shelf reading the run's redfish-oob tests took inside the Group pulse window (pulseWindowStartUnixMs to pulseWindowEndUnixMs), each distinct shelf's highest summed. Set by the operator at the end of the run; omitted when no shelf reading fell inside the window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseShelfToNodePeakPct": {
+		Name: "rackPulseShelfToNodePeakPct", Unit: UnitPercent,
+		Description:  "rackPulseShelfPeakW as a percentage of pulsePowerPeakW (the sum of the nodes' own peaks). Well under 100 means the shelf did not see the step the nodes report (a poll between steps, or nodes that did not step together); well over it is the rest of each tray (CPUs, fans, conversion loss) the nodes cannot see. Evidence: nobody has measured the healthy range",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseShelfSamples": {
+		Name: "rackPulseShelfSamples", Unit: UnitNone,
+		Description:  "power-shelf readings that fell inside the Group pulse window. Redfish is polled every few seconds, so this is a handful at most and none of them resolves a millisecond step",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseAlignment": {
+		Name: "rackPulseAlignment", Unit: UnitNone,
+		Description:  "the operator's reading of the rack alignment figures, one of evidence-only|pass|fail|unjudged. evidence-only: every figure was computed and no threshold is configured. unjudged: a figure could not be computed (no shelf reading in the window, an onset missing); with a threshold configured the result is then an Error, never a pass. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
 	// --- Duty cycle (power-swing) -------------------------------------------
 	//
 	// power-swing shares thermal-soak's and gpu-burn's engine but alternates
@@ -3255,6 +3333,50 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// host-health's AMD window counters (#317). The page-fault count is
+	// pkg/kernsig's Info-class gpu_page_fault line, counted: one fault is an
+	// application bug, a storm during a passive window is not, and how many
+	// is a storm is the profile's call, so it is Acceptance (gateable) but the
+	// runner does not gate it. The fence-ring resets are differenced over the
+	// window from debugfs, so they sum.
+	"amdgpuPageFaultEvents": {
+		Name: "amdgpuPageFaultEvents", Unit: UnitNone,
+		Description:  "count of amdgpu VM page-fault kernel-log lines during the window (pkg/kernsig class gpu_page_fault). Not fatal on its own; gate a storm with LessThanOrEqual. Printed whenever the kernel-log scan completed, zero included",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuFenceRingResets": {
+		Name: "amdgpuFenceRingResets", Unit: UnitNone,
+		Description:  "count of amdgpu rings whose debugfs amdgpu_fence_info \"Last reset\" fence value changed during the window, i.e. rings the command processor reset while host-health watched. Needs debugfs mounted and root; omitted, never 0, when it could not be read in both samples",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuFenceRings": {
+		Name: "amdgpuFenceRings", Unit: UnitNone,
+		Description:  "how many amdgpu rings carrying a \"Last reset\" field amdgpuFenceRingResets was computed over. Context, not a count of anything going wrong",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuFenceResetRings": {
+		Name: "amdgpuFenceResetRings", Unit: UnitNone,
+		Description:  "the rings amdgpuFenceRingResets counted, as \"<dri dir>/<ring>\" comma-joined. A label; absent when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"xidUnmeasurableReason": {
+		Name: "xidUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared xidEvents, xidFatalEvents and xidPreexisting n/a: the PCI, module and NVML facts that establish the node has no NVIDIA hardware. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdRasUnmeasurableReason": {
+		Name: "amdRasUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared the AMD ECC counter n/a: no amdgpu device exposes ras/, and whether a display-class APU was counted as the accelerator. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	// LABELS: which codes, which classes, which PCI device. Registered Evidence
 	// so a gate on one is reported Unsound.
@@ -4973,7 +5095,7 @@ var registry = map[string]Metric{
 	},
 	"nvmeCriticalWarning": {
 		Name: "nvmeCriticalWarning", Unit: UnitNone,
-		Description:  "the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. Gate at 0",
+		Description:  "the SMART critical-warning bitmask, ORed across controllers and across the readings before and after the test; 0 is no warning. Any bit is a drive reporting spare below threshold, a temperature excursion, degraded reliability, read-only mode or a failed volatile backup. Absent when any controller's log could not be read. host-health declares it n/a on a node it established has no NVMe controller (none in /sys/class/nvme and no PCI function of the NVM Express class), so gate it RequiredIfMeasurable where some nodes carry no NVMe. Gate at 0",
 		Aggregation:  AggMax,
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -4988,7 +5110,7 @@ var registry = map[string]Metric{
 	"nvmeMediaErrorsDelta": {
 		Name: "nvmeMediaErrorsDelta", Unit: UnitNone,
 		FaultCounter: true,
-		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. Gate at 0",
+		Description:  "media and data-integrity errors the controllers recorded DURING the test, summed. Absent when either reading was unavailable or a counter went down (a reset), because the change is then unknown. disk-io differences it over its measurement, host-health over its observation window; host-health declares it n/a on a node with no NVMe controller, under the same rule as nvmeCriticalWarning. Gate at 0",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -5180,6 +5302,12 @@ var registry = map[string]Metric{
 		Description:  "PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfPowerPeakW": {
+		Name: "powerShelfPowerPeakW", Unit: UnitWatts,
+		Description:  "the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"fanUnhealthy": {
 		Name: "fanUnhealthy", Unit: UnitNone,

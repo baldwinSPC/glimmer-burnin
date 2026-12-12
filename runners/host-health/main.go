@@ -172,6 +172,10 @@ var gatedKeys = []string{
 	keyAMDBadPagesWindow,
 	keyAMDBadPagesOverThreshold,
 	keyPCIeLinkWidthDeficit,
+	// NVMe SMART (nvmehealth.go): a drive raising a critical warning, or
+	// recording a media error while host-health watched.
+	keyNVMeCriticalWarning,
+	keyNVMeMediaErrorsDelta,
 }
 
 // Runner-side metric keys. These are the runner's own spelling; pkg/runner maps
@@ -235,6 +239,12 @@ type config struct {
 	cmdlinePath  string // the kernel command line, for pci=noaer
 	nvidiaSMI    string
 	probeTimeout time.Duration
+
+	// devRoot is where the NVMe controllers' device nodes are ("" is /dev),
+	// and readSmartLog fetches one's SMART log (nil is the ioctl). Both are
+	// injectable so tests never open a device.
+	devRoot      string
+	readSmartLog func(devPath string) ([]byte, error)
 
 	// acceleratorModes is the profile's BURNIN_ACCELERATOR_MODES: which MIG,
 	// CC, virtualisation and partition modes it accepts. Empty means the
@@ -338,6 +348,7 @@ func run(cfg config, w io.Writer) (code int) {
 	klog.baseline()
 
 	st.reached(stageProbeFirst)
+	nvme0 := probeNVMe(cfg)
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
 	nic0 := probeNIC(cfg.sysfsRoot)
@@ -346,6 +357,7 @@ func run(cfg config, w io.Writer) (code int) {
 	amd0 := probeAMD(cfg.sysfsRoot)
 	edac0 := probeEDAC(cfg.sysfsRoot)
 	ras0 := probeAMDRAS(cfg.sysfsRoot)
+	fence0 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageProbeModes)
 	modes := probeModes(cfg)
@@ -357,6 +369,7 @@ func run(cfg config, w io.Writer) (code int) {
 	out.setInt("observation_window_s", int64(cfg.sleepWindow().Round(time.Second)/time.Second))
 
 	st.reached(stageProbeSecond)
+	nvme1 := probeNVMe(cfg)
 	gpu1 := probeGPU(cfg)
 	aer1 := probeAER(cfg.sysfsRoot)
 	aer1.noAER = kernelDisabledAER(cfg.cmdlinePath)
@@ -366,16 +379,25 @@ func run(cfg config, w io.Writer) (code int) {
 	amd1 := probeAMD(cfg.sysfsRoot)
 	edac1 := probeEDAC(cfg.sysfsRoot)
 	ras1 := probeAMDRAS(cfg.sysfsRoot)
+	fence1 := probeFenceInfo(cfg.sysfsRoot)
 
 	st.reached(stageKernlogCollect)
 	klog.collect()
 
 	st.reached(stageEmit)
+	// Whether this node positively has no NVIDIA hardware decides two things:
+	// Xid counts are `n/a` rather than 0, and an AMD display-class APU is the
+	// accelerator rather than an integrated GPU beside one (amdwindow.go).
+	noNVIDIA, nvidiaAbsent := nvidiaAbsence(cfg.sysfsRoot, gpu0, gpu1)
+	klog.noNVIDIA = noNVIDIA
+	amd0 = promoteAPUs(amd0, cfg.sysfsRoot, nvidiaAbsent)
+	amd1 = promoteAPUs(amd1, cfg.sysfsRoot, nvidiaAbsent)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
 	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
 	emitAMD(out, amd0, amd1)
 	emitAMDRAS(out, ras0, ras1)
+	emitFenceInfo(out, fence0, fence1)
 	emitAER(out, aer0, aer1)
 	emitNIC(out, nic0, nic1)
 	emitFabricCounters(out, nic0, nic1)
@@ -383,6 +405,7 @@ func run(cfg config, w io.Writer) (code int) {
 	emitDevlink(out, dl0, dl1)
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
 	emitEDAC(out.set, edac0, edac1)
+	emitNVMe(out, nvme0, nvme1)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

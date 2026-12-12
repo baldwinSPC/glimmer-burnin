@@ -75,8 +75,8 @@ type Test struct {
 
 	// Stage is the mixed-load stage the profile entry put this execution in,
 	// or empty when it runs on its own. Every cell of a varied entry inherits
-	// it. Only the operator runs a stage concurrently; see
-	// api/v1alpha1.ProfileTest.Stage.
+	// it. Both dispatchers run a stage's members concurrently, under the rules
+	// in stage.go; see api/v1alpha1.ProfileTest.Stage.
 	Stage string `json:"stage,omitempty"`
 	// PairNodes are this unit's two endpoints, server first, when it is one
 	// pair of a PairSchedule; nil for every other test, including a plain Pair

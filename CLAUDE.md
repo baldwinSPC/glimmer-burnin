@@ -319,6 +319,16 @@ Public packages — importable by other projects:
 ```
 pkg/contract/        versioned delivery envelope + metric-name registry
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/identity/        builds EVERY label, annotation and taint key from the one
+                     label domain (--label-domain / chart labelDomain /
+                     BURNIN_LABEL_DOMAIN; default glimmer.ai): Key("x") is
+                     burnin.<domain>/x, NodeLabel("x") is <domain>/x. Keys are
+                     functions, never constants or package-level vars, because
+                     the domain is set after flags parse. A test fails any key
+                     literal outside it. The API group burnin.glimmer.ai is
+                     FIXED (identity.APIGroup), and so are names built on it:
+                     the cordon-cleanup finalizer, the Lease, schema IDs.
+                     docs/label-domain.md has the migration.
 pkg/runner/          runner exit-code + key=value stdout parsing
                      NO Kubernetes dependency. Measured: 0 k8s modules.
 pkg/verdict/         threshold evaluation, no I/O; also the fleet-relative
@@ -338,6 +348,13 @@ pkg/group/           folds N ranks' reports into the ONE result a collective is
                      judged on: the verdict precedence and the per-metric
                      Combination election
                      NO Kubernetes dependency. Measured: 0 k8s modules.
+pkg/rackpulse/       lines a Group-scope pulse run up against the power
+                     shelf's out-of-band readings (redfish-oob's
+                     power-shelf.jsonl): onset spread, shelf peak vs the
+                     nodes' summed peaks; evidence unless the run's
+                     rack-pulse-alignment annotation sets a threshold, and
+                     never a pass without out-of-band data
+                     NO Kubernetes dependency (hack/invariants).
 pkg/sanitize/        a shareable copy of a result: pseudonymised identity,
                      measurements untouched, fail-closed residual scan
                      NO Kubernetes dependency (hack/invariants asserts it).

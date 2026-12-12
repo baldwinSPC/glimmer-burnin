@@ -23,6 +23,7 @@ something discovered in production.
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
 | sysfs EDAC (`/sys/devices/system/edac/mc/mc*`) | host memory controller corrected / uncorrected counts, per controller and per `dimm*` / `csrow*` slot | nothing (an EDAC driver on the host: `amd64_edac`, `skx_edac`, `i10nm_edac`, …) |
+| NVMe SMART log (admin Get Log Page `02h` on `/dev/nvmeN`) | critical-warning bitmask, media errors, composite temperature, wear, spare | `CAP_SYS_ADMIN` and the device nodes — the privileged, uid 0 recipe below supplies both |
 
 Every probe is independent and optional. A node with no NVIDIA driver reports
 `nvml_status=absent` and is still judged on the other three — that is the
@@ -64,6 +65,8 @@ canonical name.
 | `pcie_replay_count` | `pcieReplayErrors` | window | NVML, else sysfs AER |
 | `nic_link_down` | `nicLinkDownEvents` | window | sysfs (ethernet + IB summed) |
 | `edac_ue_delta` | `edacUeDelta` | window | sysfs EDAC (summed over controllers) |
+| `nvmeCriticalWarning` | `nvmeCriticalWarning` | both ends of the window (bits ORed across controllers and readings) | NVMe SMART log; `n/a` on a node with no NVMe controller |
+| `nvmeMediaErrorsDelta` | `nvmeMediaErrorsDelta` | window (summed over controllers) | NVMe SMART log; `n/a` on a node with no NVMe controller |
 | `thermal_margin_c` | `thermalMarginC` | snapshot | degrees below the device's own slowdown threshold (nvidia-smi `temperature.gpu.tlimit`; amdgpu hwmon `tempN_crit`); smallest across devices; `n/a` where not exposed |
 | `pcie_link_width_deficit` | `pcieLinkWidthDeficit` | snapshot | lanes below the device's reported maximum width (nvidia-smi; sysfs `current_link_width`/`max_link_width`) |
 | `pcie_link_gen_deficit` | `pcieLinkGenDeficit` | snapshot | evidence only: an idle link retrains to a lower generation |
@@ -94,7 +97,21 @@ is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
 after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
 not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
 is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
-accelerator.
+accelerator, except on a node positively established to have **no NVIDIA
+hardware**: every PCI function's vendor read and none is `0x10de`, no `nvidia`
+or `nvgpu` module in `/sys/module`, and nvidia-smi absent or seeing no devices.
+There the display-class device is the accelerator (an APU such as gfx1151), and
+when amdgpu's `ras_enable` parameter is readable and not `0`, its missing `ras/`
+is the part having no RAS interface: `eccUncorrectedLifetime` and the row-remap
+gates are `n/a`, with `amdRasUnmeasurableReason`. With `ras_enable=0` RAS was
+switched off, not absent, so nothing is declared.
+
+**No NVIDIA, no Xid.** On a node established as above, a completed kernel-log
+scan with no Xid line reports `xidEvents`, `xidFatalEvents` and `xidPreexisting`
+as `n/a` with `xidUnmeasurableReason`, because an Xid is NVIDIA's report and
+cannot occur there; the amdgpu counters from the same scan are measured. If any
+leg is not established the old measured `0` stands, and a scan that did not run
+still omits them.
 
 `edac_ue_delta` is a new **uncorrected host memory** error, the host-RAM twin
 of `eccUncorrectedLifetime`'s device-memory judgement. The reading and the keys
@@ -131,6 +148,16 @@ consumption and uncorrectable errors, bad-page threshold, and SMU failures.
 `xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
 address, `unattributed` when the line names none) are evidence labels. The amdgpu
 strings come from upstream kernel source, not captures from hardware.
+
+**AMD window.** `amdgpuPageFaultEvents` counts amdgpu VM page-fault lines
+(`pkg/kernsig` class `gpu_page_fault`) in the window, zero included. One fault is
+an application bug; gate a storm with `LessThanOrEqual`. `amdgpuFenceRingResets`
+counts rings whose debugfs `amdgpu_fence_info` `Last reset` fence changed during
+the window (`amdgpuFenceRings`, `amdgpuFenceResetRings` are evidence). It needs
+debugfs mounted at `<sysfs root>/kernel/debug` and root, and is omitted
+otherwise. There is no eviction delta: `amdgpu_evict_vram` and
+`amdgpu_evict_gtt` evict memory when read and return a status, not a count, so
+this runner never opens them.
 
 `kernelFatalErrors` and `kernelFatalErrorsPreexisting` count kernel log lines
 whose class is **fatal**: a fatal Xid or amdgpu class, a GHES record whose
@@ -328,6 +355,19 @@ Xid or ECC error provoked by that load is still in the log.
 | NIC link state | `hostNetwork: true` | `nic_status=absent` + `nic_absent_reason`; `nicCount`, `nicUp` and `nicLinkDownEvents` omitted |
 | NVML | NVIDIA Container Toolkit; the image requests `NVIDIA_DRIVER_CAPABILITIES=utility` | `nvml_status=absent`, all NVML counters omitted |
 | Xid scan | a readable `/dev/kmsg`, mounted with `spec.runner.hostPaths` — see below | `xid_source=none`, `xidEvents` omitted (never a false zero) |
+| NVMe SMART log | `CAP_SYS_ADMIN` and `/dev/nvmeN` in the container: `privileged: true` + `runAsUser: 0` (no narrower grant exists; `capabilities` admits only `SYSLOG`) | `nvmeSmartDrives` below the controller count, and `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` and `nvmeMediaErrors` omitted; `nvmeTempC` falls back to the unprivileged hwmon reading |
+
+**NVMe.** The reader (`nvme.go`, `nvme_linux.go`) is disk-io's, copied byte for
+byte and held identical by `runners/sharedsource_test.go`, so the names mean
+the same on both runners. The log is read at both ends of the observation
+window with the admin passthrough ioctl — no nvme-cli, which is GPL — and the
+composite temperature is converted from the Kelvin the log carries. A
+controller that cannot be read makes the node-wide keys **absent**, never
+zero, so one dead drive cannot hide behind a clean one. Only a node that
+positively has no NVMe controller — none in `/sys/class/nvme` and no PCI
+function of class `0x0108xx` — declares the two gated keys `n/a`, and nothing
+privileged is attempted there. `nvmeMediaErrors` (lifetime) and `nvmeTempC`
+are evidence; `nvmeTempC` is not gated by the runner.
 
 A source that is readable at start and then fails **mid-run** is treated the same
 way. `xidEvents` is a difference between two samples, so it is emitted only when

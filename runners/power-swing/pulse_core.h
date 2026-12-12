@@ -8,7 +8,12 @@
 // a host C++ compiler: the configuration rules, the shared step grid, the
 // PCI attribution of a kernel-log Xid line, the fixed-point arithmetic the
 // load kernel's self-check compares against, and the verdict order.
-// pulse_train.cuh is the half that needs CUDA and NVML.
+// pulse_train.cuh is the half that needs CUDA and NVML; power-swing-rocm's
+// pulse_train_rocm.h is the half that needs HIP and amdgpu sysfs. This file is
+// byte-identical in runners/power-swing and runners/power-swing-rocm
+// (runners/sharedsource_test.go fails if the copies drift), so both images
+// refuse the same configurations, step on the same grid and judge in the same
+// order.
 //
 // Build and run by hand (what cxxtests_test.go does):
 //
@@ -21,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace pulse {
 
@@ -225,10 +231,14 @@ constexpr int kExitError = 3;
 // stdout: the verdict never passes BECAUSE something was unreadable, it just
 // cannot fail on it, and a profile gating the omitted metric fails closed.
 struct Observations {
+  // How the verdict names the vendor's runtime and its kernel-log fault line:
+  // "CUDA"/"Xid" on NVIDIA, "HIP"/"amdgpu fatal kernel-log" on AMD.
+  std::string runtime = "CUDA";
+  std::string logFault = "Xid";
   long steps = 0;
   long lostDevices = 0;
   std::string lostDetail;
-  long xidEvents = 0; // attributed to a device under test
+  long xidEvents = 0; // kernel-log fault lines attributed to a device under test
   std::string xidDetail;
   unsigned long long eccUncorrected = 0;
   long powerCapDrops = 0;
@@ -237,7 +247,8 @@ struct Observations {
   std::string hwSlowdownDetail;
   unsigned long long miscompares = 0;
   unsigned long long nonfinite = 0;
-  // A CUDA error with no corroboration — no lost device, no attributed Xid.
+  // A runtime error with no corroboration — no lost device, no attributed
+  // kernel-log fault.
   long uncorroboratedCudaErrors = 0;
   std::string cudaDetail;
 };
@@ -267,8 +278,8 @@ inline Verdict judge(const Observations &o) {
     return {kExitFail, buf};
   }
   if (o.xidEvents > 0) {
-    std::snprintf(buf, sizeof(buf), "%ld Xid event(s) on a device under test during the load steps: %s",
-                  o.xidEvents, o.xidDetail.c_str());
+    std::snprintf(buf, sizeof(buf), "%ld %s event(s) on a device under test during the load steps: %s",
+                  o.xidEvents, o.logFault.c_str(), o.xidDetail.c_str());
     return {kExitFail, buf};
   }
   if (o.eccUncorrected > 0) {
@@ -301,9 +312,9 @@ inline Verdict judge(const Observations &o) {
   }
   if (o.uncorroboratedCudaErrors > 0) {
     std::snprintf(buf, sizeof(buf),
-                  "a CUDA error stopped the load steps and nothing corroborates a hardware fault (no device lost, no "
-                  "attributed Xid), so the node is unjudged: %s",
-                  o.cudaDetail.c_str());
+                  "a %s error stopped the load steps and nothing corroborates a hardware fault (no device lost, no "
+                  "attributed %s), so the node is unjudged: %s",
+                  o.runtime.c_str(), o.logFault.c_str(), o.cudaDetail.c_str());
     return {kExitError, buf};
   }
   if (o.steps < kMinSteps) {
@@ -312,6 +323,70 @@ inline Verdict judge(const Observations &o) {
     return {kExitError, buf};
   }
   return v;
+}
+
+// ── the rack-alignment figures (#686) ─────────────────────────────────────
+
+// StepTrain is one device's step train, on the grid's clock.
+struct StepTrain {
+  bool launched = false;       // at least one step launched
+  long long firstLaunchNs = 0; // when the first one did
+  long long lastEndNs = 0;     // the scheduled end of the last completed step; 0 if none
+  bool havePeak = false;       // an on-phase power sample was read
+  double peakW = 0;            // the highest one
+};
+
+// Window is what a node reports about its step train for the rack figures.
+// Each is set only when EVERY device gave its part: a node-level onset or peak
+// over some of the devices is not the node's.
+struct Window {
+  bool haveOnset = false;
+  double onsetLagMs = 0; // the latest device's first launch, after originNs
+  bool haveWindow = false;
+  long long startUnixMs = 0; // the earliest first launch, on the wall clock
+  long long endUnixMs = 0;   // the latest step end, on the wall clock
+  bool havePeak = false;
+  double peakW = 0; // each device's on-phase peak, summed
+};
+
+// foldWindow folds the devices. originNs is the instant the onset is measured
+// from, on the grid's clock: the shared start when there is one (the Group
+// barrier's, or BURNIN_SYNC_START_UNIX_NS), so a rank that joined the grid
+// late shows up as late, otherwise the node's own first edge. toUnixNs is
+// added to a grid-clock time to put it on CLOCK_REALTIME (0 when the grid
+// already runs on it).
+inline Window foldWindow(const std::vector<StepTrain> &devs, long long originNs, long long toUnixNs) {
+  Window w;
+  if (devs.empty()) return w;
+  bool allLaunched = true, allEnded = true, allPeak = true;
+  long long latestFirst = 0, earliestFirst = 0, lastEnd = 0;
+  double peak = 0;
+  for (size_t i = 0; i < devs.size(); ++i) {
+    const StepTrain &d = devs[i];
+    allLaunched = allLaunched && d.launched;
+    allEnded = allEnded && d.lastEndNs > 0;
+    allPeak = allPeak && d.havePeak;
+    if (d.launched) {
+      if (i == 0 || d.firstLaunchNs > latestFirst) latestFirst = d.firstLaunchNs;
+      if (i == 0 || d.firstLaunchNs < earliestFirst) earliestFirst = d.firstLaunchNs;
+    }
+    if (d.lastEndNs > lastEnd) lastEnd = d.lastEndNs;
+    peak += d.peakW;
+  }
+  if (allLaunched) {
+    w.haveOnset = true;
+    w.onsetLagMs = static_cast<double>(latestFirst - originNs) / 1e6;
+    if (allEnded && lastEnd > earliestFirst) {
+      w.haveWindow = true;
+      w.startUnixMs = (earliestFirst + toUnixNs) / 1000000LL;
+      w.endUnixMs = (lastEnd + toUnixNs) / 1000000LL;
+    }
+  }
+  if (allPeak) {
+    w.havePeak = true;
+    w.peakW = peak;
+  }
+  return w;
 }
 
 } // namespace pulse

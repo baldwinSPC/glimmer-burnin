@@ -64,7 +64,7 @@ func (h *harness) loadPod(attempt string) *corev1.Pod {
 	h.t.Helper()
 	for i := 0; i < 6; i++ {
 		for _, p := range h.allPods("run1") {
-			if p.Labels[labelAttempt] == attempt && p.Labels[labelCycleStep] == "" {
+			if p.Labels[labelAttempt()] == attempt && p.Labels[labelCycleStep()] == "" {
 				return p
 			}
 		}

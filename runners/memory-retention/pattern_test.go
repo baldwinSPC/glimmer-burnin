@@ -182,7 +182,7 @@ func TestRunTestStopsDuringTheHoldOfTheSecondPattern(t *testing.T) {
 }
 
 func TestDecidePassesOnlyWhenEveryPatternCompletedClean(t *testing.T) {
-	code, _ := decide(execResult{patternsCompleted: len(patternBytes)}, nil)
+	code, _ := decide(execResult{patternsCompleted: len(patternBytes)}, nil, edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitPass {
 		t.Errorf("decide on a clean, complete run = %d, want exitPass", code)
 	}
@@ -192,7 +192,7 @@ func TestDecideFailsOnAnyBitFlipEvenIfInterrupted(t *testing.T) {
 	// A real finding must never be lost to an interruption — the same
 	// record-before-kill principle this project's soak engine applies to a
 	// miscompare, applied here.
-	code, reason := decide(execResult{patternsCompleted: 1, bitFlips: 3, bytesFlipped: 2}, stopErr("pod deadline"))
+	code, reason := decide(execResult{patternsCompleted: 1, bitFlips: 3, bytesFlipped: 2}, stopErr("pod deadline"), edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitFail {
 		t.Errorf("decide with bitFlips>0 and an interruption = %d, want exitFail; reason=%q", code, reason)
 	}
@@ -201,7 +201,7 @@ func TestDecideFailsOnAnyBitFlipEvenIfInterrupted(t *testing.T) {
 func TestDecideErrorsOnInterruptionWithNothingFoundYet(t *testing.T) {
 	// Absence of a flip after only PART of the plan ran is not the same fact
 	// as a clean full run — it is unjudged, not clean.
-	code, _ := decide(execResult{patternsCompleted: 1}, stopErr("pod deadline"))
+	code, _ := decide(execResult{patternsCompleted: 1}, stopErr("pod deadline"), edacReport{}, kmwMemoryErrors{}, "")
 	if code != exitError {
 		t.Errorf("decide on an interrupted, otherwise-clean partial run = %d, want exitError", code)
 	}

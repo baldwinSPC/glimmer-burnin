@@ -136,7 +136,20 @@ var passMarker = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_PASS\b`)
 // It is what lets a runner with nothing to MEASURE still say it looked: a pass
 // marker is a statement the runner chose to print, which a process killed
 // before its first line never makes. See Result.Silent.
-func DeclaresPass(stdout string) bool { return passMarker.MatchString(stdout) }
+//
+// Like DeclaresSkip, it reads the runner's OWN lines only: a FOO_PASS line
+// inside a fenced artifact (a captured tool log) is not this runner vouching
+// that it looked, and must not lift a silent exit 0 into a pass.
+func DeclaresPass(stdout string) bool {
+	_, lines := extractArtifacts(stdout)
+	return declaresPassIn(lines)
+}
+
+// declaresPassIn is DeclaresPass over lines extractArtifacts already separated
+// from the artifact payloads.
+func declaresPassIn(lines []string) bool {
+	return passMarker.MatchString(strings.Join(lines, "\n"))
+}
 
 // Unmeasurable is the reserved metric VALUE with which a runner declares that
 // this hardware cannot produce a measurement at all. Matched
@@ -414,7 +427,10 @@ var aliases = map[string]map[string]string{
 		"xid_count":             "xidEvents",
 		"xid_fatal_count":       "xidFatalEvents",
 		"amdgpu_fatal_count":    "amdgpuFatalEvents",
-		"rows_remapped":         "remappedRows",
+		// #317. "count" would normalise to amdgpuPageFaultCount; the registered
+		// windowed-event spelling is Events, as for amdgpuFatalEvents.
+		"amdgpu_page_fault_count": "amdgpuPageFaultEvents",
+		"rows_remapped":           "remappedRows",
 		// #628. host-health's ecc_errors is the UNCORRECTED total since the
 		// counter was last reset — the part's history. The soak family prints
 		// the same raw key for a different measurand (corrected + uncorrected,
@@ -581,7 +597,7 @@ func Parse(kind, stdout string, exitCode int) Result {
 		res.Verdict = VerdictError
 		res.UndeclaredSkip = true
 	}
-	res.DeclaredPass = DeclaresPass(stdout)
+	res.DeclaredPass = declaresPassIn(lines)
 	kindAliases := aliases[kind]
 
 	unregistered := ""

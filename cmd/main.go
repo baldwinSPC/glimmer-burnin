@@ -36,6 +36,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
 	"github.com/baldwinSPC/glimmer-burnin/internal/sink"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 )
 
 var (
@@ -60,7 +61,11 @@ func init() {
 // leaderElectionID is the name of the Lease the managers elect through. It is
 // not a display string: two managers that disagree about it are two managers
 // that both believe they are the leader.
-const leaderElectionID = "burnin.glimmer.ai"
+//
+// It is named after the API group, which is fixed, not the label domain: two
+// operators with different label domains on one cluster still serve one set of
+// CRDs and must still elect one leader.
+const leaderElectionID = identity.APIGroup
 
 // scopeToNamespaces narrows the manager's cache to the namespaces named in
 // --watch-namespaces, so it can run under per-namespace Roles instead of a
@@ -134,7 +139,7 @@ const defaultScheduleRunTTL = 7 * 24 * time.Hour
 // cluster, and on a busy fleet that is most of a 512 Mi limit spent on other
 // people's workloads:
 //
-//   - Pods and Services are cached only when they carry OwnedObjectLabel, which
+//   - Pods and Services are cached only when they carry OwnedObjectLabel(), which
 //     every pod and rendezvous Service this operator creates has always
 //     carried. Nothing here reads a pod or Service it did not create.
 //   - ConfigMaps are not cached at all. They are read twice per artifact
@@ -154,7 +159,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 	if ownedOnly {
 		uncached = append(uncached, &corev1.ConfigMap{})
 		owned := labels.SelectorFromSet(nil)
-		req, err := labels.NewRequirement(controller.OwnedObjectLabel, selection.Exists, nil)
+		req, err := labels.NewRequirement(controller.OwnedObjectLabel(), selection.Exists, nil)
 		if err != nil {
 			panic(err) // a constant label key; unreachable
 		}
@@ -185,7 +190,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName, allowNodeCycling string
 	var enableLeaderElection bool
-	var watchNamespaces string
+	var watchNamespaces, labelDomain string
 	var allowEviction bool
 	var maxConcurrentReconciles int
 	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
@@ -245,7 +250,7 @@ func main() {
 			"0 sets no limit. A run may set a lower one, never a higher one.")
 	flag.Int64Var(&racks.PowerBudgetWatts, "rack-power-budget-watts", 0,
 		"Facility limit on the summed estimated draw of nodes under burn-in in any one rack, counted "+
-			"across every BurnInRun. 0 sets no budget. Node draw comes from the burnin.glimmer.ai/power-watts "+
+			"across every BurnInRun. 0 sets no budget. Node draw comes from the burnin.<label-domain>/power-watts "+
 			"node annotation or the run's spec.racks.nodePowerWatts; an unknown draw fails closed.")
 	// Both default off, and neither can be turned on from a BurnInSink: a sink
 	// author may ASK for plain HTTP or certificate skipping, only whoever
@@ -272,9 +277,21 @@ func main() {
 	// Production logging: JSON, info level, sampled. Development mode (console
 	// output, debug level, stack traces on every warning) is one flag away for a
 	// person at a terminal: --zap-devel.
+	flag.StringVar(&labelDomain, "label-domain", identity.DefaultDomain,
+		"Domain of every label, annotation and taint key the operator writes or reads on nodes, pods, "+
+			"secrets and runs: its own keys are burnin.<domain>/..., and the platform node labels it reads "+
+			"(gpu-arch, hw-class) are <domain>/.... The API group stays burnin.glimmer.ai whatever this is. "+
+			"Changing it on a running install orphans every key written under the old domain; "+
+			"see docs/label-domain.md before you do.")
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
+	// First, before anything builds a key: a cache selector or index built
+	// with the default domain would silently watch the wrong objects.
+	if err := identity.SetDomain(labelDomain); err != nil {
+		fmt.Fprintln(os.Stderr, "--label-domain:", err)
+		os.Exit(2)
+	}
 	if rackNodes < 0 || rackNodes > math.MaxInt32 || racks.PowerBudgetWatts < 0 {
 		fmt.Fprintln(os.Stderr, "--max-concurrent-nodes-per-rack and --rack-power-budget-watts must be >= 0")
 		os.Exit(2)

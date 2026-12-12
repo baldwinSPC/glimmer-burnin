@@ -91,6 +91,9 @@ var kubernetesFree = []string{
 	// Kubernetes-free so a bare host can derive predicted thresholds for a
 	// part it is about to run on for the first time (#767).
 	"pkg/hwcatalog/predict",
+	// Kubernetes-free so the rack-alignment arithmetic (#686) is a function of
+	// a result and a shelf series, not of the operator that fetched them.
+	"pkg/rackpulse",
 }
 
 // kubernetesCoupled are the packages that DO cost a consumer Kubernetes, each

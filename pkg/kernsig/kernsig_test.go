@@ -23,6 +23,9 @@ func TestPatternsAreInTheSharedSubset(t *testing.T) {
 	for _, r := range MachineChecks {
 		pats = append(pats, r.Pattern)
 	}
+	for _, r := range MemoryLocations {
+		pats = append(pats, r.Pattern)
+	}
 	for _, p := range pats {
 		if _, err := regexp.Compile(p); err != nil {
 			t.Errorf("pattern %q does not compile: %v", p, err)
@@ -192,6 +195,67 @@ func TestMachineCheckLinesClassify(t *testing.T) {
 	} {
 		if got, ok := classifyMachineCheck(line); ok {
 			t.Errorf("%q classified %q; it reports no hardware error", line, got.Class)
+		}
+	}
+}
+
+// memoryLocation is the first-match-wins walk the Go copy makes
+// (kmwMemoryLocation in internal/kernsigstamp/matcher.go.src).
+func memoryLocation(line string) (string, string, bool) {
+	for _, r := range MemoryLocations {
+		if r.Requires != "" && !strings.Contains(line, r.Requires) {
+			continue
+		}
+		m := regexp.MustCompile(r.Pattern).FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		var parts []string
+		for _, g := range m[1:] {
+			if g = strings.Join(strings.Fields(g), " "); g != "" {
+				parts = append(parts, g)
+			}
+		}
+		return r.Class, strings.Join(parts, " "), true
+	}
+	return "", "", false
+}
+
+func TestMemoryLocationRows(t *testing.T) {
+	classes := map[string]bool{}
+	for _, r := range MemoryLocations {
+		if r.Class == "" || r.Pattern == "" || r.Source == "" || classes[r.Class] {
+			t.Errorf("memory-location row %q: empty field or duplicate class", r.Class)
+		}
+		if regexp.MustCompile(r.Pattern).NumSubexp() == 0 {
+			t.Errorf("memory-location row %q: the pattern captures nothing", r.Class)
+		}
+		classes[r.Class] = true
+	}
+}
+
+func TestMemoryLocationLines(t *testing.T) {
+	for line, want := range map[string][2]string{
+		"EDAC MC1: 2 UE memory read error on CPU_SrcID#1_Ha#0_Chan#2_DIMM#0 (channel:2 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0 - err_code:0x0000:0x0090 (x) on y)": {"edac_dimm", "MC1 CPU_SrcID#1_Ha#0_Chan#2_DIMM#0 channel:2 slot:0"},
+		"EDAC MC0: 1 UE on P0 DIMM B0 (csrow:3 channel:1 page:0x2 offset:0x0 grain:64)":                                                                                     {"edac_dimm", "MC0 P0 DIMM B0 csrow:3 channel:1"},
+		"EDAC MC0: 1 UE ECC error on unknown memory (page:0x0 offset:0x0 grain:0)":                                                                                          {"edac_dimm", "MC0 unknown memory"},
+		"{2}[Hardware Error]:   DIMM location: P0_Node0_Channel1_Dimm0 DIMM_B1 ":                                                                                            {"ghes_dimm", "P0_Node0_Channel1_Dimm0 DIMM_B1"},
+		"{2}[Hardware Error]:   node:0 card:1 module:0 rank:0 bank:3 row:1 column:8 ":                                                                                       {"ghes_node", "node:0 card:1 module:0 rank:0 bank:3 row:1 column:8"},
+		"Memory failure: 0x1a2b3c: Sending SIGBUS to stressapptest:4242 due to hardware memory corruption":                                                                  {"memory_failure_pfn", "0x1a2b3c"},
+		"mce: [Hardware Error]: TSC 0 ADDR 1fffff000 MISC 8c ":                                                                                                              {"mce_addr", "1fffff000"},
+	} {
+		class, loc, ok := memoryLocation(line)
+		if !ok || class != want[0] || loc != want[1] {
+			t.Errorf("%q located %q %q (matched %v), want %q %q", line, class, loc, ok, want[0], want[1])
+		}
+	}
+	for _, line := range []string{
+		"EDAC MC0: 1 CE memory read error on CPU_SrcID#0_Ha#0_Chan#0_DIMM#0 (channel:0 slot:0 page:0x1 offset:0x0 grain:32 syndrome:0x0)",
+		"{1}[Hardware Error]: event severity: corrected",
+		"mce: [Hardware Error]: Machine check events logged",
+	} {
+		if class, loc, ok := memoryLocation(line); ok {
+			t.Errorf("%q located %q %q; it names no memory location of an uncorrected error", line, class, loc)
 		}
 	}
 }

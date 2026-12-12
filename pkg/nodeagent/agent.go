@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 )
 
 // Defaults for a host install. The socket lives under /run so it never
@@ -47,10 +48,22 @@ type Config struct {
 	Keep      int
 	Host      hostinfo.Options
 
+	// TelemetryInterval is the node-telemetry sampler's period, the series
+	// test windows are cut from (window.go). Zero means
+	// nodetelemetry.DefaultInterval, the same as `burnin run`.
+	TelemetryInterval time.Duration
+	// MaxWindows bounds how many test windows are open at once, and
+	// SeriesLimit how many bytes of series each keeps. Zero means
+	// DefaultMaxWindows and DefaultSeriesLimit.
+	MaxWindows  int
+	SeriesLimit int
+
 	// Test seams. Nil means the real thing.
 	Now  func() time.Time
 	SMI  func(ctx context.Context) (map[string]smiReading, error)
 	Kmsg io.Reader
+	// Collectors replaces every registered node-telemetry collector.
+	Collectors []nodetelemetry.Collector
 }
 
 func (c *Config) defaults() {
@@ -78,12 +91,23 @@ func (c *Config) defaults() {
 	if c.SMI == nil {
 		c.SMI = nvidiaSMI
 	}
+	if c.TelemetryInterval <= 0 {
+		c.TelemetryInterval = nodetelemetry.DefaultInterval
+	}
+	if c.MaxWindows <= 0 {
+		c.MaxWindows = DefaultMaxWindows
+	}
+	if c.SeriesLimit <= 0 {
+		c.SeriesLimit = DefaultSeriesLimit
+	}
 }
 
 // Agent samples the host and serves the latest Snapshot.
 type Agent struct {
-	cfg  Config
-	klog *kernelLog
+	cfg     Config
+	klog    *kernelLog
+	sampler *nodetelemetry.Sampler
+	windows *windows
 
 	mu   sync.Mutex
 	snap Snapshot
@@ -107,6 +131,13 @@ func New(cfg Config) *Agent {
 		Inventory: hostinfo.Probe(cfg.Host),
 	}
 	a.snap.PreviousBoot = loadPrevious(filepath.Join(cfg.StateDir, stateFile), a.snap.Heartbeat.BootID)
+	a.sampler = nodetelemetry.New(nodetelemetry.Options{
+		Interval:   cfg.TelemetryInterval,
+		Env:        nodetelemetry.Env{SysfsRoot: cfg.Host.SysfsRoot, ProcRoot: cfg.Host.ProcRoot},
+		Collectors: cfg.Collectors,
+		Now:        cfg.Now,
+	})
+	a.windows = newWindows(a.sampler, cfg.Now, cfg.MaxWindows, cfg.SeriesLimit)
 	return a
 }
 
@@ -197,8 +228,11 @@ func persist(dir string, s Snapshot) error {
 //	GET /v1/snapshot  the latest Snapshot as JSON
 //	GET /healthz      200 while samples are fresh, 503 once three intervals
 //	                  pass without one
+//
+// and the test-window API in window.go.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
+	a.windows.register(mux)
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(a.Snapshot())
@@ -232,6 +266,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		defer func() { _ = f.Close() }()
 		go a.klog.follow(a.cfg.KmsgPath, f)
 	}
+
+	sampleCtx, stopSampler := context.WithCancel(ctx)
+	samplerDone := make(chan struct{})
+	go func() {
+		defer close(samplerDone)
+		a.sampler.Run(sampleCtx)
+	}()
+	defer func() {
+		stopSampler()
+		<-samplerDone
+	}()
 
 	srv := &http.Server{Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	serveErr := make(chan error, 1)
