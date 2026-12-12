@@ -193,12 +193,22 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
     - rocBLAS (MIT), rocSOLVER (BSD-2-Clause, with LAPACK and MAGMA notices),
       HIP runtime (MIT)              installed unmodified from AMD's apt
       repository at the ROCm version the binary was compiled against.
-  There is NO NVIDIA image for the hpl-mxp kind: every HPL-MxP class
-  implementation computes through cuBLAS on NVIDIA hardware, and a runner
-  image may not redistribute it. NVIDIA's own HPL-MxP ships only in its
-  HPC-Benchmarks container under NVIDIA's licence and was not considered for
-  redistribution. OpenMxP (MIT) nominally has a CUDA path, but it is
-  abandoned upstream and does not build (runners/hpl-mxp-rocm/README.md).
+  runners/hpl-mxp — the NVIDIA image for the same kind — UNVERIFIED and
+  UNPUBLISHED (#684). Every HPL-MxP class implementation computes through
+  cuBLAS/cuSOLVER on NVIDIA hardware, and a runner image may not redistribute
+  them; NVIDIA's own HPL-MxP ships only in its HPC-Benchmarks container under
+  NVIDIA's licence, and OpenMxP's CUDA path is abandoned and does not build
+  (runners/hpl-mxp-rocm/README.md). So the solver is this project's own
+  (Apache-2.0), and the image ships:
+    - NVIDIA CUTLASS v4.6.1          BSD-3-Clause, header-only, compiled in
+      (the same pin and the same build-time licence assertion as gemm-sweep).
+    - Open MPI v5.0.7, with its bundled PMIx, PRRTE, hwloc and libevent —
+      the same source, pin and licence position as runners/hpl-mxp-rocm
+      above, built WITHOUT CUDA, ROCm or UCX (the solver hands MPI host
+      buffers only). No UCX is shipped.
+  No NVIDIA library is in the image: the CUDA runtime is linked statically,
+  libcuda.so.1 and libnvidia-ml.so.1 are injected from the host driver, and
+  the build refuses a solver that links libcublas, libcusolver or any other.
 
 linux-rdma/perftest
   Copyright (c) 2005-2023 Mellanox Technologies Ltd. and contributors.

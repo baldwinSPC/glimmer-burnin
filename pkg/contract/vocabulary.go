@@ -322,10 +322,11 @@ const (
 	// by every rank so a group result names the hottest tray.
 	//
 	// The vendor-neutral name is deliberate (see nccl): it names the
-	// measurand, a mixed-precision dense solve with a residual check. Only an
-	// AMD image exists (runners/hpl-mxp-rocm, wrapping rocHPL-MxP); the NVIDIA
-	// image is blocked on licensing — every upstream implementation links
-	// cuBLAS, which a runner image may not redistribute.
+	// measurand, a mixed-precision dense solve with a residual check. The two
+	// images reach it differently: runners/hpl-mxp-rocm wraps rocHPL-MxP, and
+	// runners/hpl-mxp (NVIDIA) runs this project's own CUTLASS-based solver,
+	// because every upstream NVIDIA implementation links cuBLAS, which a
+	// runner image may not redistribute.
 	KindHPLMxP TestKind = "hpl-mxp"
 
 	KindCustom TestKind = "custom" // any image; no built-in parsing
