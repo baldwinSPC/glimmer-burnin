@@ -33,6 +33,7 @@
 package group
 
 import (
+	"math"
 	"sort"
 	"strconv"
 
@@ -142,9 +143,55 @@ func Combine(ranks []Rank) Combined {
 		out.Metrics[k] = merged
 	}
 
+	deriveSpreads(&out, ranks)
+
 	out.InvalidNames = dedupe(invalid)
 	out.Verdict, out.ExitCode = Verdict(ranks)
 	return out
+}
+
+// derivedSpreads are group figures no rank can report, because each is the
+// distance between two ranks' readings of the same per-rank quantity.
+var derivedSpreads = []struct{ from, to string }{
+	// The rack alignment of a Group-scope pulse run (#686): how far apart the
+	// ranks' step trains began.
+	{"pulseOnsetLagMs", "pulseOnsetSpreadMs"},
+}
+
+// deriveSpreads sets each derived spread to the largest reading minus the
+// smallest, and only when EVERY rank reported a number. A spread over the
+// ranks that happened to answer is smaller than the real one, so a missing,
+// unmeasurable or unparseable reading leaves the key absent: anything reading
+// it then fails closed rather than seeing a tighter rack than ran.
+func deriveSpreads(out *Combined, ranks []Rank) {
+	for _, d := range derivedSpreads {
+		vals := out.Readings[d.from]
+		if len(ranks) == 0 || len(vals) != len(ranks) {
+			continue
+		}
+		seen := map[int]bool{}
+		lo, hi := 0.0, 0.0
+		ok := true
+		for i, rv := range vals {
+			f, err := strconv.ParseFloat(rv.Value, 64)
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || seen[rv.Rank] {
+				ok = false
+				break
+			}
+			seen[rv.Rank] = true
+			if i == 0 || f < lo {
+				lo = f
+			}
+			if i == 0 || f > hi {
+				hi = f
+			}
+		}
+		if ok {
+			// Rounded to a microsecond, past what any rank prints, so the
+			// subtraction's binary residue does not read as a measurement.
+			out.Metrics[d.to] = strconv.FormatFloat(math.Round((hi-lo)*1000)/1000, 'f', -1, 64)
+		}
+	}
 }
 
 // Verdict applies the precedence rule across every rank and returns the exit

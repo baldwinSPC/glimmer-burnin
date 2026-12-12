@@ -40,9 +40,13 @@
 // The achieved alignment is reported (sync_barrier_skew_bound_ms), not
 // claimed. A rank that cannot meet the others is an Error: it stepped nothing.
 //
-// This image has no pulse mode (the CUDA image's millisecond step train), so
-// BURNIN_POWER_SWING_MODE=pulse is refused rather than answered with a
-// seconds-scale swing reported as the test that was asked for.
+// PULSE MODE
+// ----------
+// BURNIN_POWER_SWING_MODE=pulse runs the millisecond step train in
+// pulse_train_rocm.h instead: the CUDA image's pulse mode, ported, sharing its
+// configuration rules, grid, verdict order and rack-alignment figures through
+// the byte-identical pulse_core.h. Any other mode but soak is refused rather
+// than answered with a different test reported as the one asked for.
 //
 // THRESHOLDLESS ON THE SWING EVIDENCE, EXACTLY AS ON NVIDIA
 // ---------------------------------------------------------
@@ -59,6 +63,7 @@
 #include <ctime>
 #include <string>
 
+#include "pulse_train_rocm.h"
 #include "rack_barrier.h"
 #include "soak_core_rocm.h"
 
@@ -113,13 +118,14 @@ static int runMain() {
 	std::string cfgErr;
 
 	// ── mode ────────────────────────────────────────────────────────────────
-	// Only the soak swing exists here. Running it for a pulse request would be
-	// a different test reported as the one asked for.
+	// "soak" (the default) is the seconds-scale swing below; "pulse" is the
+	// millisecond step train (pulse_train_rocm.h). Anything else would be a
+	// different test reported as the one asked for.
 	if (const char *mode = std::getenv("BURNIN_POWER_SWING_MODE");
 	    mode != nullptr && *mode != '\0' && std::strcmp(mode, "soak") != 0) {
+		if (std::strcmp(mode, "pulse") == 0) return pulse::run();
 		return soak::errored(kKeys, std::string("BURNIN_POWER_SWING_MODE=\"") + mode +
-		                                "\" is not available in power-swing-rocm, which has only the soak "
-		                                "swing (pulse mode is the CUDA image's); hardware unjudged");
+		                                "\" is neither \"soak\" nor \"pulse\"; hardware unjudged");
 	}
 
 	// ── scope ───────────────────────────────────────────────────────────────

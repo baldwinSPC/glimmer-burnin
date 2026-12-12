@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/rackpulse"
 )
 
 // Rack-synchronised power steps (power-swing pulse mode at Group scope),
@@ -157,5 +158,64 @@ func TestBudgetedRackPulseReachesEveryRankAndFoldsTheRack(t *testing.T) {
 		if getNode(t, n).Spec.Unschedulable {
 			t.Errorf("node %s still cordoned after the rack step", n)
 		}
+	}
+}
+
+// The rack alignment (#686) against a real apiserver: the figures the ranks
+// give are folded and written back through the status subresource, and with a
+// threshold set and nothing out of band watching the shelf, the result is an
+// Error that the status schema accepts — never a pass.
+func TestRackPulseAlignmentWithoutTheShelfIsNeverAPass(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		thresholds string
+		result     burninv1alpha1.RunPhase
+	}{
+		{"evidence only", "", burninv1alpha1.RunPassed},
+		{"threshold set", `{"maxOnsetSpreadMs":5}`, burninv1alpha1.RunError},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ns := newNamespace(t)
+			nodes := []string{nodeName(t, "tray-a"), nodeName(t, "tray-b")}
+			for _, n := range nodes {
+				newNode(t, n)
+				annotateNode(t, n, "1400")
+			}
+			objs := rackPulseObjects(ns, nodes, "2800")
+			if c.thresholds != "" {
+				objs[len(objs)-1].(*burninv1alpha1.BurnInRun).Annotations[rackpulse.AlignmentAnnotation] = c.thresholds
+			}
+			create(t, objs...)
+
+			d := newDriver(t, ns)
+			d.script("", script{exitCode: 0, stdout: "power_swing_mode=pulse\npulse_sync=group-barrier\n" +
+				"pulse_steps=500\npulse_onset_lag_ms=0.400\npulse_window_start_unix_ms=1750000000000\n" +
+				"pulse_window_end_unix_ms=1750000060000\npulse_power_peak_w=1300\npulse_lost_devices=0\nPOWER_SWING_PASS\n"})
+			d.reconcilerOver(asShippedServiceAccount(t))
+			run := d.run("run", 60)
+
+			if len(run.Status.Results) != 1 {
+				t.Fatalf("want one rack result: %s", summarise(run))
+			}
+			res := run.Status.Results[0]
+			if res.Phase != c.result {
+				t.Fatalf("result phase = %q, want %q: %s", res.Phase, c.result, summarise(run))
+			}
+			if c.result == burninv1alpha1.RunError && run.Status.Phase == burninv1alpha1.RunPassed {
+				t.Errorf("run Passed with its rack alignment unjudged")
+			}
+			for k, v := range map[string]string{
+				"pulseOnsetSpreadMs": "0", "pulsePowerPeakW": "2600", "rackPulseAlignment": "unjudged",
+			} {
+				if res.Metrics[k] != v {
+					t.Errorf("%s = %q, want %q (%v)", k, res.Metrics[k], v, res.Metrics)
+				}
+			}
+			for _, n := range nodes {
+				if getNode(t, n).Spec.Unschedulable {
+					t.Errorf("node %s still cordoned", n)
+				}
+			}
+		})
 	}
 }

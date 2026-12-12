@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 static int failures = 0;
 #define CHECK(cond, ...)                                        \
@@ -192,12 +193,59 @@ static void testJudge() {
   }
 }
 
+// The vendor names in a verdict follow the image that judged.
+static void testVendorWording() {
+  pulse::Observations o;
+  o.steps = 100;
+  o.runtime = "HIP";
+  o.logFault = "amdgpu fatal kernel-log";
+  o.uncorroboratedCudaErrors = 1;
+  o.cudaDetail = "hipErrorLaunchFailure";
+  const pulse::Verdict v = pulse::judge(o);
+  CHECK(v.code == pulse::kExitError, "uncorroborated hip error was %d", v.code);
+  CHECK(v.reason.find("a HIP error") != std::string::npos && v.reason.find("CUDA") == std::string::npos,
+        "AMD wording: %s", v.reason.c_str());
+  o.uncorroboratedCudaErrors = 0;
+  o.xidEvents = 2;
+  CHECK(pulse::judge(o).reason.find("2 amdgpu fatal kernel-log event(s)") != std::string::npos, "AMD fault wording: %s",
+        pulse::judge(o).reason.c_str());
+}
+
+// The rack-alignment figures (#686): set only when every device gave its part.
+static void testWindow() {
+  const long long origin = 1000000000LL; // the shared start, on the grid clock
+  std::vector<pulse::StepTrain> devs(2);
+  devs[0] = {true, origin + 300000, origin + 60000000000LL, true, 700.0};
+  devs[1] = {true, origin + 1200000, origin + 60100000000LL, true, 650.5};
+  pulse::Window w = pulse::foldWindow(devs, origin, 1700000000000000000LL);
+  CHECK(w.haveOnset && w.onsetLagMs == 1.2, "onset is the latest device's first launch: %f", w.onsetLagMs);
+  CHECK(w.haveWindow && w.startUnixMs == 1700000001000 && w.endUnixMs == 1700000061100,
+        "window %lld..%lld", w.startUnixMs, w.endUnixMs);
+  CHECK(w.havePeak && w.peakW == 1350.5, "peak sum %f", w.peakW);
+
+  // A device that never launched leaves the node with no onset and no window.
+  std::vector<pulse::StepTrain> missing = devs;
+  missing[1].launched = false;
+  w = pulse::foldWindow(missing, origin, 0);
+  CHECK(!w.haveOnset && !w.haveWindow, "onset from part of the node");
+
+  // A device with no power sample leaves no node peak.
+  std::vector<pulse::StepTrain> unread = devs;
+  unread[0].havePeak = false;
+  w = pulse::foldWindow(unread, origin, 0);
+  CHECK(!w.havePeak && w.haveOnset, "peak from part of the node");
+
+  CHECK(!pulse::foldWindow({}, origin, 0).haveOnset, "onset from no devices");
+}
+
 int main() {
   testConfig();
   testGrid();
   testPci();
   testChain();
   testJudge();
+  testVendorWording();
+  testWindow();
   if (failures > 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
     return 1;

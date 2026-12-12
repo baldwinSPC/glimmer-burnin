@@ -276,3 +276,33 @@ func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
 		}
 	}
 }
+
+// TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling names the headers the
+// two power-swing images share, so the pair cannot quietly stop being a pair.
+//
+// The derived sweep above would keep passing if one copy were deleted or
+// renamed (one carrier is "not shared"), and power-swing-rocm's pulse mode
+// would then refuse, grid and judge by rules nothing holds to the CUDA image's.
+// pulse_core.h is the configuration refusals, step grid, FMA reference values,
+// verdict order and rack-alignment fold (#686); rack_barrier.h is the Group
+// start barrier both images meet at (#961). A mixed rack runs as one group
+// only while both are byte-identical.
+func TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling(t *testing.T) {
+	for _, name := range []string{"pulse_core.h", "rack_barrier.h"} {
+		var want []byte
+		for _, dir := range []string{"power-swing", "power-swing-rocm"} {
+			body, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatalf("%s must carry %s (shared with the other power-swing image): %v", dir, name, err)
+			}
+			if want == nil {
+				want = body
+				continue
+			}
+			if string(body) != string(want) {
+				t.Errorf("%s/%s differs from power-swing/%s; both images must stay byte-identical "+
+					"(copy it, do not edit one side)", dir, name, name)
+			}
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"time"
 )
 
 // The crawl. Resource names below are the DMTF schema names, checked against
@@ -74,6 +75,11 @@ type sample struct {
 	cduSeen        bool
 	shelfUnhealthy int
 	shelfSeen      bool
+	// shelfPower is each shelf's PowerDistributionMetrics.PowerWatts in this
+	// sample, by the shelf's @odata.id. at is when the sample began, on this
+	// pod's clock: the time the operator matches to a Group pulse window.
+	shelfPower []shelfReading
+	at         time.Time
 
 	flowMinLpm     float64
 	flowSeen       bool
@@ -424,6 +430,20 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		s.shelfSeen = true
 		if _, h := r.status(); unhealthy(h) {
 			s.shelfUnhealthy++
+		}
+		// The shelf's own output power (PowerDistribution.Metrics ->
+		// PowerDistributionMetrics.PowerWatts, a SensorPowerExcerpt). A shelf
+		// that links no Metrics has no reading to take; one whose Metrics will
+		// not serve is a sample error, like any other class.
+		if ref := r.link("Metrics"); ref != "" {
+			m, err := cr.get(ctx, ref)
+			if err != nil {
+				note(err)
+				continue
+			}
+			if w, ok := m.reading("PowerWatts"); ok && w >= 0 {
+				s.shelfPower = append(s.shelfPower, shelfReading{shelf: shelf, watts: w})
+			}
 		}
 	}
 

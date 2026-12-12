@@ -19,6 +19,16 @@
 # The targets' draws must sum to no more than the budget. Stage the amplitude
 # through the target list: two nodes first, then more, run by run.
 #
+# How well they lined up (#686): every rank reports when its step train began
+# and what its devices peaked at, and the rack result carries the spread of the
+# onsets (pulseOnsetSpreadMs). Run a redfish-oob test against the rack manager
+# in the same run, polling across the step, and at the end of the run the
+# operator lines the power shelf's own readings up with the window
+# (rackPulseShelfPeakW, rackPulseShelfToNodePeakPct, rackPulseAlignment). All
+# of it is evidence until the BurnInRun sets a bar (see the annotation below);
+# with a bar set and no shelf reading in the window, the result is an Error,
+# never a pass.
+#
 # The power-swing image is not published or pinned yet (no hardware pass), so
 # the image below is a placeholder to replace with your own build.
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -32,8 +42,9 @@ spec:
   runner:
     image: ghcr.io/baldwinspc/glimmer-burnin-power-swing:REPLACE-ME
     env:
-      # Pulse mode: the millisecond step train (CUDA image only). The soak
-      # swing also meets at the start barrier at Group scope, on both images.
+      # Pulse mode: the millisecond step train, on the CUDA image and the
+      # ROCm one (imagesByVendor). The soak swing also meets at the start
+      # barrier at Group scope, on both images.
       - name: BURNIN_POWER_SWING_MODE
         value: pulse
       - name: BURNIN_POWER_PULSE_PERIOD_MS
@@ -61,9 +72,12 @@ spec:
   thresholds:
     # Folded across the rack: Sum, so one node's lost device fails the rack
     # result, and the message names which tray it was.
+    # n/a on AMD, which has no lost-device status; a lost AMD device is a
+    # fatal amdgpu kernel-log line, which pulseXidEvents counts.
     - metric: pulseLostDevices
       comparison: Equal
       value: "0"
+      applicability: RequiredIfMeasurable
     - metric: pulseXidEvents
       comparison: Equal
       value: "0"
@@ -97,6 +111,10 @@ metadata:
   annotations:
     # Two 1400 W trays: 2800 W must fit.
     burnin.glimmer.ai/rack-power-budget-watts: "3000"
+    # Optional, and only once a rack has been measured: bars on the rack
+    # alignment. Without it the figures are evidence. Fields:
+    # maxOnsetSpreadMs, minShelfToNodePeakPct, maxShelfToNodePeakPct.
+    # burnin.glimmer.ai/rack-pulse-alignment: '{"maxOnsetSpreadMs":5}'
 spec:
   profileRef: power-pulse-rack
   target:

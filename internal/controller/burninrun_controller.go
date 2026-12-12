@@ -437,6 +437,11 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 	} else if refusal != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
 	}
+	// Its alignment thresholds must be readable before the rack draws power;
+	// see rackalign.go.
+	if refusal := refuseMalformedRackAlignment(run, tests); refusal != nil {
+		return r.finalizeError(ctx, run, profileSinks(profile), refusal)
+	}
 
 	labels, err := r.pairScheduleLabels(ctx, tests, targets)
 	if err != nil {
@@ -2760,6 +2765,11 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 		return ctrl.Result{}, err
 	}
 	applyFleetGates(ctx, run, p) // #699: fleet-relative gates need every node's result, so they run here
+	// #686: a Group pulse run's alignment needs the run's out-of-band shelf
+	// readings, which are only all in now.
+	if err := r.applyRackPulseAlignment(ctx, run, p); err != nil {
+		return ctrl.Result{}, err
+	}
 	// Settle the rack verdicts: a tray still owed a result now never ran.
 	recountRacks(run, true)
 	phase := burninv1alpha1.RunPassed

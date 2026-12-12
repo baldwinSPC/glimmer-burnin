@@ -2665,6 +2665,77 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 	},
 
+	// --- Rack alignment (power-swing pulse mode, #686) ----------------------
+	//
+	// Each node says when its step train began and ended and what its devices
+	// peaked at; the Group fold turns the onsets into one spread, and the
+	// operator lines the window up against the power shelf's own out-of-band
+	// readings (redfish-oob) at the end of the run. EVIDENCE: nobody has
+	// measured a rack's alignment yet, so there is no number to gate on. A site
+	// that has one sets it in the BurnInRun annotation
+	// burnin.glimmer.ai/rack-pulse-alignment, and then a figure that cannot be
+	// computed is unjudged (the result is an Error), never a pass. See
+	// pkg/rackpulse.
+	"pulseOnsetLagMs": {
+		Name: "pulseOnsetLagMs", Unit: UnitMilliseconds,
+		Description:  "how long after the grid anchor this node's step train began: the latest of its devices' first launches, against the shared start (the Group barrier's or BURNIN_SYNC_START_UNIX_NS) or, on a node-local grid, its own first edge. Across a Group the latest rank's figure",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulseOnsetSpreadMs": {
+		Name: "pulseOnsetSpreadMs", Unit: UnitMilliseconds,
+		Description:  "the rack-level alignment of a Group-scope pulse run: the latest rank's pulseOnsetLagMs minus the earliest's. Computed by the Group fold only when EVERY rank reported an onset; omitted otherwise. Each onset is on its rank's own clock against the start the barrier gave that clock, so syncBarrierSkewBoundMs is the uncertainty on top",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineCollective,
+	},
+	"pulseWindowStartUnixMs": {
+		Name: "pulseWindowStartUnixMs", Unit: UnitMilliseconds,
+		Description:  "when this node's first load step launched, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the earliest rank's; the window the shelf readings are matched to",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMin,
+	},
+	"pulseWindowEndUnixMs": {
+		Name: "pulseWindowEndUnixMs", Unit: UnitMilliseconds,
+		Description:  "when this node's last completed load step ended, in milliseconds since the Unix epoch on the node's wall clock. Across a Group the latest rank's",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineMax,
+	},
+	"pulsePowerPeakW": {
+		Name: "pulsePowerPeakW", Unit: UnitWatts,
+		Description:  "the node's peak on-phase power as its own devices report it: each device's highest on-phase sample, summed over devices (NVML board power, or amdgpu hwmon). Across a Group the sum over ranks, which is what the shelf's peak is compared with. The same averaging caveat as pulsePowerOnW. Omitted unless every device reported a sample",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+		Combination:  CombineSum,
+	},
+	"rackPulseShelfPeakW": {
+		Name: "rackPulseShelfPeakW", Unit: UnitWatts,
+		Description:  "the highest power-shelf reading the run's redfish-oob tests took inside the Group pulse window (pulseWindowStartUnixMs to pulseWindowEndUnixMs), each distinct shelf's highest summed. Set by the operator at the end of the run; omitted when no shelf reading fell inside the window",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseShelfToNodePeakPct": {
+		Name: "rackPulseShelfToNodePeakPct", Unit: UnitPercent,
+		Description:  "rackPulseShelfPeakW as a percentage of pulsePowerPeakW (the sum of the nodes' own peaks). Well under 100 means the shelf did not see the step the nodes report (a poll between steps, or nodes that did not step together); well over it is the rest of each tray (CPUs, fans, conversion loss) the nodes cannot see. Evidence: nobody has measured the healthy range",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseShelfSamples": {
+		Name: "rackPulseShelfSamples", Unit: UnitNone,
+		Description:  "power-shelf readings that fell inside the Group pulse window. Redfish is polled every few seconds, so this is a handful at most and none of them resolves a millisecond step",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rackPulseAlignment": {
+		Name: "rackPulseAlignment", Unit: UnitNone,
+		Description:  "the operator's reading of the rack alignment figures, one of evidence-only|pass|fail|unjudged. evidence-only: every figure was computed and no threshold is configured. unjudged: a figure could not be computed (no shelf reading in the window, an onset missing); with a threshold configured the result is then an Error, never a pass. A label",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+
 	// --- Duty cycle (power-swing) -------------------------------------------
 	//
 	// power-swing shares thermal-soak's and gpu-burn's engine but alternates
@@ -4664,6 +4735,12 @@ var registry = map[string]Metric{
 		Description:  "PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample",
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfPowerPeakW": {
+		Name: "powerShelfPowerPeakW", Unit: UnitWatts,
+		Description:  "the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
 	},
 	"fanUnhealthy": {
 		Name: "fanUnhealthy", Unit: UnitNone,

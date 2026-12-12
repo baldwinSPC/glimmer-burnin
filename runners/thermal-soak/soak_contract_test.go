@@ -690,3 +690,52 @@ func TestBothPowerSwingImagesShareTheRackBarrier(t *testing.T) {
 		}
 	}
 }
+
+// TestPowerSwingRocmPulseSpeaksThePulseVocabulary holds the AMD image's pulse
+// mode (power-swing-rocm/pulse_train_rocm.h) to the CUDA one's. Both are one
+// kind under one alias table, and a Group run may mix them, so every pulse key
+// AMD prints must be one the NVIDIA image prints too, under a registered name.
+// The gaps are the ones AMD cannot read the way NVML does, and they must be
+// absent rather than zeroed: a profile gating them then fails closed on AMD.
+func TestPowerSwingRocmPulseSpeaksThePulseVocabulary(t *testing.T) {
+	nvidia := emittedKeys(t, powerSwingDir, "pulse_train.cuh")
+	amd := emittedKeys(t, powerSwingRocmDir, "pulse_train_rocm.h")
+
+	amdOnly := map[string]string{"gfx_target": "the AMD compute target, a label the soak engine already prints"}
+	for _, k := range amd {
+		if _, ok := amdOnly[k]; ok {
+			continue
+		}
+		if !containsString(nvidia, k) {
+			t.Errorf("power-swing-rocm pulse mode prints %s, which the CUDA pulse mode does not", k)
+		}
+	}
+	for _, k := range nvidia {
+		if !containsString(amd, k) {
+			t.Errorf("the CUDA pulse mode prints %s and power-swing-rocm's does not", k)
+		}
+	}
+	// What AMD cannot read the way NVML does is DECLARED n/a, never zeroed.
+	src, err := os.ReadFile(filepath.Join(powerSwingRocmDir, "pulse_train_rocm.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"pulse_lost_devices", "pulse_hw_slowdown_events"} {
+		if got := strings.Count(string(src), `"`+k+"="); got != 1 || !strings.Contains(string(src), `"`+k+`=n/a\n"`) {
+			t.Errorf("pulse_train_rocm.h must print %s only as n/a (found %d prints)", k, got)
+		}
+	}
+	for raw, name := range canonicalise(t, "power-swing", amd) {
+		if _, ok := contract.Lookup(name); !ok {
+			t.Errorf("power-swing-rocm pulse mode emits %q -> %q, which pkg/contract does not register", raw, name)
+		}
+	}
+	// The rack-alignment figures (#686) are what the Group fold and the
+	// operator line up with the shelf; both images must give them.
+	for _, k := range []string{"pulse_onset_lag_ms", "pulse_window_start_unix_ms", "pulse_window_end_unix_ms", "pulse_power_peak_w"} {
+		if !containsString(nvidia, k) || !containsString(amd, k) {
+			t.Errorf("%s is not printed by both pulse modes", k)
+		}
+	}
+
+}
