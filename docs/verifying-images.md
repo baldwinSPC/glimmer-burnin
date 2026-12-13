@@ -69,6 +69,40 @@ gh attestation verify oci://ghcr.io/baldwinspc/glimmer-burnin:v0.10.4 \
   --signer-workflow baldwinSPC/glimmer-burnin/.github/workflows/publish-operator.yml
 ```
 
+### All of it in one command, as an outsider
+
+[`hack/signing/verify-published-image.sh`](../hack/signing/verify-published-image.sh)
+runs the checks above against one image, from a client with no registry
+credentials (it points `DOCKER_CONFIG` at an empty directory):
+
+```sh
+hack/signing/verify-published-image.sh \
+  ghcr.io/baldwinspc/glimmer-burnin-compute-smoke@sha256:b4458e3f1aeb092f9d527ffb48c06209b56598890bd3e0d02f0aa9d356f27604
+```
+
+It takes a digest, never a tag, and picks the publish workflow from the image
+name (`glimmer-burnin` is the operator, `glimmer-burnin-*` a runner,
+`charts/*` the chart). In order, it checks that the registry serves the digest
+anonymously; that `cosign verify` accepts the signature with the identity
+above; that `gh attestation verify` accepts the SLSA provenance; and that a
+signature check against a workflow that never publishes is rejected as an
+identity mismatch, so the identity check is known to be able to fail. Network
+errors are retried three times and then fail. Exit 0 means every check passed.
+
+It needs `cosign`, `curl`, `jq` and `gh`. `gh` must be logged in as any GitHub
+user: the attestation API wants a token, not access to this repository. The
+script passes `--new-bundle-format=false` so cosign v3 finds the signatures
+that the publish workflows' cosign v2 wrote; without it, cosign v3 reports
+"no matching signatures" for a signed image.
+
+CI's `verify-published-image` job runs this script on every change, against
+the digest above (published by `publish-runner.yml` from `main`, with
+cosign v2.6.6, as `v0.11.0-unverified`). That tag says nobody has run the image
+on hardware. It is signed and attested like any other image, and it is pinned
+here because it was among the first publishes to carry both a signature and a GitHub
+attestation. Operator images up to `v0.10.4` are signed but have no GitHub
+attestation, so the attestation step fails for them.
+
 ### What the signature does not prove
 
 The certificate records the workflow and the ref, not who approved the run.

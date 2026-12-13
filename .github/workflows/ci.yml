@@ -276,6 +276,39 @@ jobs:
         with:
           version: v2.12.2
 
+  # ── verify-published-image: does a published image verify from outside? ──────
+  #
+  # Runs hack/signing/verify-published-image.sh, exactly as docs/verifying-images.md
+  # tells an outsider to: no registry login, cosign with the keyless identity
+  # pinned to this repository's publish workflow, then the SLSA attestation,
+  # then a wrong-identity check that must be rejected.
+  #
+  # The image is pinned BY DIGEST, so this answers "does the documented check
+  # still verify a known-good publish" and nothing about what a tag points at
+  # today. It is an -unverified runner tag because that was the first publish
+  # carrying both a signature and a GitHub attestation; the tag is a statement
+  # about hardware testing, not provenance, and is signed like any other.
+  #
+  # Network errors are retried inside the script and then FAIL. There is no
+  # continue-on-error: a sigstore or registry outage turns this red, which is
+  # the honest answer to "did it verify".
+  verify-published-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.6
+      - name: Verify a published image as an outsider
+        env:
+          # The attestation API wants a token, not access to this repository.
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.11.0-unverified@sha256:b4458e3f1aeb092f9d527ffb48c06209b56598890bd3e0d02f0aa9d356f27604
+        run: bash hack/signing/verify-published-image.sh "${IMAGE}"
+
   # ── checkpins: does every pinned runner image still match its source? ─────────
   #
   # A pin equal to the newest tag is not the same claim as a pin whose image was

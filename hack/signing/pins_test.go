@@ -61,6 +61,7 @@ func TestWorkflowToolsPinned(t *testing.T) {
 	}
 	cosign := regexp.MustCompile(`(?m)cosign-release:\s*v\d+\.\d+\.\d+\s*$`)
 	for _, wf := range []string{
+		".github/workflows/ci.yml",
 		".github/workflows/release-cli.yml",
 		".github/workflows/publish-operator.yml",
 		".github/workflows/publish-runner.yml",
