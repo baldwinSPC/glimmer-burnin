@@ -51,6 +51,23 @@ func wantValue(t *testing.T, s *Sample, key string, want float64) {
 	}
 }
 
+// wantAbsent asserts key is absent by design (not a failed read) with a reason.
+func wantAbsent(t *testing.T, s *Sample, key, reasonPart string) {
+	t.Helper()
+	if v, ok := s.Values[key]; ok {
+		t.Errorf("%s = %v, want absent (a value must never stand in for a source the node lacks)", key, v)
+		return
+	}
+	if r, ok := s.Unreadable[key]; ok {
+		t.Errorf("%s is a failed read (%q), want absent by design", key, r)
+		return
+	}
+	r, ok := s.NotApplicable[key]
+	if !ok || !strings.Contains(r, reasonPart) {
+		t.Errorf("%s absent reason = %q (present %v), want it to mention %q", key, r, ok, reasonPart)
+	}
+}
+
 func wantUnread(t *testing.T, s *Sample, key, reasonPart string) {
 	t.Helper()
 	if v, ok := s.Values[key]; ok {
@@ -142,12 +159,12 @@ func TestCPUCollectorAMDAndNothing(t *testing.T) {
 	s := collect(t, &cpuCollector{now: time.Now}, root)
 	wantValue(t, s, "cpu.packageTempC[package=0]", 45) // Tdie beats Tctl
 	wantValue(t, s, "cpu.packageTempC[package=1]", 52)
-	wantUnread(t, s, "cpu.coreThrottleEvents", "Intel-only")
-	wantUnread(t, s, "cpu.freqMinMHz", "no cpufreq")
-	wantUnread(t, s, "cpu.packagePowerW", "no powercap")
+	wantAbsent(t, s, "cpu.coreThrottleEvents", "Intel-only")
+	wantAbsent(t, s, "cpu.freqMinMHz", "no cpufreq")
+	wantAbsent(t, s, "cpu.packagePowerW", "no powercap")
 
 	s = collect(t, &cpuCollector{now: time.Now}, t.TempDir())
-	wantUnread(t, s, "cpu.packageTempC", "no coretemp or k10temp")
+	wantAbsent(t, s, "cpu.packageTempC", "no coretemp or k10temp")
 }
 
 func TestEDACCollector(t *testing.T) {
@@ -163,8 +180,8 @@ func TestEDACCollector(t *testing.T) {
 	wantUnread(t, s, "edac.uncorrectedErrors[mc=1]", "absent")
 
 	s = collect(t, edacCollector{}, t.TempDir())
-	wantUnread(t, s, "edac.correctedErrors", "no EDAC")
-	wantUnread(t, s, "edac.uncorrectedErrors", "no EDAC")
+	wantAbsent(t, s, "edac.correctedErrors", "no EDAC")
+	wantAbsent(t, s, "edac.uncorrectedErrors", "no EDAC")
 }
 
 func TestNVMeCollector(t *testing.T) {
@@ -188,9 +205,9 @@ func TestNVMeCollector(t *testing.T) {
 	wantValue(t, s, "nvme.tempAlarm[nvme=nvme1]", 1)
 
 	s = collect(t, nvmeCollector{}, tree(t, map[string]string{"class/nvme/nvme0/model": "x"}))
-	wantUnread(t, s, "nvme.compositeTempC", "CONFIG_NVME_HWMON")
+	wantAbsent(t, s, "nvme.compositeTempC", "CONFIG_NVME_HWMON")
 	s = collect(t, nvmeCollector{}, t.TempDir())
-	wantUnread(t, s, "nvme.compositeTempC", "no NVMe controller")
+	wantAbsent(t, s, "nvme.compositeTempC", "no NVMe controller")
 }
 
 func TestNICCollector(t *testing.T) {
@@ -202,12 +219,12 @@ func TestNICCollector(t *testing.T) {
 	})
 	s := collect(t, nicCollector{}, root)
 	wantValue(t, s, "nic.tempC[netdev=eth0]", 61)
-	wantUnread(t, s, "nic.tempC[netdev=ib0]", "no temperature sensor")
+	wantAbsent(t, s, "nic.tempC[netdev=ib0]", "no temperature sensor")
 	if _, ok := s.Unreadable["nic.tempC[netdev=lo]"]; ok {
 		t.Error("a virtual interface was counted as a gap")
 	}
 	s = collect(t, nicCollector{}, tree(t, map[string]string{"class/net/lo/type": "772"}))
-	wantUnread(t, s, "nic.tempC", "no network device")
+	wantAbsent(t, s, "nic.tempC", "no network device")
 }
 
 func TestThermalCollector(t *testing.T) {
@@ -220,7 +237,7 @@ func TestThermalCollector(t *testing.T) {
 	wantValue(t, s, "thermal.zoneTempC[zone=acpitz-0]", 27.8)
 	wantUnread(t, s, "thermal.zoneTempC[zone=x86_pkg_temp-1]", "absent")
 	s = collect(t, thermalCollector{}, t.TempDir())
-	wantUnread(t, s, "thermal.zoneTempC", "no thermal zone")
+	wantAbsent(t, s, "thermal.zoneTempC", "no thermal zone")
 }
 
 func TestGPUCollector(t *testing.T) {
@@ -244,17 +261,17 @@ func TestGPUCollector(t *testing.T) {
 	s := collect(t, gpuCollector{}, root)
 	wantValue(t, s, "gpu.edgeTempC[device="+amd+"]", 40)
 	wantValue(t, s, "gpu.junctionTempC[device="+amd+"]", 52)
-	wantUnread(t, s, "gpu.memTempC[device="+amd+"]", "no temperature labelled mem")
+	wantAbsent(t, s, "gpu.memTempC[device="+amd+"]", "no temperature labelled mem")
 	wantValue(t, s, "gpu.powerW[device="+amd+"]", 512)
-	wantUnread(t, s, "gpu.junctionTempC[device="+nv+"]", "NVML")
-	wantUnread(t, s, "gpu.powerW[device="+bare+"]", "no amdgpu hwmon")
+	wantAbsent(t, s, "gpu.junctionTempC[device="+nv+"]", "NVML")
+	wantAbsent(t, s, "gpu.powerW[device="+bare+"]", "no amdgpu hwmon")
 	for k := range s.Unreadable {
 		if strings.Contains(k, "1f.0") {
 			t.Errorf("a non-accelerator was sampled: %s", k)
 		}
 	}
 	s = collect(t, gpuCollector{}, t.TempDir())
-	wantUnread(t, s, "gpu.junctionTempC", "no AMD or NVIDIA accelerator")
+	wantAbsent(t, s, "gpu.junctionTempC", "no AMD or NVIDIA accelerator")
 }
 
 // Every registered collector, run against an empty tree, reports every one
@@ -268,8 +285,8 @@ func TestEmptyNodeIsUnreadableNeverZero(t *testing.T) {
 		t.Errorf("an empty node produced values: %v", smp.Values)
 	}
 	for _, f := range Fields() {
-		if r := smp.Unreadable[f.Name]; r == "" {
-			t.Errorf("%s: no unreadable reason on an empty node", f.Name)
+		if smp.Unreadable[f.Name] == "" && smp.NotApplicable[f.Name] == "" {
+			t.Errorf("%s: no unreadable or absent reason on an empty node", f.Name)
 		}
 	}
 }

@@ -68,7 +68,9 @@ func (c *mceCollector) Collect(_ context.Context, env Env, s *Sample) {
 		return
 	}
 	if r := mceReportingPath(env.Sysfs(), c.arch); r != "" {
-		unread(r)
+		// This kernel does not report machine checks: absent by design.
+		s.Absent("mce.correctedErrors", "", r)
+		s.Absent("mce.uncorrectedErrors", "", r)
 		return
 	}
 	if c.r == nil {

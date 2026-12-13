@@ -47,6 +47,6 @@ func (powerMeterCollector) Collect(_ context.Context, env Env, s *Sample) {
 		}
 	}
 	if !found {
-		s.Unread("powermeter.gracePowerW", "", "no ACPI power meter labelled \"Grace Power Socket\" (not a Grace node)")
+		s.Absent("powermeter.gracePowerW", "", "no ACPI power meter labelled \"Grace Power Socket\" (not a Grace node)")
 	}
 }

@@ -136,7 +136,7 @@ func (c *nvidiaMemCollector) Collect(ctx context.Context, env Env, s *Sample) {
 	addrs := nvidiaAddrs(env)
 	if len(addrs) == 0 {
 		for _, f := range nvidiaMemFields {
-			s.Unread(f, "", "no NVIDIA accelerator on the PCI bus")
+			s.Absent(f, "", "no NVIDIA accelerator on the PCI bus")
 		}
 		return
 	}
@@ -202,12 +202,21 @@ func emitNvidiaRow(s *Sample, addr string, row []string) {
 		col := nvidiaMemColumns[i]
 		f := nvidiaMemFields[col]
 		if eccColumns[col] && eccWhy != "" {
-			s.Unread(f, addr, eccWhy)
+			if mode == "disabled" || notSupported(mode) {
+				// No ECC on this part, or switched off: nothing to read.
+				s.Absent(f, addr, eccWhy)
+			} else {
+				s.Unread(f, addr, eccWhy)
+			}
 			continue
 		}
 		v, why := smiNumber(row[i])
 		if why != "" {
-			s.Unread(f, addr, col+": "+why)
+			if notSupported(strings.ToLower(strings.TrimSpace(row[i]))) {
+				s.Absent(f, addr, col+": "+why)
+			} else {
+				s.Unread(f, addr, col+": "+why)
+			}
 			continue
 		}
 		s.Set(f, addr, v)

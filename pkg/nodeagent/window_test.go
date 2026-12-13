@@ -34,7 +34,7 @@ func (e *edacRising) Collect(_ context.Context, _ nodetelemetry.Env, s *nodetele
 	v := e.n
 	e.mu.Unlock()
 	s.Set("edac.correctedErrors", "0", v)
-	s.Unread("nvme.compositeTempC", "", "no NVMe controller on this node")
+	s.Absent("nvme.compositeTempC", "", "no NVMe controller on this node")
 }
 
 func windowAgent(t *testing.T, mutate func(*Config)) (*Agent, Client) {

@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 866 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 867 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -3922,7 +3922,7 @@ Emitted by: [host-health](runners.md#host-health)
 
 ### `nodeAmdRasAthubCe`
 
-amdgpu RAS block athub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block athub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3930,7 +3930,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasAthubDe`
 
-amdgpu RAS block athub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block athub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3940,7 +3940,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasAthubUe`
 
-amdgpu RAS block athub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block athub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/athub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3950,7 +3950,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasDfCe`
 
-amdgpu RAS block df: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block df: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3958,7 +3958,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasDfDe`
 
-amdgpu RAS block df: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block df: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3968,7 +3968,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasDfUe`
 
-amdgpu RAS block df: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block df: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/df_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3978,7 +3978,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasFuseCe`
 
-amdgpu RAS block fuse: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block fuse: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3986,7 +3986,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasFuseDe`
 
-amdgpu RAS block fuse: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block fuse: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -3996,7 +3996,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasFuseUe`
 
-amdgpu RAS block fuse: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block fuse: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/fuse_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4006,7 +4006,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasGfxCe`
 
-amdgpu RAS block gfx: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block gfx: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4014,7 +4014,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasGfxDe`
 
-amdgpu RAS block gfx: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block gfx: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4024,7 +4024,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasGfxUe`
 
-amdgpu RAS block gfx: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block gfx: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/gfx_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4034,7 +4034,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasHdpCe`
 
-amdgpu RAS block hdp: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block hdp: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4042,7 +4042,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasHdpDe`
 
-amdgpu RAS block hdp: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block hdp: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4052,7 +4052,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasHdpUe`
 
-amdgpu RAS block hdp: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block hdp: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/hdp_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4062,7 +4062,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasIhCe`
 
-amdgpu RAS block ih: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block ih: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4070,7 +4070,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasIhDe`
 
-amdgpu RAS block ih: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block ih: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4080,7 +4080,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasIhUe`
 
-amdgpu RAS block ih: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block ih: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/ih_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4090,7 +4090,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasJpegCe`
 
-amdgpu RAS block jpeg: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block jpeg: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4098,7 +4098,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasJpegDe`
 
-amdgpu RAS block jpeg: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block jpeg: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4108,7 +4108,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasJpegUe`
 
-amdgpu RAS block jpeg: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block jpeg: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/jpeg_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4118,7 +4118,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMcaCe`
 
-amdgpu RAS block mca: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mca: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4126,7 +4126,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMcaDe`
 
-amdgpu RAS block mca: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mca: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4136,7 +4136,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMcaUe`
 
-amdgpu RAS block mca: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mca: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mca_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4146,7 +4146,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMmhubCe`
 
-amdgpu RAS block mmhub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mmhub: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4154,7 +4154,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMmhubDe`
 
-amdgpu RAS block mmhub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mmhub: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4164,7 +4164,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMmhubUe`
 
-amdgpu RAS block mmhub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mmhub: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mmhub_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4174,7 +4174,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp0Ce`
 
-amdgpu RAS block mp0: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp0: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4182,7 +4182,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp0De`
 
-amdgpu RAS block mp0: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp0: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4192,7 +4192,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp0Ue`
 
-amdgpu RAS block mp0: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp0: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp0_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4202,7 +4202,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp1Ce`
 
-amdgpu RAS block mp1: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp1: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4210,7 +4210,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp1De`
 
-amdgpu RAS block mp1: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp1: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4220,7 +4220,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMp1Ue`
 
-amdgpu RAS block mp1: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mp1: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mp1_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4230,7 +4230,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMpioCe`
 
-amdgpu RAS block mpio: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mpio: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4238,7 +4238,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMpioDe`
 
-amdgpu RAS block mpio: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mpio: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4248,7 +4248,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasMpioUe`
 
-amdgpu RAS block mpio: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block mpio: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/mpio_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4258,7 +4258,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasPcieBifCe`
 
-amdgpu RAS block pcie_bif: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block pcie_bif: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4266,7 +4266,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasPcieBifDe`
 
-amdgpu RAS block pcie_bif: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block pcie_bif: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4276,7 +4276,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasPcieBifUe`
 
-amdgpu RAS block pcie_bif: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block pcie_bif: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/pcie_bif_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4286,7 +4286,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSdmaCe`
 
-amdgpu RAS block sdma: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sdma: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4294,7 +4294,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSdmaDe`
 
-amdgpu RAS block sdma: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sdma: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4304,7 +4304,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSdmaUe`
 
-amdgpu RAS block sdma: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sdma: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sdma_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4314,7 +4314,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSemCe`
 
-amdgpu RAS block sem: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sem: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4322,7 +4322,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSemDe`
 
-amdgpu RAS block sem: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sem: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4332,7 +4332,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSemUe`
 
-amdgpu RAS block sem: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block sem: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/sem_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4342,7 +4342,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSmnCe`
 
-amdgpu RAS block smn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block smn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4350,7 +4350,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSmnDe`
 
-amdgpu RAS block smn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block smn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4360,7 +4360,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasSmnUe`
 
-amdgpu RAS block smn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block smn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/smn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4370,7 +4370,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasUmcCe`
 
-amdgpu RAS block umc: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block umc: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4378,7 +4378,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasUmcDe`
 
-amdgpu RAS block umc: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block umc: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4388,7 +4388,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasUmcUe`
 
-amdgpu RAS block umc: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block umc: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/umc_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4398,7 +4398,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasVcnCe`
 
-amdgpu RAS block vcn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block vcn: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4406,7 +4406,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasVcnDe`
 
-amdgpu RAS block vcn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block vcn: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4416,7 +4416,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasVcnUe`
 
-amdgpu RAS block vcn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block vcn: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/vcn_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4426,7 +4426,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasXgmiWaflCe`
 
-amdgpu RAS block xgmi_wafl: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block xgmi_wafl: CORRECTED (ce) errors; ECC doing its job, so gate it only with a ceiling from your fleet's own baseline. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4434,7 +4434,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasXgmiWaflDe`
 
-amdgpu RAS block xgmi_wafl: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block xgmi_wafl: DEFERRED (de) errors, uncorrectable errors that were poisoned rather than consumed; the kernel prints de for UMC only, so other blocks are n/a. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4444,7 +4444,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeAmdRasXgmiWaflUe`
 
-amdgpu RAS block xgmi_wafl: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+amdgpu RAS block xgmi_wafl: UNCORRECTABLE (ue) errors; any rise is data the part could not protect. The increase of every card's ras/xgmi_wafl_err_count during the window, summed over cards. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4454,7 +4454,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeCpuCoreThrottleEvents`
 
-how many times any core's thermal throttle engaged during the window: the increase of every cpuN/thermal_throttle/core_throttle_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+how many times any core's thermal throttle engaged during the window: the increase of every cpuN/thermal_throttle/core_throttle_count, summed. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4464,7 +4464,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeCpuFreqMinMHz`
 
-the lowest scaling_cur_freq of any online CPU in any sample during the window. A governor parks idle cores low, so this is a floor only while the CPU is loaded. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the lowest scaling_cur_freq of any online CPU in any sample during the window. A governor parks idle cores low, so this is a floor only while the CPU is loaded. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
 
@@ -4472,7 +4472,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeCpuPackagePowerW`
 
-the highest RAPL package power during the window, from the increase of intel-rapl energy_uj between samples (wrap-corrected by max_energy_range_uj). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the highest RAPL package power during the window, from the increase of intel-rapl energy_uj between samples (wrap-corrected by max_energy_range_uj). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
@@ -4480,7 +4480,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeCpuPackageTempC`
 
-the hottest CPU package temperature (coretemp 'Package id N', or k10temp Tctl/Tdie) sampled during the window. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest CPU package temperature (coretemp 'Package id N', or k10temp Tctl/Tdie) sampled during the window. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4488,7 +4488,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeCpuPackageThrottleEvents`
 
-how many times a CPU package's thermal throttle engaged during the window: the increase of package_throttle_count, once per package, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+how many times a CPU package's thermal throttle engaged during the window: the increase of package_throttle_count, once per package, summed. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4498,7 +4498,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeEdacCorrectedErrors`
 
-corrected DRAM errors during the window: the increase of every EDAC memory controller's ce_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+corrected DRAM errors during the window: the increase of every EDAC memory controller's ce_count, summed. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4508,7 +4508,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeEdacUncorrectedErrors`
 
-uncorrected DRAM errors during the window: the increase of every EDAC memory controller's ue_count, summed. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+uncorrected DRAM errors during the window: the increase of every EDAC memory controller's ue_count, summed. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4518,7 +4518,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeFabricErrors`
 
-the increase during the window of every ACTIVE RDMA port's error-class counters (internal/fabriccounters: port error counters, post-FEC frame errors, uncorrectable FEC blocks), summed over the node's ports. The node-wide view; a fabric test's own fabricErrorDelta covers the ports it exercised. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the increase during the window of every ACTIVE RDMA port's error-class counters (internal/fabriccounters: port error counters, post-FEC frame errors, uncorrectable FEC blocks), summed over the node's ports. The node-wide view; a fabric test's own fabricErrorDelta covers the ports it exercised. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4528,7 +4528,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeFabricOpticTempC`
 
-the hottest pluggable module temperature on any ACTIVE RDMA port sampled during the window, from the module EEPROM (needs CAP_NET_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest pluggable module temperature on any ACTIVE RDMA port sampled during the window, from the module EEPROM (needs CAP_NET_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4536,7 +4536,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuEccCorrectedErrors`
 
-increase of every NVIDIA GPU's volatile CORRECTED ECC count during the window, summed over GPUs. ECC doing its job, expected at a low rate on healthy HBM: bound it against a fleet baseline, never Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+increase of every NVIDIA GPU's volatile CORRECTED ECC count during the window, summed over GPUs. ECC doing its job, expected at a low rate on healthy HBM: bound it against a fleet baseline, never Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4546,7 +4546,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuEccUncorrectedErrors`
 
-increase of every NVIDIA GPU's volatile UNCORRECTED ECC count during the window, summed over GPUs: data the part could not protect. Gate Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+increase of every NVIDIA GPU's volatile UNCORRECTED ECC count during the window, summed over GPUs: data the part could not protect. Gate Equal 0. n/a on a part with no ECC subsystem; unreadable, so the gate fails, when ECC is switched off. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4556,7 +4556,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuJunctionTempC`
 
-the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4564,7 +4564,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuMemTempC`
 
-the hottest accelerator memory (HBM) temperature during the window, sampled by the node. amdgpu hwmon 'mem' today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest accelerator memory (HBM) temperature during the window, sampled by the node. amdgpu hwmon 'mem' today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4572,7 +4572,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuPowerW`
 
-the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
@@ -4580,7 +4580,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuRemapFailure`
 
-1 when any NVIDIA GPU reported a FAILED row remap (no spare rows left) at any point in the window, else 0: a part to replace. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+1 when any NVIDIA GPU reported a FAILED row remap (no spare rows left) at any point in the window, else 0: a part to replace. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4588,7 +4588,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuRemapPending`
 
-1 when any NVIDIA GPU reported a row remap awaiting a reset at any point in the window, else 0. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+1 when any NVIDIA GPU reported a row remap awaiting a reset at any point in the window, else 0. Gate Equal 0, RequiredIfMeasurable (n/a on a part with no remapper). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4596,7 +4596,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGracePowerW`
 
-the highest per-socket NVIDIA Grace power during the window, from the ACPI power meter labelled "Grace Power Socket N" (the chip including its LPDDR). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the highest per-socket NVIDIA Grace power during the window, from the ACPI power meter labelled "Grace Power Socket N" (the chip including its LPDDR). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
@@ -4604,7 +4604,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeMceCorrectedErrors`
 
-kernel log lines reporting a CORRECTED hardware error during the window (x86 machine-check bank records and events logged, GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Needs /dev/kmsg and the platform's machine-check reporting path. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+kernel log lines reporting a CORRECTED hardware error during the window (x86 machine-check bank records and events logged, GHES corrected, EDAC CE), classified by pkg/kernsig. Lines, not events: one error can print more than one. Needs /dev/kmsg and the platform's machine-check reporting path. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4614,7 +4614,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeMceUncorrectedErrors`
 
-kernel log lines reporting an UNCORRECTED hardware error during the window (x86 machine-check exceptions and UC bank records, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. Gate Equal 0. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+kernel log lines reporting an UNCORRECTED hardware error during the window (x86 machine-check exceptions and UC bank records, GHES recoverable or fatal, EDAC UE, memory_failure), classified by pkg/kernsig. Gate Equal 0. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -4624,7 +4624,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeNicTempC`
 
-the hottest NIC ASIC temperature during the window, from hwmon under each network device's PCI function. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest NIC ASIC temperature during the window, from hwmon under each network device's PCI function. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4632,7 +4632,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeNvmeTempAlarm`
 
-1 if any NVMe controller's composite temperature alarm (hwmon temp1_alarm, the SMART critical-warning temperature bit) was raised in any sample during the window, else 0. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+1 if any NVMe controller's composite temperature alarm (hwmon temp1_alarm, the SMART critical-warning temperature bit) was raised in any sample during the window, else 0. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4640,7 +4640,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeNvmeTempC`
 
-the hottest NVMe composite temperature during the window, read from the nvme hwmon device (no CAP_SYS_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest NVMe composite temperature during the window, read from the nvme hwmon device (no CAP_SYS_ADMIN). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4654,9 +4654,17 @@ the runner's own verdict echoed as true|false, so a stored result carries it nex
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `nodeTelemetryAbsent`
+
+how many distinct fields (per instance) were absent by design during the window: sources this node does not have, such as no NVMe drive, no EDAC driver or no RDMA port, each with its reason in the series summary. Counted once per window, not per sample, and never as a failed read. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node agent runs beside each test), not a runner.
+
 ### `nodeTelemetrySamples`
 
-how many node-telemetry samples were taken during the window: the heartbeat. Fewer than the window's length over the interval means the sampler stalled. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+how many node-telemetry samples were taken during the window: the heartbeat. Fewer than the window's length over the interval means the sampler stalled. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Min
 
@@ -4664,7 +4672,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeTelemetryUnreadable`
 
-how many field readings were omitted as unreadable during the window, summed over samples. Never zero-filled: an unreadable field is absent from its record and counted here. Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+how many field reads FAILED during the window, summed over samples: a source this node has that did not answer (permission denied, a parse error, a driver that stopped responding). Never zero-filled: a failed field is left out of its record and counted here. A source the node does not have is not a failed read and is counted in nodeTelemetryAbsent instead; 0 means every source the node has answered on every sample. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
@@ -4672,7 +4680,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeThermalZoneTempC`
 
-the hottest ACPI/platform thermal zone during the window (/sys/class/thermal/thermal_zone*/temp). Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence.
+the hottest ACPI/platform thermal zone during the window (/sys/class/thermal/thermal_zone*/temp). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 

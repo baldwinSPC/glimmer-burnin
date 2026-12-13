@@ -46,6 +46,14 @@ spec:
         # Assert-only: the kubelet will not create this path. An operator sent
         # to measure a fleet must not mutate it — if /mnt/scratch does not
         # exist, the pod fails and says so.
+        # WRITABLE BY THE RUNNER. The runner runs as 65532:65532, so the
+        # directory must be writable by that uid, or by a gid listed in
+        # spec.runner.supplementalGroups (sudo chown 65532:65532 /mnt/scratch,
+        # or chgrp and chmod g+rwx it to a group you add there). A root:root
+        # 0755 directory from `sudo mkdir` makes the runner Error after its
+        # pod starts. `burnin run` refuses that before launch (#1134); the
+        # operator does not check it yet (#1137), and fsGroup cannot fix it,
+        # since Kubernetes does not apply fsGroup to hostPath volumes.
         type: Directory
     env:
       - name: DISK_IO_PATH
