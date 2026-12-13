@@ -99,6 +99,7 @@ type (
 	PairMatrixLink            = v1alpha1.PairMatrixLink
 	PairPattern               = v1alpha1.PairPattern
 	PendingDelivery           = v1alpha1.PendingDelivery
+	CheckpointDelivery        = v1alpha1.CheckpointDelivery
 	HardwareApplicability     = v1alpha1.HardwareApplicability
 	CycleSpec                 = v1alpha1.CycleSpec
 	S3Sink                    = v1alpha1.S3Sink

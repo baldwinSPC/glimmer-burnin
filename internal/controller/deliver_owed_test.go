@@ -188,9 +188,9 @@ func TestPendingDeliveries_AreBounded(t *testing.T) {
 	h.r.Recorder = events
 	run := newRun("run1", "acceptance", "spark-a")
 	now := time.Now()
-	h.r.owe(context.Background(), run, contract.ReasonPhaseChanged, "Running", now)
+	h.r.owe(context.Background(), run, contract.ReasonPhaseChanged, "Running", now, 1)
 	for i := 0; i < maxPendingDeliveries+5; i++ {
-		h.r.owe(context.Background(), run, contract.ReasonTestCompleted, "t/"+strings.Repeat("n", i+1), now)
+		h.r.owe(context.Background(), run, contract.ReasonTestCompleted, "t/"+strings.Repeat("n", i+1), now, int64(i+2))
 	}
 	if n := len(run.Status.PendingDeliveries); n != maxPendingDeliveries {
 		t.Errorf("len(pendingDeliveries) = %d, want the bound %d", n, maxPendingDeliveries)
