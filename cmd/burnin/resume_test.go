@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,6 +178,13 @@ func TestASoakKilledMidSegmentIsResumedSealedAndChained(t *testing.T) {
 	waitUnlocked(t, dir)
 	if _, err := os.Stat(filepath.Join(dir, sumsFile)); err == nil {
 		t.Fatal("a killed run left a top-level seal; it never got to file anything")
+	}
+	// The journal still has the segment in flight; status must not call that
+	// running (#1155).
+	if s, err := statusOf(dir); err != nil || s.State != runDied ||
+		!strings.Contains(s.Line, fmt.Sprintf("session 1 (pid %d) died after", cli.Process.Pid)) ||
+		!strings.Contains(s.Line, "burnin resume "+dir) {
+		t.Errorf("status of a SIGKILLed session = %+v, %v; want died", s, err)
 	}
 	if problems, _ := verifyOne(filepath.Join(dir, sessionsName, "01")); len(problems) > 0 {
 		t.Fatalf("session 1's evidence was not sealed as it was written: %v", problems)
@@ -406,6 +414,9 @@ func TestADetachedRunOutlivesItsLauncherAndFilesItsResults(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "results")
 	logPath := filepath.Join(t.TempDir(), "soak.log")
 	defer func(f func([]string) (*exec.Cmd, error)) { detachCommand = f }(detachCommand)
+	// The setsid path; the systemd one is in detach_test.go.
+	defer func(f func() bool) { systemdBooted = f }(systemdBooted)
+	systemdBooted = func() bool { return false }
 	detachCommand = func(args []string) (*exec.Cmd, error) {
 		c := exec.Command(os.Args[0], "-test.run=^TestHelperProcessBurnin$")
 		c.Env = append(os.Environ(), "BURNIN_HELPER_ARGS="+strings.Join(args, "\x1f"))

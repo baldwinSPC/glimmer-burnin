@@ -10,7 +10,12 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
+
+// lockRetry is how long lockDir waits out a lock held by a liveness probe
+// before it calls the holder a session; a variable for tests.
+var lockRetry = 2 * time.Second
 
 // lockDir takes an exclusive lock on a results directory until unlock is
 // called, so two sessions can never burn one soak. The kernel drops it when
@@ -21,7 +26,14 @@ func lockDir(dir string) (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	// A probe (sessionLive, from a sweep or "burnin status") holds the lock
+	// for an instant; only a lock still held after lockRetry is a session.
+	err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	for deadline := time.Now().Add(lockRetry); errors.Is(err, syscall.EWOULDBLOCK) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if err != nil {
 		_ = d.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("another burnin session is running %s; two sessions must not burn the same soak", dir)
@@ -35,9 +47,9 @@ func lockDir(dir string) (unlock func(), err error) {
 }
 
 // sessionLive reports whether a burnin session holds the lock lockDir takes on
-// path. It takes the lock itself to find out and releases it at once, so a
-// session that starts on path in that instant is refused as if another were
-// running, and can be started again.
+// path. It takes a SHARED lock to find out and releases it at once: probes
+// never refuse one another, and a session starting on path in that instant
+// waits it out in lockDir rather than being refused as if another ran.
 //
 // The path is a container label, so it is opened only if it is a directory or
 // a regular file, not a symlink, and without blocking: a FIFO or a device
@@ -58,7 +70,7 @@ func sessionLive(path string) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = d.Close() }()
-	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return true, nil
 		}
