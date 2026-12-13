@@ -131,22 +131,40 @@ func TestNext_SegmentsFoldAndConclude(t *testing.T) {
 	}
 }
 
-// The one rule the two loops still apply differently, named in Rules.
+// A skip after the soak measured is a lost device under BOTH dispatchers'
+// rules (#1058): fail-closed is not a per-dispatcher choice.
 func TestNext_SkipAfterTheSoakMeasured(t *testing.T) {
-	l := engine.Loop{RepeatsRequired: 1, SegmentsRequired: 4, SegmentsCompleted: 2, Measured: true}
 	skip := engine.Executed{Attempt: 3, Phase: api.RunSkipped, Message: " no accelerator "}
-	s := l.Next(skip, engine.OperatorRules)
-	if s.Reason != engine.DevicesLost || s.Final != api.RunFailed ||
-		!strings.HasPrefix(s.Message, "DevicesLostDuringSoak: segment 3 of 4 reported that this test does not apply "+
-			"(no accelerator), after 2 segment(s)") {
-		t.Errorf("operator: %+v", s)
+	for _, d := range rules {
+		t.Run(d.name, func(t *testing.T) {
+			l := engine.Loop{RepeatsRequired: 1, SegmentsRequired: 4, SegmentsCompleted: 2, Measured: true}
+			s := l.Next(skip, d.r)
+			if s.Reason != engine.DevicesLost || s.Final != api.RunFailed ||
+				!strings.HasPrefix(s.Message, "DevicesLostDuringSoak: segment 3 of 4 reported that this test does not apply "+
+					"(no accelerator), after 2 segment(s)") {
+				t.Errorf("measured: %+v", s)
+			}
+			l.Measured = false
+			if s := l.Next(skip, d.r); s.Reason != engine.AttemptSkipped || s.Final != api.RunSkipped {
+				t.Errorf("a skip before the soak measured anything is not a lost device: %+v", s)
+			}
+			// An unsegmented test has no soak to have measured.
+			if s := (engine.Loop{RepeatsRequired: 3, RepeatsCompleted: 2, Measured: true}).Next(skip, d.r); s.Reason != engine.AttemptSkipped {
+				t.Errorf("unsegmented: %+v", s)
+			}
+		})
 	}
-	if s := l.Next(skip, engine.LocalRules); s.Reason != engine.AttemptSkipped || s.Final != api.RunSkipped {
-		t.Errorf("localrun: %+v", s)
+}
+
+func TestSoakMeasured(t *testing.T) {
+	if engine.SoakMeasured(0) || engine.SoakMeasured(0, nil, map[string]string{}) {
+		t.Error("nothing completed and nothing reported is not measured")
 	}
-	l.Measured = false
-	if s := l.Next(skip, engine.OperatorRules); s.Reason != engine.AttemptSkipped {
-		t.Errorf("a skip before the soak measured anything is not a lost device: %+v", s)
+	if !engine.SoakMeasured(1) {
+		t.Error("a completed segment measured")
+	}
+	if !engine.SoakMeasured(0, nil, map[string]string{"xidEvents": "0"}) {
+		t.Error("an earlier attempt's report measured")
 	}
 }
 

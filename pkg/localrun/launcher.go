@@ -333,6 +333,12 @@ func (b *containerBook) Act(_ context.Context, step engine.Step) error {
 		res.Message = step.Message
 		return b.record()
 
+	case engine.DevicesLost:
+		// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE, as the
+		// operator settles it: Failed, with what the soak measured (#1058).
+		return settleWith(step.Final, step.Message, res.Segments.Aggregated,
+			evidence{unmeasurable: res.Unmeasurable})
+
 	case engine.SoakKeptOnError:
 		// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
 		// segments measured stays the result's evidence.
