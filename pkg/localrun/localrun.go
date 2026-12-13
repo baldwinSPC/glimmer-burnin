@@ -758,10 +758,20 @@ func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed run
 		return "", false
 	}
 	var saw string
-	switch phase {
-	case api.RunSkipped:
+	switch {
+	case phase == api.RunSkipped && !reachedADevice(parsed.Metrics):
 		saw = "the runner found none and declared the test not applicable"
-	case api.RunPassed, api.RunFailed:
+	case phase == api.RunSkipped:
+		// A runner that read a device's identity before skipping reached the
+		// hardware: its Skip is an arch-scope one ("FP4 does not apply to an
+		// H100"), not "none here". Only a device count it reports, below the
+		// bus's, contradicts it.
+		n, ok := devicesSeen(parsed.Metrics)
+		if !ok || n >= onBus {
+			return "", false
+		}
+		saw = fmt.Sprintf("the runner could reach only %d and declared the test not applicable", n)
+	case phase == api.RunPassed || phase == api.RunFailed:
 		n, ok := devicesSeen(parsed.Metrics)
 		if !ok || n >= onBus {
 			return "", false
@@ -777,6 +787,21 @@ func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed run
 		msg += " [runner said: " + m + "]"
 	}
 	return msg, true
+}
+
+// reachedADevice reports whether the runner reported reading a device: a
+// non-zero device count, or a device's identity (its PCI address or its
+// architecture), which a runner prints only from a device it opened.
+func reachedADevice(m map[string]string) bool {
+	if n, ok := devicesSeen(m); ok {
+		return n > 0
+	}
+	for _, k := range []string{"pciBusId", "computeCap", "gfxTarget"} {
+		if strings.TrimSpace(m[k]) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // devicesSeen is how many devices the runner reported the runtime showed it:

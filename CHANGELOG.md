@@ -22,7 +22,62 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+**If this is your first look at the project, start here.** This repository has
+been public since around v0.3.0, and earlier notes were written for people who
+were already following along. This paragraph and the list below are the
+introduction those notes never gave.
+
+Glimmer Burn-In is a Kubernetes operator, a `burnin` CLI and a set of runner
+images for hardware acceptance testing of GPU and accelerator nodes. You
+describe a burn-in profile once and run it against a node, a pair of nodes or a
+group of nodes. Each run gives a pass/fail verdict that you can gate
+provisioning on. The verdict fails closed: if a test could not run or could not
+measure, the result is `Error` (hardware not judged), never `Pass`. The operator
+imports no control plane. It reports verdicts through a `BurnInSink` (webhook,
+ConfigMap or Prometheus). The same verdict code runs on bare metal through
+`burnin run`. Start with [docs/quickstart.md](docs/quickstart.md).
+
+What is verified and what is not:
+
+- **Hardware.** A default runner image is a hardware-verification claim. Each
+  pin in `pkg/runnerimages/images.go` records what it was run on, and that is
+  almost entirely one two-node NVIDIA GB10 (DGX Spark) fleet. The `-rocm`
+  images target gfx1151. Nothing has been verified on other GPU models,
+  datacenter fabrics or larger fleets.
+  [docs/compatibility.md](docs/compatibility.md) lists exactly what was run.
+- **`-unverified` image tags are not hardware claims.** They are published so
+  that a site can opt in by naming one. Nobody has run them on hardware, and no
+  default points at one. They are signed and attested like every other image,
+  because the tag describes hardware testing, not provenance.
+- **Provenance.** Operator and runner images are signed with cosign keyless,
+  and so is the chart from the first release after chart signing landed. Each
+  signature is bound to this repository's publish workflow at `main` or a
+  `v*` tag. Images published before signing landed carry no signature.
+  CI checks one published image on every change, from outside and by digest,
+  with [hack/signing/verify-published-image.sh](hack/signing/verify-published-image.sh)
+  (see [docs/verifying-images.md](docs/verifying-images.md)). GitHub SLSA
+  attestations started with the publishes after #935. The newest operator
+  image, `v0.10.4`, is signed but has no GitHub attestation.
+- **The API is `v1alpha1`.** It can still change between minor versions;
+  [docs/upgrading.md](docs/upgrading.md) covers each change.
+- **The Go module path will move** to `burnin.glimmer.ai/burnin` once that
+  domain serves the `go-import` tag (#1079). Until then, import
+  `github.com/baldwinSPC/glimmer-burnin`.
+
 ### Added
+
+- The node agent serves each NVMe controller's SMART log
+  (`GET /v1/nvme/smart`), and host-health reads it through the agent's
+  socket when the socket is mounted, so it needs no `CAP_SYS_ADMIN` or
+  privileged pod for the NVMe keys (#647). As with the kernel log, an agent
+  that cannot serve the log makes the run an Error, never a fallback. The
+  shipped DaemonSet and chart mount the host's `/dev` read-only for it, and
+  the systemd unit adds `CAP_SYS_ADMIN` to its bounding set.
+- `hack/signing/verify-published-image.sh` and a `verify-published-image` CI
+  job: verify a published image's signature and provenance attestation from
+  outside, with no registry credentials and with the keyless identity pinned to
+  this repository's publish workflow. CI runs it against one image pinned by
+  digest (#179).
 
 - A configurable label domain (#601, #643): `--label-domain` on the operator,
   `labelDomain` in the chart and `BURNIN_LABEL_DOMAIN` for the CLI set the

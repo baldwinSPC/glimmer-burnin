@@ -15,6 +15,7 @@ import (
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -231,6 +232,17 @@ func TestSynthesisedOutputSpeaksEachRunnersVocabulary(t *testing.T) {
 					if len(bad) > 0 {
 						t.Errorf("%s on %s %v: %v", k.Kind, p.Name, faults, bad)
 					}
+					if _, _, runs := k.RunnerFor(p).gate(p); !runs {
+						// The image's own arch gate stopped it: nothing was
+						// measured, so nothing but identity may be reported.
+						for name := range res.Metrics {
+							if !identityKeys[name] {
+								t.Errorf("%s on %s %v: the arch gate refused the part and yet it reported %s",
+									k.Kind, p.Name, faults, name)
+							}
+						}
+						continue
+					}
 					if got := res.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
 						t.Errorf("%s on %s %v: deviceCount = %q, want %d", k.Kind, p.Name, faults, got, p.GPUs)
 					}
@@ -345,6 +357,126 @@ func TestEveryPartIsDistinctAndComplete(t *testing.T) {
 		if p.VendorID == VendorNVIDIA && p.ComputeCap() == "" {
 			t.Errorf("%s: %q yields no compute capability", p.Name, p.Arch)
 		}
+	}
+}
+
+// #771's matrix: every part pkg/hwcatalog lists has a simulated profile, so
+// the Go-side paths (hostinfo, fingerprint-probe, host-health, `burnin run`,
+// the operator) run on it in CI. A part added to the catalog fails here until
+// it is simulated; a simulated part the catalog does not list must say where
+// its ID comes from instead; and where the catalog states the architecture or
+// the reference node's GPU count, the simulation agrees with it.
+func TestEveryCataloguedPartIsSimulated(t *testing.T) {
+	byKey := map[hwcatalog.Key]Part{}
+	for _, p := range Parts {
+		byKey[hwcatalog.Key{Vendor: p.VendorID, Device: p.DeviceID}] = p
+	}
+	catalogued := map[string]bool{}
+	for _, e := range hwcatalog.All() {
+		p, ok := byKey[e.Key]
+		if !ok {
+			t.Errorf("hwcatalog lists %s (%s) and no simulated part has its PCI ID: add one to Parts", e.Key, e.Model)
+			continue
+		}
+		catalogued[p.Name] = true
+		if e.ArchTarget.Known() && e.ArchTarget.Value != p.Arch {
+			t.Errorf("%s: simulated as %s, the catalog says %s", p.Name, p.Arch, e.ArchTarget.Value)
+		}
+		if g := e.Platform.GPUsPerNode; g.Known() && g.Value != p.GPUs {
+			t.Errorf("%s: simulated with %d GPUs, the catalog's reference node has %d", p.Name, p.GPUs, g.Value)
+		}
+		if p.Vendor() != hwcatalog.VendorName(e.Vendor) {
+			t.Errorf("%s: vendor %q, the catalog says %q", p.Name, p.Vendor(), hwcatalog.VendorName(e.Vendor))
+		}
+	}
+	for _, p := range Parts {
+		why, listed := Uncatalogued[p.Name]
+		switch {
+		case catalogued[p.Name] && listed:
+			t.Errorf("%s is in the catalog; drop it from Uncatalogued", p.Name)
+		case !catalogued[p.Name] && why == "":
+			t.Errorf("%s (%04x:%04x) is not in pkg/hwcatalog: catalogue it, or say in Uncatalogued where its ID comes from",
+				p.Name, p.VendorID, p.DeviceID)
+		}
+	}
+	for name := range Uncatalogued {
+		if _, ok := PartNamed(name); !ok {
+			t.Errorf("Uncatalogued names %q, which is not a simulated part", name)
+		}
+	}
+}
+
+// An image with an arch gate (arch_match.h) is simulated with the gate its
+// source has, so a simulated part outside an image's scope Skips and one the
+// image's kernel does not implement is an UNJUDGED Error — never a synthesised
+// pass for a part the real image would refuse. Every runner whose directory
+// carries an arch_match.h must declare its gate here.
+func TestArchGatesMatchTheRunnersSource(t *testing.T) {
+	family := regexp.MustCompile(`(?m)^constexpr int kKernelFamilyMajor = (\d+);`)
+	scope := regexp.MustCompile(`(?m)^\s*if \(devMajor == (\d+)\) return Scope::InScope;`)
+	for _, k := range DeviceKinds {
+		for _, r := range k.Runners() {
+			src, err := os.ReadFile(filepath.Join("..", "..", "runners", r.Dir, "arch_match.h")) //nolint:gosec // a path under runners/
+			if errors.Is(err, os.ErrNotExist) {
+				if r.KernelMajor != 0 || r.ScopeMajors != nil {
+					t.Errorf("%s declares an arch gate and has no arch_match.h", r.Dir)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := family.FindSubmatch(src)
+			if m == nil {
+				t.Fatalf("%s/arch_match.h: no kKernelFamilyMajor", r.Dir)
+			}
+			if got := string(m[1]); got != fmt.Sprint(r.KernelMajor) {
+				t.Errorf("%s: KernelMajor %d, the source's kKernelFamilyMajor is %s", r.Dir, r.KernelMajor, got)
+			}
+			var majors []string
+			for _, sm := range scope.FindAllSubmatch(src, -1) {
+				majors = append(majors, string(sm[1]))
+			}
+			var ours []string
+			for _, v := range r.ScopeMajors {
+				ours = append(ours, fmt.Sprint(v))
+			}
+			if strings.Join(majors, ",") != strings.Join(ours, ",") {
+				t.Errorf("%s: ScopeMajors %v, the source's scopeOf admits %v", r.Dir, ours, majors)
+			}
+		}
+	}
+
+	// What the gate does on parts, through the selection a profile makes.
+	cs, _ := DeviceKindFor(contract.KindComputeSmoke)
+	for name, want := range map[string]struct {
+		dir     string
+		verdict runner.Verdict
+	}{
+		"rtx-pro-6000-ws": {"compute-smoke", runner.VerdictPass},
+		"gb10":            {"compute-smoke", runner.VerdictPass},
+		"b200":            {"compute-smoke-sm10x", runner.VerdictPass},
+		"gb300":           {"compute-smoke-sm10x", runner.VerdictPass},
+		"h100-sxm":        {"compute-smoke", runner.VerdictSkip},
+		"rtx-6000-ada":    {"compute-smoke", runner.VerdictSkip},
+	} {
+		p, _ := PartNamed(name)
+		r := cs.RunnerFor(p)
+		if r.Dir != want.dir {
+			t.Errorf("%s: a profile names %s, want %s", name, r.Dir, want.dir)
+		}
+		stdout, code, err := build(t, p).Stdout(string(contract.KindComputeSmoke))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.Parse(string(contract.KindComputeSmoke), stdout, code).Verdict; got != want.verdict {
+			t.Errorf("compute-smoke on %s: %s, want %s:\n%s", name, got, want.verdict, stdout)
+		}
+	}
+	// The primary image on a part whose kernel it lacks: in scope, unjudged.
+	b200, _ := PartNamed("b200")
+	if line, code, ok := cs.NVIDIA.gate(b200); ok || code != 3 || !strings.HasPrefix(line, "FP4_GEMM_ERROR:") {
+		t.Errorf("compute-smoke's SM12x image on a B200: %q exit %d, want FP4_GEMM_ERROR exit 3", line, code)
 	}
 }
 

@@ -73,12 +73,20 @@ func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
 // TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
 // and a default image decides node acceptance. The digest is what makes
 // "these pins are what you get" true. Tag and digest are the same version, so
-// this is not a repin.
+// this is not a repin. The per-vendor rows are defaults too: Resolve returns
+// them ahead of the table, so they carry the same digest.
 func TestEveryDefaultIsPinnedByDigest(t *testing.T) {
 	digest := regexp.MustCompile(`:v[0-9][^:@]*@sha256:[0-9a-f]{64}$`)
 	for kind, img := range All() {
 		if !digest.MatchString(img) {
 			t.Errorf("%s: %q must be image:tag@sha256:<digest>", kind, img)
+		}
+	}
+	for vendor, images := range vendorDefaults {
+		for kind, img := range images {
+			if !digest.MatchString(img) {
+				t.Errorf("%s/%s: %q must be image:tag@sha256:<digest>", vendor, kind, img)
+			}
 		}
 	}
 }

@@ -12,6 +12,11 @@
 #     grant reading the kernel log needs on these nodes. Any one alone reads
 #     EPERM or finds no device (runners/host-health/README.md has the
 #     measurements).
+#   - the host's /dev, read-only at /host/dev (--nvme-dev-root): the NVMe
+#     SMART log is an admin ioctl on /dev/nvmeN, which needs CAP_SYS_ADMIN
+#     (privileged supplies it) and the device node. A privileged pod is not
+#     reliably given the host's device nodes on these nodes, so they are
+#     mounted. This is what lets host-health read the log unprivileged.
 #   - no service account token: the agent never talks to the apiserver. It
 #     holds no Kubernetes credentials and reads no secrets.
 #   - no hostPID, no hostNetwork: it reads the kernel log, sysfs and procfs
@@ -57,6 +62,8 @@ spec:
           args:
             - --socket=/run/glimmer-burnin/agent.sock
             - --state-dir=/var/lib/glimmer-burnin/agent
+            # The host's /dev, for the NVMe SMART log (GET /v1/nvme/smart).
+            - --nvme-dev-root=/host/dev
             # The socket's group (mode 0660). A profile's spec.nodeAgent
             # socketGroup defaults to the same gid, and so does the chart's
             # nodeAgent.socketGroup; hack/chart holds the three together.
@@ -80,6 +87,9 @@ spec:
               mountPath: /run/glimmer-burnin
             - name: state
               mountPath: /var/lib/glimmer-burnin
+            - name: dev
+              mountPath: /host/dev
+              readOnly: true
       volumes:
         - name: kmsg
           hostPath:
@@ -93,3 +103,7 @@ spec:
           hostPath:
             path: /var/lib/glimmer-burnin
             type: DirectoryOrCreate
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory

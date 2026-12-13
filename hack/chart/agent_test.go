@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,11 +45,26 @@ func TestTheNodeAgentDaemonSet(t *testing.T) {
 	if pod.HostPID || pod.HostNetwork || pod.HostIPC {
 		t.Error("the agent needs no host namespace beyond its hostPath mounts")
 	}
-	var kmsg bool
+	var kmsg, dev bool
 	for _, v := range pod.Volumes {
 		if v.HostPath != nil && v.HostPath.Path == "/dev/kmsg" && v.HostPath.Type != nil && *v.HostPath.Type == "CharDevice" {
 			kmsg = true
 		}
+		if v.HostPath != nil && v.HostPath.Path == "/dev" && v.Name == "dev" {
+			dev = true
+		}
+	}
+	// The NVMe SMART log (#647): the host's /dev, read-only, where
+	// --nvme-dev-root says. Without it every host-health run that reads the
+	// log through the agent is an Error.
+	var devRO bool
+	for _, m := range c.VolumeMounts {
+		if m.Name == "dev" && m.MountPath == "/host/dev" && m.ReadOnly {
+			devRO = true
+		}
+	}
+	if !dev || !devRO || !slices.Contains(c.Args, "--nvme-dev-root=/host/dev") {
+		t.Error("the agent needs the host's /dev mounted read-only at /host/dev and --nvme-dev-root=/host/dev to serve the NVMe SMART log")
 	}
 	sc := c.SecurityContext
 	if !kmsg || sc == nil || sc.Privileged == nil || !*sc.Privileged || sc.RunAsUser == nil || *sc.RunAsUser != 0 {
@@ -103,7 +119,8 @@ func TestTheNodeAgentSocketGroupMatchesTheProfileDefault(t *testing.T) {
 	if !strings.Contains(tpl, "- --socket-gid={{ .Values.nodeAgent.socketGroup }}") {
 		t.Error("templates/node-agent.yaml does not pass nodeAgent.socketGroup as --socket-gid")
 	}
-	for _, grant := range []string{"automountServiceAccountToken: false", "privileged: true", "runAsUser: 0", "type: CharDevice", "readOnlyRootFilesystem: true"} {
+	for _, grant := range []string{"automountServiceAccountToken: false", "privileged: true", "runAsUser: 0", "type: CharDevice", "readOnlyRootFilesystem: true",
+		"- --nvme-dev-root=/host/dev", "mountPath: /host/dev\n              readOnly: true", "path: /dev\n            type: Directory"} {
 		if !strings.Contains(tpl, grant) {
 			t.Errorf("templates/node-agent.yaml lacks %q, which config/agent/daemonset.yaml has", grant)
 		}
