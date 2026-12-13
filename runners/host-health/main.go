@@ -234,7 +234,8 @@ type config struct {
 	deadline time.Time
 
 	// agentSocket is the node agent's socket. When something is there the
-	// kernel log is read through the agent and nothing else (agentlog.go).
+	// kernel log and the NVMe SMART log are read through the agent and
+	// nothing else (agentlog.go, agentnvme.go).
 	agentSocket  string
 	kmsgPath     string
 	kernLogPaths []string
@@ -352,6 +353,7 @@ func run(cfg config, w io.Writer) (code int) {
 	klog.baseline()
 
 	st.reached(stageProbeFirst)
+	nvmeAgent := useAgentForNVMe(&cfg)
 	nvme0 := probeNVMe(cfg)
 	gpu0 := probeGPU(cfg)
 	aer0 := probeAER(cfg.sysfsRoot)
@@ -410,6 +412,7 @@ func run(cfg config, w io.Writer) (code int) {
 	reconcilePCIeReplay(out, gpu0, gpu1, aer0, aer1)
 	emitEDAC(out.set, edac0, edac1)
 	emitNVMe(out, nvme0, nvme1)
+	emitAgentNVMe(out, nvmeAgent)
 	emitModes(out, modes)
 
 	out.set("elapsed_s", strconv.FormatFloat(cfg.now().Sub(start).Seconds(), 'f', 1, 64))

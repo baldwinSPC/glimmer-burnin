@@ -24,7 +24,7 @@ something discovered in production.
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
 | sysfs EDAC (`/sys/devices/system/edac/mc/mc*`) | host memory controller corrected / uncorrected counts, per controller and per `dimm*` / `csrow*` slot | nothing (an EDAC driver on the host: `amd64_edac`, `skx_edac`, `i10nm_edac`, …) |
-| NVMe SMART log (admin Get Log Page `02h` on `/dev/nvmeN`) | critical-warning bitmask, media errors, composite temperature, wear, spare | `CAP_SYS_ADMIN` and the device nodes — the privileged, uid 0 recipe below supplies both |
+| NVMe SMART log (admin Get Log Page `02h` on `/dev/nvmeN`) | critical-warning bitmask, media errors, composite temperature, wear, spare | the node agent's socket, or `CAP_SYS_ADMIN` and the device nodes — the privileged, uid 0 recipe below supplies both; see [What the pod needs](#what-the-pod-needs) |
 
 Every probe is independent and optional. A node with no NVIDIA driver reports
 `nvml_status=absent` and is still judged on the other sources — that is the
@@ -359,7 +359,7 @@ Xid or ECC error provoked by that load is still in the log.
 | NIC link state | `hostNetwork: true` | `nic_status=absent` + `nic_absent_reason`; `nicCount`, `nicUp` and `nicLinkDownEvents` omitted |
 | NVML | NVIDIA Container Toolkit; the image requests `NVIDIA_DRIVER_CAPABILITIES=utility` | `nvml_status=absent`, all NVML counters omitted |
 | Xid scan | the node agent's socket ([below](#the-kernel-log-through-the-node-agent), no privilege), or a readable `/dev/kmsg` mounted with `spec.runner.hostPaths` | `xid_source=none`, `xidEvents` omitted (never a false zero); with the agent's socket mounted and its answer unusable, Error |
-| NVMe SMART log | `CAP_SYS_ADMIN` and `/dev/nvmeN` in the container: `privileged: true` + `runAsUser: 0` (no narrower grant exists; `capabilities` admits only `SYSLOG`) | `nvmeSmartDrives` below the controller count, and `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` and `nvmeMediaErrors` omitted; `nvmeTempC` falls back to the unprivileged hwmon reading |
+| NVMe SMART log | the node agent's socket ([below](#the-nvme-smart-log-through-the-node-agent), no privilege), or `CAP_SYS_ADMIN` and `/dev/nvmeN` in the container: `privileged: true` + `runAsUser: 0` (no narrower grant exists; `capabilities` admits only `SYSLOG`) | `nvmeSmartDrives` below the controller count, and `nvmeCriticalWarning`, `nvmeMediaErrorsDelta` and `nvmeMediaErrors` omitted; `nvmeTempC` falls back to the unprivileged hwmon reading; with the agent's socket mounted and its answer unusable, Error |
 
 ### The kernel log through the node agent
 
@@ -396,8 +396,24 @@ narrower source the container happens to see. A measured fault elsewhere
 still fails the node. With nothing at that path, the direct sources below are
 tried as before.
 
-The agent's socket covers the kernel log only. The NVMe SMART log still needs
-`CAP_SYS_ADMIN` (below), and without it those keys are omitted as before.
+### The NVMe SMART log through the node agent
+
+The same socket serves each NVMe controller's SMART log, so a runner given the
+socket needs neither `privileged: true` nor `runAsUser: 0` for it either.
+Controllers are still found in `/sys/class/nvme`, which needs no privilege. For
+each one the runner asks the agent (`GET /v1/nvme/smart?controller=nvmeN`),
+which issues the admin ioctl with its own `CAP_SYS_ADMIN` and returns the raw
+512-byte page. The runner decodes it with the decoder below, so every NVMe key
+means what it means on the direct path.
+
+**The same rule: the socket decides, and there is no fallback.** With anything
+at `BURNIN_NODE_AGENT_SOCKET`, the agent is the only SMART source. If it cannot
+be reached, answers with an error (an agent that lacks the grant itself, or
+one too old to serve the endpoint, answers this way), answers in another
+schema, or answers with a page that is not 512 bytes, that controller is
+unread: the node-wide NVMe keys are omitted, never zero, and the run is
+**Error**. The runner's own ioctl is not tried. A node with no NVMe controller
+asks the agent nothing and declares `n/a` as before.
 
 **NVMe.** The reader (`nvme.go`, `nvme_linux.go`) is disk-io's, copied byte for
 byte and held identical by `runners/sharedsource_test.go`, so the names mean
