@@ -329,13 +329,19 @@ devices::DeviceReport toReport(const DeviceResult &r) {
     rep.values["pcie_link_degraded_samples"] = static_cast<double>(r.link.degradedSamples);
     rep.values["pcie_link_samples"] = static_cast<double>(r.link.samples);
   }
-  const bool cor = r.aerDev.haveCorrectable() || r.aerPort.haveCorrectable();
+  // A count is the LINK's: both of its ends. Where the upstream port exists
+  // but one end's AER could not be read, a sum over the other end would print
+  // a clean count for errors nobody looked at, so the key is omitted and a
+  // gate on it fails closed. With no upstream port, the device's end is all
+  // the link has.
+  const bool hasPort = !r.ends.portDir.empty();
+  const bool cor = r.aerDev.haveCorrectable() && (!hasPort || r.aerPort.haveCorrectable());
   if (cor) {
     const double n = static_cast<double>(r.aerDev.correctable() + r.aerPort.correctable());
     rep.values["pcie_aer_correctable"] = n;
     if (r.loadedSeconds > 0) rep.values["pcie_aer_correctable_per_hour"] = n / (r.loadedSeconds / 3600.0);
   }
-  if (r.aerDev.haveUncorrectable() || r.aerPort.haveUncorrectable()) {
+  if (r.aerDev.haveUncorrectable() && (!hasPort || r.aerPort.haveUncorrectable())) {
     rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());
   }
   return rep;
