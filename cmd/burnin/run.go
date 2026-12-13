@@ -136,23 +136,28 @@ VARIANTS
 
 ACCELERATOR VISIBILITY
 
-  There is no flag to request fewer accelerators than the machine has: an
-  accelerator runner always gets --gpus all / --device nvidia.com/gpu=all
-  (whichever the detected runtime prefers), so every device on the box is
-  visible inside the container. On an AMD host that means /dev/kfd plus the
-  render node of every AMD GPU (not other vendors' nodes), and the container
-  joins the host's numeric render/video/device-owner groups. A multi-device runner (gpu-burn, thermal-soak,
-  clockprobe, compute-smoke, gemm-sweep — docs/dev/multi-device.md) measures
-  every one of them and gates on the worst; a partial-allocation refusal
-  (device_fold.h's budget check) never fires here, because "all" genuinely IS
-  the allocation on bare metal.
+  The test's own resource limit is the allocation, as it is in a cluster. A
+  limit that meets or exceeds what the PCI bus lists (the samples ask for
+  "8") gets the board: --gpus all / --device nvidia.com/gpu=all, whichever
+  the detected runtime prefers. A smaller nvidia.com/gpu limit gets that many
+  devices, 0..N-1 (--gpus device=0 / --device nvidia.com/gpu=0 ...), and
+  BURNIN_RESOURCE_LIMITS, so the runner's budget check confirms it saw only
+  those; a privileged container, which sees every device node, then errors
+  (exit 3) rather than folding the board. On an AMD host the container gets
+  /dev/kfd plus the render node of every AMD GPU (not other vendors' nodes)
+  and joins the host's numeric render/video/device-owner groups; an amd.com/gpu
+  limit below the board is not isolated, and its budget makes the runner
+  error rather than fold devices it was not handed. A multi-device runner
+  (gpu-burn, thermal-soak, clockprobe, compute-smoke, gemm-sweep —
+  docs/dev/multi-device.md) measures every device it was handed and gates on
+  the worst.
 
   host-health requests no device, and on a host whose PCI bus lists an NVIDIA
   GPU it gets the same NVIDIA flag anyway: it reads every GPU through NVML, as
   it does in a cluster, where its image's NVIDIA_VISIBLE_DEVICES=all does it.
 
-  For the same reason, a runner that reaches fewer devices than the PCI bus
-  lists for its vendor (or none, and skips) is a FAIL with the reason
+  A runner that reaches fewer devices than it was handed (the board, or the
+  limit's count) or none, and skips, is a FAIL with the reason
   ExpectedHardwareAbsent: a device the bus lists and the runtime cannot reach
   has fallen off the bus or lost its driver.
 

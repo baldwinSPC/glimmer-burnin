@@ -14,6 +14,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
 
 // Options configure one sanitisation.
@@ -44,6 +47,26 @@ type Sanitizer struct {
 	ipMap  map[string]string
 	nextV4 int
 	nextV6 int
+	// log is every replacement made, in order, and at is where the next one
+	// is being made. Counts alone hid what the entropy rule masked.
+	log []Redaction
+	at  Redaction
+}
+
+// Redaction is one value the sanitizer replaced: what kind it was and where.
+// It never carries the value itself.
+type Redaction struct {
+	// File is the result-relative path, as the caller set it with SetFile.
+	File string `json:"file,omitempty"`
+	// Field is the JSON member the value was in; "(key)" when the member's
+	// key was the value, "(path)" for a file name.
+	Field string `json:"field,omitempty"`
+	// Line is the 1-based line within the string the value was in, for text.
+	Line     int      `json:"line,omitempty"`
+	Category Category `json:"category"`
+	// Length is the replaced value's length in bytes, so a mask over a field
+	// name reads differently from one over a 40-character token.
+	Length int `json:"length"`
 }
 
 // New returns a Sanitizer with a fresh salt unless one is given.
@@ -86,6 +109,18 @@ func (s *Sanitizer) AddHost(h string) {
 		return
 	}
 	s.hosts[h] = true
+}
+
+// SetFile names the file the following replacements are made in. It only
+// labels the log; it changes nothing that is replaced. Pass the SANITISED
+// path (what Path returned): the record is shared with the output.
+func (s *Sanitizer) SetFile(rel string) { s.at = Redaction{File: rel} }
+
+// Redactions returns every replacement made so far, in order. A caller must
+// show them: a mask nobody is told about is how a field name, or a real
+// secret, disappears without anyone checking which it was.
+func (s *Sanitizer) Redactions() []Redaction {
+	return append([]Redaction(nil), s.log...)
 }
 
 // Counts returns how many values of each category were replaced.
@@ -205,7 +240,7 @@ func classifyIP(lit string) Category {
 // ruleset resolves them: an inventory token is never split, overlapping
 // candidates go to the leftmost-longest, and the entropy rule only claims
 // what nothing more specific did.
-func (s *Sanitizer) detect(str string) []span {
+func (s *Sanitizer) detect(str string, residual bool) []span {
 	inv := s.inventorySpans(str)
 	var other []span
 	add := func(re *regexp.Regexp, cat Category, group int) {
@@ -224,6 +259,7 @@ func (s *Sanitizer) detect(str string) []span {
 	add(reRDMAGUID, CatRDMAGUID, 0)
 	add(reSSHFP, CatSSHFingerprint, 0)
 	add(reSSHHostKey, CatSSHHostKey, 0)
+	other = append(other, keyValueSpans(str, s.allow)...)
 	for _, m := range reIPv4.FindAllStringIndex(str, -1) {
 		if c := classifyIP(str[m[0]:m[1]]); c != "" {
 			other = append(other, span{m[0], m[1], c, false})
@@ -293,24 +329,214 @@ func (s *Sanitizer) detect(str string) []span {
 		}
 	}
 
-	// Entropy last, only over what nothing else claimed.
-	for _, m := range reEntropyRun.FindAllStringIndex(str, -1) {
-		if shannon(str[m[0]:m[1]]) < entropyMinBitsPerChar {
-			continue
+	// After every identity rule and before entropy: a registered metric name
+	// is the contract, never a secret, and a long one ("memAppClockDefaultPct",
+	// "mem_app_clock_default_pct") is exactly what the entropy rule would
+	// otherwise mask. On the residual pass the sanitizer's own pseudonyms are
+	// claimed the same way, so "root=UUID=uuid-7035d794c06b" reads as the
+	// pseudonym it is rather than as one high-entropy run. Neither claim
+	// covers anything an identity rule already took.
+	var vocab []span
+	for _, m := range reIdentifier.FindAllStringIndex(str, -1) {
+		if isMetricName(str, m[0], m[1]) {
+			vocab = append(vocab, span{m[0], m[1], catKeep, false})
 		}
-		free := true
-		for _, c := range chosen {
-			if m[0] < c.end && c.start < m[1] {
-				free = false
-				break
-			}
+	}
+	vocab = append(vocab, runnerKeys(str)...)
+	vocab = append(vocab, pairedTagNames(str)...)
+	if residual {
+		for _, m := range rePseudonym.FindAllStringIndex(str, -1) {
+			vocab = append(vocab, span{m[0], m[1], catKeep, false})
 		}
-		if free {
-			chosen = append(chosen, span{m[0], m[1], CatSecret, false})
+	}
+	for _, v := range vocab {
+		if free(chosen, v.start, v.end) {
+			chosen = append(chosen, v)
 		}
 	}
 	sort.Slice(chosen, func(i, j int) bool { return chosen[i].start < chosen[j].start })
+
+	// Entropy last, over each stretch nothing else claimed. A run is cut at a
+	// claimed span rather than skipped for touching one, so a token written
+	// straight after a metric name or a pseudonym ("sustainedClockPct=<token>")
+	// is still judged on its own.
+	var secrets []span
+	gap := 0
+	for _, c := range append(chosen, span{start: len(str), end: len(str)}) {
+		if c.start > gap {
+			for _, m := range reEntropyRun.FindAllStringIndex(str[gap:c.start], -1) {
+				if shannon(str[gap+m[0]:gap+m[1]]) >= entropyMinBitsPerChar {
+					secrets = append(secrets, span{gap + m[0], gap + m[1], CatSecret, false})
+				}
+			}
+		}
+		if c.end > gap {
+			gap = c.end
+		}
+	}
+	chosen = append(chosen, secrets...)
+	sort.Slice(chosen, func(i, j int) bool { return chosen[i].start < chosen[j].start })
 	return chosen
+}
+
+// keyValueSpans applies the key-triggered rules to the key=value lines a
+// runner prints, as the JSON walk applies them to members: the key names the
+// category whatever the value's shape. Without it, claiming a metric name
+// such as nvmeSerialDigests would leave its 16-hex digest, too short for the
+// entropy rule, in the output.
+func keyValueSpans(str string, allow []string) []span {
+	var out []span
+	for _, m := range reKeyValue.FindAllStringSubmatchIndex(str, -1) {
+		k, a, b := str[m[2]:m[3]], m[4], m[5]
+		v := strings.TrimSpace(str[a:b])
+		if v == "" || strings.EqualFold(v, "n/a") {
+			continue
+		}
+		if _, metric := contract.Lookup(k); metric && isFiniteNumber(v) {
+			continue
+		}
+		var cat Category
+		switch {
+		case keySecret.MatchString(k):
+			cat = CatSecret
+		case keySerial.MatchString(k):
+			cat = CatSerial
+		case keyUsername.MatchString(k):
+			cat = CatUsername
+		case keySSID.MatchString(k):
+			cat = CatWifiSSID
+		case keyHostname.MatchString(k):
+			if isLocalhost(v) || domainAllowed(v, allow) {
+				continue
+			}
+			cat = CatHostname
+		default:
+			continue
+		}
+		out = append(out, span{a, b, cat, false})
+	}
+	return out
+}
+
+// pairedTagNames claims the element names of markup a tool printed
+// (nvidia-smi -q -x): "<supported_graphics_clock>" is a field name, not a
+// token. Only a name that also appears closed ("</name>") counts, so a bare
+// "<token>" is still judged by the entropy rule.
+func pairedTagNames(str string) []span {
+	if !strings.Contains(str, "</") {
+		return nil
+	}
+	closed := map[string]bool{}
+	for _, m := range reTag.FindAllStringSubmatch(str, -1) {
+		if m[1] == "/" {
+			closed[m[2]] = true
+		}
+	}
+	var out []span
+	for _, m := range reTag.FindAllStringSubmatchIndex(str, -1) {
+		if closed[str[m[4]:m[5]]] {
+			out = append(out, span{m[4], m[5], catKeep, false})
+		}
+	}
+	return out
+}
+
+func free(chosen []span, a, b int) bool {
+	for _, c := range chosen {
+		if a < c.end && c.start < b {
+			return false
+		}
+	}
+	return true
+}
+
+// reIdentifier finds candidate metric names; rePseudonym the sanitizer's own
+// output, bounded so a pseudonym-shaped prefix of a longer run is not one.
+var (
+	reIdentifier = regexp.MustCompile(`[A-Za-z0-9_]{2,}`)
+	reKeyValue   = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z][A-Za-z0-9_]*)=([^\r\n]*)$`)
+	reSnakeKey   = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$`)
+	reTag        = regexp.MustCompile(`<(/?)([A-Za-z_][A-Za-z0-9_]*)>`)
+	rePseudonym  = regexp.MustCompile(`\b(?:serial|user|ssid|mid|uuid|mac|guid|ssh|host)-[0-9a-f]{12}\b`)
+)
+
+// isMetricName reports whether str[a:b] is a registered metric name standing
+// as a word of its own. On the left nothing the entropy rule would extend
+// through may touch it; on the right only "=" may, the key=value form a
+// runner prints. A name glued inside a longer run is part of that run, so
+// "<token>-sustainedClockPct-<token>" stays one run for the entropy rule.
+func isMetricName(str string, a, b int) bool {
+	if a > 0 && isEntropyByte(str[a-1]) {
+		return false
+	}
+	if b < len(str) && str[b] != '=' && isEntropyByte(str[b]) {
+		return false
+	}
+	return isRegistered(str[a:b])
+}
+
+// isRegistered reports a registered metric name (or alias, or member of a
+// registered family) in any of the spellings a runner may print it in:
+// "peerReadBandwidthGBs", "peer_read_bandwidth_gbs".
+func isRegistered(name string) bool {
+	if _, ok := contract.Lookup(name); ok {
+		return true
+	}
+	folded := strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	if registeredFolded()[folded] {
+		return true
+	}
+	_, ok := contract.Lookup(snakeToLowerCamel(name))
+	return ok
+}
+
+var registeredFolded = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, n := range contract.Registered() {
+		out[strings.ToLower(n)] = true
+	}
+	for a := range contract.MetricAliases() {
+		out[strings.ToLower(a)] = true
+	}
+	return out
+})
+
+// runnerKeys claims the key of each key=value line a runner prints when the
+// key is a registered name or a lowercase snake_case one
+// ("hw_power_brake_samples"). The protocol's keys are names; an unregistered
+// one is still a name (the registry is open-world). The value is not claimed:
+// it is judged on its own by every rule, entropy included. A secret printed
+// as a whole line is not exempt by this, because random base64 or hex is
+// never all-lowercase words joined by underscores.
+func runnerKeys(str string) []span {
+	var out []span
+	for _, m := range reKeyValue.FindAllStringSubmatchIndex(str, -1) {
+		k := str[m[2]:m[3]]
+		if m[5] > m[4] && str[m[4]] != '=' && (reSnakeKey.MatchString(k) || isRegistered(k)) {
+			out = append(out, span{m[2], m[3], catKeep, false})
+		}
+	}
+	return out
+}
+
+func isEntropyByte(c byte) bool {
+	return isTokenByte(c) || c == '+' || c == '/' || c == '='
+}
+
+// snakeToLowerCamel is the spelling a runner's raw key becomes as a metric
+// (pkg/runner): "mem_app_clock_default_pct" -> "memAppClockDefaultPct".
+func snakeToLowerCamel(s string) string {
+	var b strings.Builder
+	for _, p := range strings.Split(strings.ToLower(s), "_") {
+		if p == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			p = strings.ToUpper(p[:1]) + p[1:]
+		}
+		b.WriteString(p)
+	}
+	return b.String()
 }
 
 func shannon(s string) float64 {
@@ -341,6 +567,9 @@ func canonical(cat Category, v string) string {
 
 func (s *Sanitizer) replace(cat Category, v string) (string, error) {
 	s.counts[cat]++
+	r := s.at
+	r.Category, r.Length = cat, len(v)
+	s.log = append(s.log, r)
 	switch cat {
 	case CatSecret:
 		return maskSecret, nil
@@ -380,17 +609,22 @@ func (s *Sanitizer) pooledIP(lit string) (string, error) {
 
 // Text sanitises free text: a runner's raw output, a log.
 func (s *Sanitizer) Text(str string) (string, error) {
-	spans := s.detect(str)
+	spans := s.detect(str, false)
 	if len(spans) == 0 {
 		return str, nil
 	}
 	var b strings.Builder
 	last := 0
+	line, counted := 1, 0
+	defer func(prev int) { s.at.Line = prev }(s.at.Line)
 	for _, sp := range spans {
 		b.WriteString(str[last:sp.start])
 		if sp.cat == catKeep {
 			b.WriteString(str[sp.start:sp.end])
 		} else {
+			line += strings.Count(str[counted:sp.start], "\n")
+			counted = sp.start
+			s.at.Line = line
 			r, err := s.replace(sp.cat, str[sp.start:sp.end])
 			if err != nil {
 				return "", err
@@ -406,7 +640,21 @@ func (s *Sanitizer) Text(str string) (string, error) {
 // Path rewrites inventory names in a relative path's components, and nothing
 // else: the content rules would read "run.json" as a hostname, and a renamed
 // file breaks the tools that read the directory.
+//
+// Its redactions are recorded against the rewritten path, never the original:
+// the original is what is being removed.
 func (s *Sanitizer) Path(rel string) (string, error) {
+	defer func(prev string) { s.at.Field = prev }(s.at.Field)
+	s.at.Field = "(path)"
+	first := len(s.log)
+	out, err := s.path(rel)
+	for i := first; i < len(s.log); i++ {
+		s.log[i].File = out
+	}
+	return out, err
+}
+
+func (s *Sanitizer) path(rel string) (string, error) {
 	parts := strings.Split(rel, "/")
 	for i, p := range parts {
 		spans := s.inventorySpans(p)
@@ -452,6 +700,11 @@ var exemptObjects = map[string]bool{"producer": true, "summary": true}
 // exemptStringArrays are arrays of metric names.
 var exemptStringArrays = map[string]bool{"unmeasurable": true}
 
+// isMetricsKey names the objects whose keys are metric names: an envelope's
+// "metrics", and "Metrics" where the run journal records the same map under
+// its Go field name.
+func isMetricsKey(k string) bool { return k == "metrics" || k == "Metrics" }
+
 func isFiniteNumber(v string) bool {
 	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
@@ -491,10 +744,11 @@ func (s *Sanitizer) walk(v any, key string) (any, error) {
 		out := make(map[string]any, len(t))
 		for k, val := range t {
 			nk := k
-			if key != "metrics" {
+			if !isMetricsKey(key) {
 				// Keys carry identity too: an envelope's fingerprint is keyed
 				// by node name. Metric names are the contract and are kept.
 				var err error
+				s.at.Field = "(key)"
 				if nk, err = s.Text(k); err != nil {
 					return nil, err
 				}
@@ -502,7 +756,10 @@ func (s *Sanitizer) walk(v any, key string) (any, error) {
 			if _, dup := out[nk]; dup {
 				return nil, fmt.Errorf("two keys sanitise to %q; refusing to merge them", nk)
 			}
-			nv, err := s.walkMember(k, val, key == "metrics")
+			// The record names the member by its SANITISED key: a fingerprint
+			// is keyed by node name, and the record is shared too.
+			s.at.Field = nk
+			nv, err := s.walkMember(k, val, isMetricsKey(key))
 			if err != nil {
 				return nil, err
 			}
@@ -510,12 +767,14 @@ func (s *Sanitizer) walk(v any, key string) (any, error) {
 		}
 		return out, nil
 	case []any:
+		label := s.at.Field
 		out := make([]any, len(t))
 		for i, e := range t {
 			if str, ok := e.(string); ok && exemptStringArrays[key] {
 				out[i] = str
 				continue
 			}
+			s.at.Field = label
 			ne, err := s.walk(e, key)
 			if err != nil {
 				return nil, err
@@ -602,9 +861,9 @@ var pseudonymShape = regexp.MustCompile(`^(serial|user|ssid|mid|uuid|mac|guid|ss
 // entropy rule's length that matches no shape is invisible to both passes.
 func (s *Sanitizer) Residual(text string) []string {
 	var out []string
-	for _, sp := range s.detect(text) {
+	for _, sp := range s.detect(text, true) {
 		v := text[sp.start:sp.end]
-		if sp.cat == catKeep || pseudonymShape.MatchString(v) {
+		if sp.cat == catKeep || pseudonymShape.MatchString(v) || v == maskSecret || v == maskEnv {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s %q", sp.cat, v))
@@ -630,17 +889,18 @@ func (s *Sanitizer) ResidualJSON(data []byte) ([]string, error) {
 			if exemptObjects[key] {
 				return
 			}
+			metrics := isMetricsKey(key)
 			for k, val := range t {
-				if key != "metrics" {
+				if !metrics {
 					out = append(out, s.Residual(k)...)
 				}
 				if str, ok := val.(string); ok {
-					if (key == "metrics" && isFiniteNumber(str)) || (key != "metrics" && exemptLeafKeys[k]) ||
+					if (metrics && isFiniteNumber(str)) || (!metrics && exemptLeafKeys[k]) ||
 						str == maskEnv || str == maskSecret {
 						continue
 					}
 				}
-				visit(val, k, key == "metrics")
+				visit(val, k, metrics)
 			}
 		case []any:
 			for _, e := range t {

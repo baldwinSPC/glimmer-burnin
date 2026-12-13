@@ -737,8 +737,9 @@ const ReasonExpectedHardwareAbsent = "ExpectedHardwareAbsent"
 // expectedHardwareAbsent decides whether an attempt that asked for
 // accelerators is contradicted by the PCI bus, and returns the Fail message.
 //
-// On bare metal every accelerator runner gets --gpus all (or every AMD device
-// node), so "all" IS the allocation: a runner that sees fewer devices than the
+// On bare metal an accelerator runner gets --gpus all (or every AMD device
+// node) unless its limit asks for fewer (isolateGPUs), so the board, or the
+// count it was handed, IS the allocation: a runner that sees fewer devices than the
 // bus lists for its vendor is looking at a device that fell off the bus or lost
 // its driver. Its Skip ("no accelerator here") is false by the machine's own
 // evidence, and its Pass over the devices that remain certifies a partial
@@ -757,6 +758,12 @@ func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed run
 	if onBus <= 0 {
 		return "", false
 	}
+	// A test handed fewer than the board (isolateGPUs) is short only of what
+	// it was handed, as a pod handed one card of eight is not short seven.
+	handed := onBus
+	if spec.GPUCount > 0 && spec.GPUCount < onBus {
+		handed = spec.GPUCount
+	}
 	var saw string
 	switch {
 	case phase == api.RunSkipped && !reachedADevice(parsed.Metrics):
@@ -773,16 +780,20 @@ func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed run
 		saw = fmt.Sprintf("the runner could reach only %d and declared the test not applicable", n)
 	case phase == api.RunPassed || phase == api.RunFailed:
 		n, ok := devicesSeen(parsed.Metrics)
-		if !ok || n >= onBus {
+		if !ok || n >= handed {
 			return "", false
 		}
 		saw = fmt.Sprintf("the runner could reach only %d", n)
 	default:
 		return "", false
 	}
-	msg := fmt.Sprintf("%s: the PCI bus lists %d %s accelerator(s) and %s — a device the bus lists and the "+
+	lists := fmt.Sprintf("the PCI bus lists %d %s accelerator(s)", onBus, vendor)
+	if handed < onBus {
+		lists += fmt.Sprintf(", this test was handed %d of them,", handed)
+	}
+	msg := fmt.Sprintf("%s: %s and %s — a device the bus lists and the "+
 		"runtime cannot reach has fallen off the bus or lost its driver, which is a hardware fault, not a test "+
-		"that does not apply", ReasonExpectedHardwareAbsent, onBus, vendor, saw)
+		"that does not apply", ReasonExpectedHardwareAbsent, lists, saw)
 	if m := strings.TrimSpace(message); m != "" {
 		msg += " [runner said: " + m + "]"
 	}
