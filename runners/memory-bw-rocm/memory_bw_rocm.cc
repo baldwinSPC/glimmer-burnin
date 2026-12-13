@@ -341,12 +341,13 @@ void processDevice(int index, long windowSecondsTotal, long bufferMiB, long copy
 		// Fail > Error > Skip > Pass precedence across devices.
 		const long bad = burnin::firstMismatch(hostDst, hostSrc, elems, 0.0);
 		if (bad >= 0) {
-			cleanup();
+			// Format before cleanup(): it frees hostDst and hostSrc.
 			char why[256];
 			std::snprintf(why, sizeof(why),
 			              "device %d: data corruption: element %ld of the host->device->host round "
 			              "trip came back as %g, expected %g",
 			              index, bad, static_cast<double>(hostDst[bad]), static_cast<double>(hostSrc[bad]));
+			cleanup();
 			out->exitCode = kExitFail;
 			out->reason = why;
 			return;
@@ -416,11 +417,12 @@ void processDevice(int index, long windowSecondsTotal, long bufferMiB, long copy
 	// tolerance here would only mask a fault.
 	const long badTriad = burnin::firstMismatch(hostDst, want.data(), elems, 0.0);
 	if (badTriad >= 0) {
-		cleanup();
+		// Format before cleanup(): it frees hostDst.
 		char why[256];
 		std::snprintf(why, sizeof(why),
 		              "device %d: data corruption: triad element %ld is %g, expected %g", index, badTriad,
 		              static_cast<double>(hostDst[badTriad]), static_cast<double>(want[badTriad]));
+		cleanup();
 		out->exitCode = kExitFail;
 		out->reason = why;
 		return;
