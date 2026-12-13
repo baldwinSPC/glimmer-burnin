@@ -173,9 +173,32 @@ A repeated key keeps its **last** value. Two consequences follow.
   `host_health_stage=<stage>` breadcrumb the instant each stage is entered,
   straight to stdout rather than into its output buffer. That is the only thing
   that survives an OOM kill or a runtime fatal error, and it lands in the stored
-  result as the furthest stage reached. Issue #112 was undiagnosable precisely
-  because every metric was buffered and written in one block at the end, so a
-  runner that died produced completely empty stdout.
+  result's `partialMetrics` as the furthest stage reached. Issue #112 was
+  undiagnosable precisely because every metric was buffered and written in one
+  block at the end, so a runner that died produced completely empty stdout.
+
+### An Error carries no measurand, whatever it printed
+
+A run that ends in **Error** measured nothing, and that includes everything it
+printed before it ended. The soak engines print a full progress snapshot every
+interval. The heartbeat watchdog and checkpoints read those snapshots while the
+run is going. A soak SIGTERMed after one still has it on stdout, and that
+snapshot is the run so far, not its measurement.
+
+So `pkg/runner.Parse` moves every key=value line of an Error into
+`Result.Partial` and leaves `Result.Metrics` empty. The same happens when a
+dispatcher makes the Error itself: a pod killed at its deadline, a log it could
+not read, a Pair or Group fold, a soak window that stopped short. Both
+dispatchers store those lines as `partialMetrics` on the attempt, and on the
+test when it settles Error. They never go in `metrics`.
+
+No gate reads `partialMetrics`. It has one reader, the interrupted-fault rule
+(`verdict.InterruptedFaults`). That rule takes only windowed fault counts under
+a ceiling, so a fault counted before the Error can fail the part but can never
+help it pass.
+
+A **Skip** keeps its lines in `metrics`: it prints the identity it read to
+decide the part is out of scope, and no gate is evaluated on that path.
 
 Last-occurrence-wins also applies **across** the metric map and the unmeasurable
 set, keeping the two disjoint: a key declared `n/a` and later given a real number

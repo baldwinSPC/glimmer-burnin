@@ -417,6 +417,7 @@ func buildCxx(t *testing.T, cxx string, link []string, out string, args ...strin
 //	FAKE_NVML_INIT              ok (default) | driver-not-loaded
 //	FAKE_NVML_BUSES             comma-separated PCI addresses the driver knows
 //	FAKE_NVML_ECC               enabled (default) | disabled | absent | unknown
+//	FAKE_NVML_ECC_BUS           limit FAKE_NVML_ECC to this one device; the others answer enabled
 //	FAKE_NVML_COUNTERS          ok (default) | unknown | lost
 //	FAKE_NVML_BAD_BUS           limit FAKE_NVML_COUNTERS to this one device
 //	FAKE_NVML_UNCORRECTED_STEP  added to a device's volatile uncorrected count on every read
@@ -587,10 +588,12 @@ Return nvmlDeviceGetMaxClockInfo(void *, int, unsigned *mhz) {
   *mhz = 2000;
   return kSuccess;
 }
-Return nvmlDeviceGetEccMode(void *, unsigned *current, unsigned *pending) {
-  if (is("FAKE_NVML_ECC", "enabled", "absent")) return kErrNotSupported;
-  if (is("FAKE_NVML_ECC", "enabled", "unknown")) return kErrUnknown;
-  *current = *pending = is("FAKE_NVML_ECC", "enabled", "disabled") ? 0 : 1;
+Return nvmlDeviceGetEccMode(void *d, unsigned *current, unsigned *pending) {
+  const char *only = env("FAKE_NVML_ECC_BUS", "");
+  const char *mode = *only == '\0' || strcasecmp(only, gpu(d)->bus) == 0 ? env("FAKE_NVML_ECC", "enabled") : "enabled";
+  if (std::strcmp(mode, "absent") == 0) return kErrNotSupported;
+  if (std::strcmp(mode, "unknown") == 0) return kErrUnknown;
+  *current = *pending = std::strcmp(mode, "disabled") == 0 ? 0 : 1;
   return kSuccess;
 }
 Return nvmlDeviceGetTotalEccErrors(void *d, int type, int counter, unsigned long long *n) {

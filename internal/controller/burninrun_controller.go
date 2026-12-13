@@ -1653,6 +1653,11 @@ type attemptBook struct {
 
 // Record writes the attempt into the result and says what it established.
 func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed, error) {
+	// An Error carries no measurand however it became one: the runner's exit
+	// (pkg/runner.Parse withholds those already), or this dispatcher's own
+	// verdict after parsing (a pod killed at its deadline, a log it could not
+	// read, a Pair or Group fold). What it printed goes to PartialMetrics.
+	b.parsed = b.parsed.WithholdMeasurands()
 	r, run, t, nodes, attempt, podName, pod, parsed := b.r, b.run, b.t, b.nodes, b.attempt, b.podName, b.pod, b.parsed
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
 	// Before settle, which delivers: the completion envelope must already name
@@ -1683,6 +1688,10 @@ func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed,
 			phase, message, ev = burninv1alpha1.RunError, why, attemptEvidence{unmeasurable: ev.unmeasurable}
 		}
 	}
+	if phase == burninv1alpha1.RunError {
+		b.parsed = b.parsed.Withhold()
+		parsed = b.parsed
+	}
 
 	a := &res.Attempts[len(res.Attempts)-1]
 	exit := int32(parsed.ExitCode)
@@ -1690,6 +1699,7 @@ func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed,
 	a.ExitCode = &exit
 	a.FinishedAt = &now
 	a.Metrics = parsed.Metrics
+	a.PartialMetrics = parsed.Partial
 	a.Message = message
 	if podName != "" {
 		a.PodName = podName
@@ -1705,6 +1715,7 @@ func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed,
 	if len(parsed.Metrics) > 0 {
 		res.Metrics = parsed.Metrics
 	}
+	res.PartialMetrics = parsed.Partial
 
 	// settle takes its evidence as arguments rather than closing over the
 	// attempt's, because a segmented soak's verdict is read from the AGGREGATE
@@ -1731,11 +1742,13 @@ func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed,
 		// test's retry re-measures the whole test, so only this attempt's
 		// counts are read. Either way, only a gate the counts break beyond
 		// retraction fails the test (see verdict.InterruptedFaults).
+		// An Error's counts are in Partial (see runner.Result.Printed): kept
+		// out of the measurement, never out of this rule.
 		if res.SegmentsRequired > 0 {
-			foldInterrupted(res, parsed.Metrics)
+			foldInterrupted(res, parsed.Printed())
 			proven = interruptedBreaches(t, res)
 		} else {
-			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
+			proven = verdict.InterruptedFaults(parsed.Printed(), t.Spec.Thresholds)
 		}
 	}
 	return loopOf(run, t, res), engine.Executed{
@@ -1753,6 +1766,12 @@ func (b *attemptBook) Act(ctx context.Context, step engine.Step) error {
 	res, now, ev := b.res, b.now, b.ev
 	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
 		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
+		// What the deciding attempt printed before it errored, kept apart
+		// from the metrics: only a test that settled Error has any.
+		res.PartialMetrics = nil
+		if final == burninv1alpha1.RunError {
+			res.PartialMetrics = parsed.Partial
+		}
 	}
 	applyLoop(res, step)
 	if step.Charged {
@@ -1802,6 +1821,11 @@ func (b *attemptBook) Act(ctx context.Context, step engine.Step) error {
 
 	case engine.FaultsProven:
 		metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
+		if len(metrics) == 0 {
+			// The attempt errored, so its readings were withheld: the Fail
+			// carries the fault counts that proved it, and nothing else.
+			metrics = verdict.WindowedCounts(parsed.Partial)
+		}
 		if res.SegmentsRequired > 0 {
 			metrics = foldMetrics(res.Kind, res.AggregatedMetrics, res.InterruptedFaults)
 			unmeasurable = res.Unmeasurable

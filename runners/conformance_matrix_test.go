@@ -65,6 +65,18 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictSkip,
 				marker: `^DISK_SOAK_SKIP: `,
 			},
+			{
+				// diskIoPath is printed once every refusal has passed, just
+				// before the first pass; the signal waits for the soak file.
+				// O_DIRECT is Linux's, so elsewhere the runner skips first.
+				id: caseSIGTERM, name: "SIGTERM while the write-and-verify passes run",
+				env: map[string]string{"DISK_SOAK_PATH": "{dir}", "DISK_SOAK_SIZE_MB": "64",
+					"BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				during:   sigtermWhenFile(".burnin-disk-soak.tmp", time.Second, 30*time.Second),
+				want:     runner.VerdictError,
+				marker:   `^diskIoPath=`,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {"disk-soak/passes_test.go:TestSoakRefusesAFileItDidNotCreate"},
@@ -76,10 +88,6 @@ var conformanceMatrix = map[string]conformance{
 			caseFewerDevices:     "soaks one declared path, not a set of devices",
 			caseTelemetryMissing: "reads no telemetry; its own I/O is the measurement",
 			caseToolNotFound:     "drives no external tool",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
-				"no SIGTERM handling exists to test",
 		},
 	},
 
@@ -221,8 +229,25 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^NODE_CYCLE_ERROR: `,
 			},
+			{
+				// The Reset request is in flight (the BMC accepted the
+				// connection and has not answered) when the pod is stopped.
+				// SIGTERM cancels it, and the action is an Error that says so.
+				id: caseSIGTERM, name: "SIGTERM while the power-cycle request is in flight",
+				env: map[string]string{"BURNIN_CYCLE_ACTION": "power-cycle",
+					"BURNIN_REDFISH_ENDPOINT": "https://{stallAddr}",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				setup:  stallingListener("stallAddr"),
+				during: signalAfter(1500*time.Millisecond, sigterm),
+				want:   runner.VerdictError,
+				marker: `^NODE_CYCLE_ERROR: `,
+			},
 		},
 		delegated: map[caseID][]string{
+			// link-flap's window needs CAP_NET_ADMIN on a real interface, so
+			// its SIGTERM is driven through the same cancellation main wires
+			// the signal to, against fake links.
+			caseSIGTERM:         {"node-cycle/main_test.go:TestLinkFlapInterruptedMidWindowIsAnErrorWithNoMeasurand"},
 			caseFewerDevices:    {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
 			caseTruncatedOutput: {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
 			caseFaultMidWindow:  {"node-cycle/main_test.go:TestLinkFlapThatDoesNotRetrainFails"},
@@ -233,10 +258,6 @@ var conformanceMatrix = map[string]conformance{
 				"and link-flap reads only the interface's own state",
 			caseToolNotFound: "drives no external tool: Redfish over HTTPS, a signal to PID 1, and the " +
 				"SIOCSIFFLAGS ioctl made directly",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "no SIGTERM handling; a link-flap window needs CAP_NET_ADMIN on a real non-management " +
-				"interface to reach",
 		},
 	},
 
@@ -269,6 +290,18 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^REDFISH_OOB_ERROR: `,
 			},
+			{
+				// A fixture BMC serving a DMTF mockup; the signal waits until
+				// it is being sampled, i.e. discovery is done and the window
+				// is open.
+				id: caseSIGTERM, name: "SIGTERM while the BMC is being sampled",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "60", "BURNIN_REDFISH_POLL_SECONDS": "5",
+					"BURNIN_REDFISH_ENDPOINT": "https://{bmcAddr}", "BURNIN_REDFISH_CA_BUNDLE": "{bmcCA}",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				setup:  redfishBMC("public-liquid-cooled-server"),
+				during: sigtermWhenFile(redfishWindowFile, 200*time.Millisecond, 40*time.Second),
+				want:   runner.VerdictError,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {"redfish-oob/main_test.go:TestFailedReadsAreOmittedNotNA"},
@@ -281,10 +314,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "reads one BMC endpoint; there is no device budget",
 			caseToolNotFound: "drives no external tool; the HTTPS client is in-process",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "no SIGTERM handling; the sampling window opens only after a complete discovery of a " +
-				"live https BMC, and no fixture BMC is wired into the black-box harness",
 		},
 	},
 
@@ -378,6 +407,16 @@ var conformanceMatrix = map[string]conformance{
 				marker:   `^DISK_IO_ERROR: writing .* would leave less than the .* reserve free`,
 				absent:   []string{"ioErrors", "nvmeSmartDrives"},
 			},
+			{
+				// The signal waits for the scratch file the write pass opens;
+				// the read and random-read passes then fill the window.
+				id: caseSIGTERM, name: "SIGTERM while the passes run",
+				env: map[string]string{"DISK_IO_PATH": "{dir}", "DISK_IO_SIZE_MB": "64",
+					"BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				during:   sigtermWhenFile(".burnin-disk-io.tmp", time.Second, 30*time.Second),
+				want:     runner.VerdictError,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {
@@ -391,10 +430,6 @@ var conformanceMatrix = map[string]conformance{
 			caseFewerDevices:     "measures one declared path, not a set of devices",
 			caseTelemetryMissing: "reads no telemetry; its own I/O is the measurement",
 			caseToolNotFound:     "drives no external tool",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
-				"no SIGTERM handling exists to test",
 		},
 	},
 
@@ -821,6 +856,22 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^TCP_BASELINE_ERROR: `,
 			},
+			{
+				// The client end against a loopback peer: the guard passes
+				// (loopback is not the default route's interface), the server
+				// answers the handshake, and the signal waits for iperf3 to
+				// start. tcpTestInterface=lo is printed only on that path. The
+				// guard reads /proc/net/route, so it runs on Linux.
+				id: caseSIGTERM, name: "SIGTERM while iperf3 measures",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"TCP_BASELINE_GUARD_PORT": "{guardPort}", "TCP_BASELINE_PORT": "{iperfPort}",
+					"TCP_BASELINE_STREAMS": "1", "BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				setup:    tcpBaselinePeer,
+				during:   sigtermWhenFile(iperfStartedFile, 500*time.Millisecond, 40*time.Second),
+				want:     runner.VerdictError,
+				marker:   `^tcpTestInterface=lo$`,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseFewerDevices:      {"tcp-baseline/mgmtguard_test.go:TestASingleNICNodeSkipsAndIsNotCondemned"},
@@ -832,9 +883,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFaultMidWindow: "a TCP stream has no kernel-fault channel; iperf3's own error is covered by " +
 				"TestIperfsOwnErrorIsNotEvidenceAboutACable",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "the measurement window opens only after the Pair guard handshake with a live peer",
 		},
 	},
 

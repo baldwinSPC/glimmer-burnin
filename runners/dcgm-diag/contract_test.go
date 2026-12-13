@@ -131,8 +131,8 @@ func TestMarkerLineIsNeverParsedAsAMetric(t *testing.T) {
 		if !strings.HasPrefix(res.Message, tc.marker) {
 			t.Errorf("Message = %q, want it to start with %q", res.Message, tc.marker)
 		}
-		if len(res.Metrics) != 1 || res.Metrics["diagLevel"] != "3" {
-			t.Errorf("marker text leaked into the metrics: %v", res.Metrics)
+		if len(res.Printed()) != 1 || res.Printed()["diagLevel"] != "3" {
+			t.Errorf("marker text leaked into the metrics: %v", res.Printed())
 		}
 	}
 }

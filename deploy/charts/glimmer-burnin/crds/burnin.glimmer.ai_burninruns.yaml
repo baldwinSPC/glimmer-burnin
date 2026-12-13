@@ -1557,6 +1557,15 @@ spec:
                               Node is the node this execution ran on. For Pair and Group scope it is
                               the rank-0 / initiating node; Nodes on the TestResult carries the full set.
                             type: string
+                          partialMetrics:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              PartialMetrics is what an execution that ended in Error printed before
+                              it was ended: a soak's last progress snapshot, the identity it read. An
+                              Error carries no measurement, so these are never in Metrics and no
+                              threshold reads them; they say how far the run got.
+                            type: object
                           phase:
                             description: |-
                               Phase is this execution's own outcome. It is not the test's outcome: a
@@ -1816,6 +1825,15 @@ spec:
                         - reason
                         type: object
                       type: array
+                    partialMetrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        PartialMetrics is set only when the test settled (or currently stands)
+                        on an attempt that ended in Error: what that attempt printed before it
+                        was ended, which the runner contract keeps out of Metrics because an
+                        Error measured nothing. No threshold reads it. It explains the error.
+                      type: object
                     phase:
                       description: |-
                         Phase is the test's verdict across all attempts. With repeats it is the
@@ -3885,6 +3903,15 @@ spec:
                               Node is the node this execution ran on. For Pair and Group scope it is
                               the rank-0 / initiating node; Nodes on the TestResult carries the full set.
                             type: string
+                          partialMetrics:
+                            additionalProperties:
+                              type: string
+                            description: |-
+                              PartialMetrics is what an execution that ended in Error printed before
+                              it was ended: a soak's last progress snapshot, the identity it read. An
+                              Error carries no measurement, so these are never in Metrics and no
+                              threshold reads them; they say how far the run got.
+                            type: object
                           phase:
                             description: |-
                               Phase is this execution's own outcome. It is not the test's outcome: a
@@ -4144,6 +4171,15 @@ spec:
                         - reason
                         type: object
                       type: array
+                    partialMetrics:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        PartialMetrics is set only when the test settled (or currently stands)
+                        on an attempt that ended in Error: what that attempt printed before it
+                        was ended, which the runner contract keeps out of Metrics because an
+                        Error measured nothing. No threshold reads it. It explains the error.
+                      type: object
                     phase:
                       description: |-
                         Phase is the test's verdict across all attempts. With repeats it is the

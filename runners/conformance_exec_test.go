@@ -59,6 +59,12 @@ type execCase struct {
 	unmeasurable []string          // printed keys that must be declared n/a
 	values       map[string]string // printed key → exact value
 
+	// progress says the runner printed progress snapshots before it was
+	// ended, by design (the soak engines). Their keys may then appear in the
+	// Error result's Partial, never in its Metrics. Every other Error case
+	// holds the runner to printing no measurand at all.
+	progress bool
+
 	// knownViolation records a case the runner does NOT yet conform to. The
 	// case still runs; its failures are logged rather than failed, and the
 	// moment it conforms the test fails asking for this to be deleted — so
@@ -308,11 +314,20 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 	// measurand carrying a value is one the runner did not measure. (A runner
 	// may legitimately report evidence it DID gather on an Error; a case that
 	// injects such a run belongs in the delegated tests, not here.)
+	//
+	// Parse keeps an Error's lines out of Metrics (in Partial), so the runner
+	// itself is held to its printed lines here: only a case whose runner
+	// prints progress snapshots by design may have them, and then only in
+	// Partial, which is what the Metrics check catches.
 	measuredNothing := res.Verdict == runner.VerdictSkip || res.Verdict == runner.VerdictError
 	if measuredNothing {
+		printed := res.Printed()
+		if c.progress {
+			printed = res.Metrics
+		}
 		for _, k := range entry.measurands {
 			name := canonical(kind, k)
-			if v, ok := res.Metrics[name]; ok {
+			if v, ok := printed[name]; ok {
 				problems = append(problems, fmt.Sprintf("%s=%s on a %s run: nothing was measured, so a "+
 					"measurand must be omitted (or n/a where the part cannot produce it), never given a value",
 					k, v, res.Verdict))
@@ -331,9 +346,16 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 			}
 		}
 	}
+	// An absent key must not have been printed at all, whatever the verdict
+	// (Parse keeps an Error's lines in Partial), except in a snapshotting
+	// case, where it must only stay out of Metrics.
+	absentIn := res.Printed()
+	if c.progress {
+		absentIn = res.Metrics
+	}
 	for _, k := range c.absent {
 		name := canonical(kind, k)
-		if v, ok := res.Metrics[name]; ok {
+		if v, ok := absentIn[name]; ok {
 			problems = append(problems, fmt.Sprintf("%s=%s was emitted, but this case leaves it unread — "+
 				"an unread counter is omitted, never a number", k, v))
 		}
@@ -359,7 +381,7 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 		}
 	}
 	for k, want := range c.values {
-		got, ok := res.Metrics[canonical(kind, k)]
+		got, ok := res.Printed()[canonical(kind, k)]
 		if !ok {
 			problems = append(problems, fmt.Sprintf("%s is missing, want %s", k, want))
 		} else if got != want {

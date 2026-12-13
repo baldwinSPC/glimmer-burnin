@@ -377,22 +377,22 @@ func TestRunReportsWhatItWasAskedToPass(t *testing.T) {
 	res := runner.Parse("dcgm-diag", stdout, code)
 
 	want := "memory.is_allowed=true;pcie.is_allowed=true"
-	if got := res.Metrics["diagParams"]; got != want {
+	if got := res.Printed()["diagParams"]; got != want {
 		t.Errorf("diagParams = %q, want %q", got, want)
 	}
-	if got := res.Metrics["diagTests"]; got != "memory,pcie" {
+	if got := res.Printed()["diagTests"]; got != "memory,pcie" {
 		t.Errorf("diagTests = %q, want memory,pcie", got)
 	}
-	if got := res.Metrics["diagLevelSource"]; got != "named" {
+	if got := res.Printed()["diagLevelSource"]; got != "named" {
 		t.Errorf("diagLevelSource = %q, want named", got)
 	}
 	// 600s budget less the 15s headroom. Reported so a run that ended at
 	// DCGM's own timeout can be told from one that ended at the runner's.
-	if got := res.Metrics["diagTimeoutS"]; got != "585" {
+	if got := res.Printed()["diagTimeoutS"]; got != "585" {
 		t.Errorf("diagTimeoutS = %q, want 585", got)
 	}
 	// No level ran, so none is claimed.
-	if got, present := res.Metrics["diagLevel"]; present {
+	if got, present := res.Printed()["diagLevel"]; present {
 		t.Errorf("diagLevel = %q on a named-test run; no level was executed", got)
 	}
 }

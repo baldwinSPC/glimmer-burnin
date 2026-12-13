@@ -1111,8 +1111,15 @@ struct Measurement {
   bool utilKnown = false;
   double meanUtilPct = 0.0; // device 0's; evidence, not folded
 
+  // The NODE's ECC support, folded by eccSupportOf: Absent or Present only
+  // when every folded device said so.
   nvmlrt::EccSupport eccSupport = nvmlrt::kEccUnknown;
   bool eccKnown = false; // a real delta was computed on at least one device
+  // eccEveryDevice: every folded device reported its ECC delta, so the folded
+  // counts describe the node and may be printed. eccKnown alone still feeds a
+  // runner's own uncorrected-ECC Fail: a count from some devices proves a
+  // fault on those, and can never prove the rest clean.
+  bool eccEveryDevice = false;
   unsigned long long eccErrors = 0;      // eccCorrected + eccUncorrected
   unsigned long long eccCorrected = 0;   // window delta of the volatile corrected counter
   unsigned long long eccUncorrected = 0; // window delta of the volatile uncorrected counter
@@ -1225,11 +1232,14 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   }
   // ECC is the one counter a runner may declare UNMEASURABLE rather than omit,
   // and only when the part itself said it has no ECC subsystem. See EccSupport.
+  // Both branches hold only when EVERY device agreed (eccSupportOf): a board
+  // whose devices differ, or one whose ECC could not be read, prints neither,
+  // so a gate on the keys fails closed.
   if (m.eccSupport == nvmlrt::kEccAbsent) {
     std::printf("ecc_errors=n/a\n");
     std::printf("ecc_corrected=n/a\n");
     std::printf("ecc_uncorrected=n/a\n");
-  } else if (m.eccKnown) {
+  } else if (m.eccSupport == nvmlrt::kEccPresent && m.eccEveryDevice && m.eccKnown) {
     std::printf("ecc_errors=%llu\n", m.eccErrors);
     std::printf("ecc_corrected=%llu\n", m.eccCorrected);
     std::printf("ecc_uncorrected=%llu\n", m.eccUncorrected);
@@ -2017,6 +2027,28 @@ inline void emitTelemetry(const std::vector<devices::DeviceReport> &reports,
 // simply has not run yet — a false alarm on every periodic snapshot of a
 // sequential soak. The caller passes exactly the devices that have produced
 // at least one iteration so far, in mode-appropriate order.
+// eccSupportOf folds ECC support and readings over the devices a report
+// folded, by the rule device_fold.h applies to every folded key: a claim about
+// the node holds only when EVERY device made it. "n/a" (no ECC subsystem) is
+// declared only when every device's driver said NOT_SUPPORTED; the counts are
+// printed only when every device has ECC and reported its delta. A mixed board,
+// or one device whose ECC mode or counters could not be read, is neither, and
+// the ECC keys are omitted. Device 0 alone used to decide: an ECC-less device 0
+// beside an ECC device declared the whole node unmeasurable, and a device 0
+// with ECC printed its own count as the node's.
+inline void eccSupportOf(Measurement *m, const std::vector<const DeviceCtx *> &devs,
+                         const std::vector<devices::DeviceReport> &reports) {
+  bool absent = !devs.empty(), present = !devs.empty();
+  for (const DeviceCtx *d : devs) {
+    absent = absent && d->eccSupport == nvmlrt::kEccAbsent;
+    present = present && d->eccSupport == nvmlrt::kEccPresent;
+  }
+  m->eccSupport = absent ? nvmlrt::kEccAbsent : present ? nvmlrt::kEccPresent : nvmlrt::kEccUnknown;
+  bool every = present && !reports.empty() && reports.size() == devs.size();
+  for (const auto &r : reports) every = every && r.values.count("ecc_errors") > 0;
+  m->eccEveryDevice = every;
+}
+
 inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx *> &reportable,
                                       const std::vector<devices::FoldRule> &foldRules,
                                       const nvmlrt::Library &nvml, long *seq, double elapsedS,
@@ -2024,10 +2056,12 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
                                       bool underMig, bool final, kmsg::Watch &xidWatch,
                                       kmsg::Tally &xidTally, const DutyCycle *duty = nullptr) {
   std::vector<devices::DeviceReport> reports;
+  std::vector<const DeviceCtx *> foldedDevs;
   reports.reserve(reportable.size());
   for (DeviceCtx *d : reportable) {
     if (d->iterations == 0 && d->exitCode != kExitPass) continue;
     reports.push_back(buildDeviceReport(*d, k, nvml, duty));
+    foldedDevs.push_back(d);
   }
   std::vector<devices::FoldRule> rules = foldRules;
   rules.insert(rules.end(), std::begin(kTelemetryFold), std::end(kTelemetryFold));
@@ -2059,13 +2093,13 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     m.xidFatalLabel = xidTally.FatalLabel();
   }
   m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
+  eccSupportOf(&m, foldedDevs, reports);
   // iterations/sdcDetections/mean* fields are evidence about one representative
   // device (the first that reported), not folded — see Measurement's comments.
   if (!reportable.empty()) {
     DeviceCtx *first = reportable.front();
     m.iterations = first->iterations;
     m.sdcDetections = first->sdcDetections;
-    m.eccSupport = first->eccSupport;
     if (first->s.tempN > 0) m.meanTempC = first->s.mean(first->s.tempSum, first->s.tempN);
     if (first->s.reasonsN > 0) {
       m.powerCapEvents = first->s.powerCapEvents;
@@ -2800,11 +2834,13 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     m->iterations = ctxs.front().iterations;
     m->sdcDetections = ctxs.front().sdcDetections;
   }
-  for (auto &d : ctxs) {
-    if (d.eccSupport == nvmlrt::kEccPresent || d.eccSupport == nvmlrt::kEccAbsent) {
-      m->eccSupport = d.eccSupport;
-      break;
+  {
+    std::vector<const DeviceCtx *> finalDevs;
+    for (const auto &d : ctxs) {
+      if (d.iterations == 0 && d.exitCode != kExitPass) continue;
+      finalDevs.push_back(&d);
     }
+    eccSupportOf(m, finalDevs, finalReports);
   }
   if (!ctxs.empty() && ctxs.front().s.reasonsN > 0) {
     m->throttleKnown = m->throttleKnown || ctxs.front().s.reasonsN > 0;

@@ -412,12 +412,7 @@ const elapsedMetric = "elapsedS"
 // InterruptedFaults. Every other metric it reported is dropped: it describes a
 // partial window and nothing may be averaged or floored from it.
 func foldInterrupted(res *burninv1alpha1.TestResult, metrics map[string]string) {
-	counts := make(map[string]string)
-	for name, raw := range metrics {
-		if verdict.IsWindowedCount(name) {
-			counts[name] = raw
-		}
-	}
+	counts := verdict.WindowedCounts(metrics)
 	if len(counts) == 0 {
 		return
 	}

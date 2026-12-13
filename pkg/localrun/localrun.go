@@ -317,7 +317,11 @@ type TestResult struct {
 	StartedAt  time.Time
 	FinishedAt time.Time
 	Metrics    map[string]string
-	Message    string
+	// PartialMetrics is set only when the test stands on an attempt that
+	// ended in Error: what it printed before it was ended, kept out of
+	// Metrics because an Error measured nothing. No gate reads it.
+	PartialMetrics map[string]string `json:",omitempty"`
+	Message        string
 
 	// VariantAxes are the labels of the variant cell this execution came from,
 	// or nil for a test with no variants. Delivered in the envelope so a report
@@ -364,7 +368,10 @@ type Attempt struct {
 	StartedAt  time.Time
 	FinishedAt time.Time
 	Metrics    map[string]string
-	Message    string
+	// Partial is what an attempt that ended in Error printed (see
+	// runner.Result.Partial). No gate reads it.
+	Partial map[string]string `json:",omitempty"`
+	Message string
 }
 
 // Clock is injectable so tests are not timing-dependent.

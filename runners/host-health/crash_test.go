@@ -65,16 +65,16 @@ func TestPanicIsReportedAsAnExplainedError(t *testing.T) {
 
 	// Recorded as a metric as well, because a metric cannot be overwritten by a
 	// later stack frame the way Message can.
-	if got := res.Metrics["hostHealthPanic"]; !strings.Contains(got, "nvidia-smi probe exploded") {
+	if got := res.Printed()["hostHealthPanic"]; !strings.Contains(got, "nvidia-smi probe exploded") {
 		t.Errorf("hostHealthPanic = %q, want the panic value", got)
 	}
-	if got := res.Metrics["hostHealthStage"]; got != stageProbeFirst {
+	if got := res.Printed()["hostHealthStage"]; got != stageProbeFirst {
 		t.Errorf("hostHealthStage = %q, want %q", got, stageProbeFirst)
 	}
 
 	// The evidence gathered BEFORE the crash survives, which the old
 	// write-everything-at-the-end shape threw away.
-	if _, ok := res.Metrics["hostHealthVersion"]; !ok {
+	if _, ok := res.Printed()["hostHealthVersion"]; !ok {
 		t.Errorf("metrics collected before the panic were lost:\n%s", out)
 	}
 	if len(res.InvalidNames) != 0 {
@@ -115,7 +115,7 @@ func TestStageIsOnTheWireBeforeTheStageRuns(t *testing.T) {
 
 	// 137 is what the kubelet records for a SIGKILLed container.
 	res := runner.Parse("host-health", atProbe, 137)
-	if got := res.Metrics["hostHealthStage"]; got != stageProbeFirst {
+	if got := res.Printed()["hostHealthStage"]; got != stageProbeFirst {
 		t.Errorf("a kill during the first probe records hostHealthStage=%q, want %q\ncaptured:\n%s",
 			got, stageProbeFirst, atProbe)
 	}

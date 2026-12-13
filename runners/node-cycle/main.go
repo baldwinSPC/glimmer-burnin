@@ -30,8 +30,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -41,7 +43,21 @@ const (
 )
 
 func main() {
-	os.Exit(run(context.Background(), os.Getenv("BURNIN_CYCLE_ACTION"), os.Stdout))
+	action := os.Getenv("BURNIN_CYCLE_ACTION")
+	ctx := context.Background()
+	// SIGTERM (the kubelet stopping the pod) cancels the action instead of
+	// killing the process, so a flap that was holding the link down sets it
+	// up again on the way out, and a Reset still in flight is abandoned with
+	// an Error. Without this the defers never ran: a SIGTERM mid-flap left
+	// the interface down. reboot is excluded: it is meant to end with the
+	// machine, and a SIGTERM there is the reboot arriving.
+	stop := func() {}
+	if strings.TrimSpace(action) != "reboot" {
+		ctx, stop = signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
+	}
+	code := run(ctx, action, os.Stdout)
+	stop()
+	os.Exit(code)
 }
 
 // kv writes one key=value line, sanitized, to w.

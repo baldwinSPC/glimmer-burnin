@@ -101,6 +101,71 @@ func soakInterruptions(marker string, hip bool, killAfter time.Duration) []hostC
 	}
 }
 
+// sigtermAfterSnapshot is the kubelet stopping the pod once the engine has
+// printed at least one progress snapshot (the progress interval is 5s here).
+// A snapshot is the soak so far, printed so a log cut off later still says
+// how far it got; it is not the soak's measurement. The run is an Error, so
+// pkg/runner.Parse must keep every key the snapshot printed out of the
+// result's Metrics (they go to Partial, which no gate reads): the runner
+// contract's "no measurand on an Error". marker proves the SIGTERM landed
+// after a snapshot, so the case cannot pass by landing before one.
+func sigtermAfterSnapshot(marker string, absent ...string) hostCase {
+	return hostCase{
+		id: caseSIGTERM, name: "SIGTERM after a progress snapshot",
+		env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
+		during: sigtermAfter(11 * time.Second),
+		want:   onlyError, marker: marker, absent: absent, progress: true,
+	}
+}
+
+// pulseMeasurands are keys power-swing's pulse mode prints in every snapshot
+// (emit in pulse_train.cuh and pulse_train_rocm.h) that a gate can read.
+var pulseMeasurands = []string{"pulse_steps", "pulse_missed_steps", "pulse_cuda_errors", "soak_seconds"}
+
+// pulseSIGTERMAfterSnapshot is sigtermAfterSnapshot for pulse mode.
+func pulseSIGTERMAfterSnapshot() hostCase {
+	c := sigtermAfterSnapshot(`^pulse_steps=`, pulseMeasurands...)
+	c.name = "pulse mode: SIGTERM after a progress snapshot"
+	c.env["BURNIN_POWER_SWING_MODE"] = "pulse"
+	return c
+}
+
+// secondBus is a second stand-in device beside soakBus.
+const secondBus = "0000:19:00.0"
+
+// mixedECCCases are two-device boards whose devices do not agree about ECC.
+// "n/a" says the node has no ECC subsystem and a count says the node's ECC
+// delta, so either is printed only when EVERY device established it (the rule
+// device_fold.h applies to every folded key). Each board here has one device
+// that did not, so the ECC keys must be omitted, never n/a and never one
+// device's count. The device faults mid-window so the run settles Fail with
+// its measurement block printed.
+func mixedECCCases(marker string) []hostCase {
+	board := func(ecc, bus string) map[string]string {
+		return map[string]string{"FAKE_NVML_BUSES": soakBus + "," + secondBus, "BURNIN_RESOURCE_LIMITS": "nvidia.com/gpu=2",
+			"FAKE_NVML_ECC": ecc, "FAKE_NVML_ECC_BUS": bus,
+			"CUDASHIM_FAULT": "illegal-address", "CUDASHIM_FAULT_AFTER": "40"}
+	}
+	eccKeys := []string{"ecc_errors", "ecc_corrected", "ecc_uncorrected"}
+	return []hostCase{
+		{
+			id: caseCounterUnreadable, name: "device 0 has no ECC, device 1 has ECC",
+			env: board("absent", soakBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+		{
+			id: caseCounterUnreadable, name: "device 0 has ECC, device 1 has none",
+			env: board("absent", secondBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+		{
+			id: caseCounterUnreadable, name: "device 0 has ECC, device 1's ECC mode cannot be read",
+			env: board("unknown", secondBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+	}
+}
+
 func allocation(hip bool, n int) string {
 	if hip {
 		return "amd.com/gpu=" + string(rune('0'+n))
@@ -119,9 +184,14 @@ func init() {
 		if r.dir == "gpu-burn" {
 			iterations, miscompares = "iterations", "errors"
 		}
+		cases := append(soakInterruptions(r.marker, false, 3500*time.Millisecond),
+			sigtermAfterSnapshot(`^snapshot_seq=`))
+		if r.dir == "power-swing" {
+			cases = append(cases, pulseSIGTERMAfterSnapshot())
+		}
+		cases = append(cases, mixedECCCases(r.marker)...)
 		registerHostRunner(hostRunner{
-			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env,
-			cases: soakInterruptions(r.marker, false, 3500*time.Millisecond),
+			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env, cases: cases,
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, iterations, miscompares)...)
 	}
 }
@@ -299,6 +369,13 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 			positive: []string{"ecc_errors"},
 		},
 	)
+	if r.dir == "power-swing-rocm" {
+		// The ROCm soak engine reports once, at the end (soak_core_rocm.h
+		// report), so only pulse mode prints a snapshot to be SIGTERMed after.
+		c := pulseSIGTERMAfterSnapshot()
+		c.setup = healthy
+		cases = append(cases, c)
+	}
 	if r.dir == "thermal-soak-rocm" {
 		// The gate this kind exists for: a junction over its class ceiling
 		// (thermal_ceiling.h; gfx942's is 100C) fails the soak.
