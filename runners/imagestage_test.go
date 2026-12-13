@@ -130,7 +130,8 @@ func TestImageStageNoDevice(t *testing.T) {
 		t.Fatalf("runners/%s, run with no device, does not conform to the runner contract:\n  - %s\n%s",
 			kind, strings.Join(problems, "\n  - "), report)
 	}
-	t.Logf("runners/%s with no device: %s\n%s", kind, runner.Parse(kind, stdout, code).Verdict, report)
+	parseKind, _ := kindForDir(kind)
+	t.Logf("runners/%s with no device: %s\n%s", kind, runner.Parse(string(parseKind), stdout, code).Verdict, report)
 	if err := os.WriteFile(filepath.Join(dir, imageStageJudged), []byte(kind+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +142,15 @@ func TestImageStageNoDevice(t *testing.T) {
 // device can neither pass nor fail hardware. Every key the runner prints is a
 // measurand here unless pkg/contract registers it as Evidence, and so is any
 // key the run printed that its sources do not name (a key assembled at
-// runtime). Keys are compared by the name pkg/runner stores them under.
-func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry conformance) []string {
+// runtime). Keys are compared by the name pkg/runner stores them under, and
+// the output is parsed as the TestKind the directory implements: the operator
+// parses gemm-sweep-rocm's stdout as gemm-sweep, with gemm-sweep's aliases and
+// skip markers, so judging it under the directory name would judge a parse
+// that never happens.
+func judgeImageStage(t *testing.T, dir, stdout, stderr string, code int, entry conformance) []string {
 	t.Helper()
+	tk, _ := kindForDir(dir)
+	kind := string(tk)
 	var problems []string
 	want := runner.VerdictError
 	switch code {
@@ -158,9 +165,9 @@ func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry 
 			"stopped before the no-device decision and proves nothing about it")
 	}
 
-	printed, err := ekPrintedKeys(kind)
+	printed, err := ekPrintedKeys(dir)
 	if err != nil {
-		t.Fatalf("reading runners/%s's printed keys: %v", kind, err)
+		t.Fatalf("reading runners/%s's printed keys: %v", dir, err)
 	}
 	res := runner.Parse(kind, stdout, code)
 	seen := map[string]bool{}
@@ -185,6 +192,93 @@ func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry 
 	stage := entry
 	stage.measurands = measurands
 	return append(problems, judge(kind, stdout, code, stage, execCase{id: caseNoDevice, want: want})...)
+}
+
+// requiredEnvRefusal matches a string literal in which a runner refuses to
+// start because a variable is missing: "GDS_PATH is unset: ...",
+// "BURNIN_VARIANT_PRECISION is not set. ...". That is the shape every such
+// refusal in runners/ takes; a comment does not start with a quote.
+var requiredEnvRefusal = regexp.MustCompile(`"([A-Z][A-Z0-9_]*) is (?:unset|not set)\b`)
+
+// TestImageStageEnvCoversRequiredVariables keeps conformance-stage's
+// stage_env table honest. A runner that refuses to start without a variable
+// exits Error on that refusal before it looks for a device; run with no
+// environment, the image stage would judge a configuration error and prove
+// nothing about "no device". So every variable a stage runner's own sources
+// refuse to run without must be in the table, and every entry in the table
+// must name a stage runner and a variable its sources read.
+func TestImageStageEnvCoversRequiredVariables(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not available to run conformance-stage")
+	}
+	stageEnv := func(dir string) map[string]string {
+		out, err := exec.Command("bash", imageStageScript, "env", dir).Output() //nolint:gosec // our own script
+		if err != nil {
+			t.Fatalf("conformance-stage env %s: %v", dir, err)
+		}
+		env := map[string]string{}
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if line == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok || k == "" || v == "" {
+				t.Fatalf("conformance-stage env %s printed %q, want KEY=VALUE", dir, line)
+			}
+			env[k] = v
+		}
+		return env
+	}
+	sources := func(dir string) string {
+		var b strings.Builder
+		for _, pat := range []string{"*.cc", "*.cu", "*.cuh", "*.h", "*.hpp", "*.cpp", "*.hip"} {
+			files, err := filepath.Glob(filepath.Join(dir, pat))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range files {
+				if strings.HasSuffix(f, "_test.cc") || strings.HasSuffix(f, "_test.cu") {
+					continue
+				}
+				body, err := os.ReadFile(f) //nolint:gosec // a path under runners/
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.Write(body)
+				b.WriteByte('\n')
+			}
+		}
+		return b.String()
+	}
+
+	required := 0
+	for _, dir := range runnerDirs(t) {
+		env := stageEnv(dir)
+		if !gpuImageRunner(t, dir) {
+			if len(env) > 0 {
+				t.Errorf("conformance-stage's stage_env has an entry for runners/%s, which the image stage does not run", dir)
+			}
+			continue
+		}
+		src := sources(dir)
+		for _, m := range requiredEnvRefusal.FindAllStringSubmatch(src, -1) {
+			required++
+			if _, ok := env[m[1]]; !ok {
+				t.Errorf("runners/%s refuses to start without %s, but conformance-stage's stage_env does not "+
+					"supply it: the image stage would judge that refusal, not the no-device path. Add the "+
+					"value the runner's sample uses", dir, m[1])
+			}
+		}
+		for k := range env {
+			if !strings.Contains(src, `"`+k+`"`) {
+				t.Errorf("conformance-stage's stage_env gives runners/%s %s, which its sources never read", dir, k)
+			}
+		}
+	}
+	if required == 0 {
+		t.Fatal("found no required-variable refusal in any image-stage runner; the pattern no longer matches " +
+			"how runners refuse, so this test checks nothing")
+	}
 }
 
 // TestImageStageCoversEveryGPURunner holds the three ends together: the

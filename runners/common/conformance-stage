@@ -22,9 +22,13 @@
 #       logic is C++ and only the image can run it), 1 if not, >1 on error.
 #       runners/imagestage_test.go checks this agrees with the matrix.
 #
+#   conformance-stage env <runner>
+#       prints the KEY=VALUE lines the run injects for <runner> (see stage_env),
+#       one per line, nothing for a runner that needs none.
+#
 #   conformance-stage run <runner> <image> <outdir>
-#       runs <image> with no GPU, no network and no injected environment, and
-#       writes <outdir>/{runner,exit,stdout,stderr}. Exits non-zero when the
+#       runs <image> with no GPU, no network and only stage_env's environment,
+#       and writes <outdir>/{runner,exit,stdout,stderr}. Exits non-zero when the
 #       container could not be run at all — no docker, no such image, a
 #       timeout — because a stage that cannot run is a failure, never a skip.
 
@@ -35,6 +39,24 @@ set -euo pipefail
 TIMEOUT_SECONDS=300
 
 die() { echo "conformance-stage: $*" >&2; exit 2; }
+
+# stage_env <runner>: the MINIMUM environment a runner needs before it looks for
+# a device. A runner that refuses to start without a required variable exits
+# Error on that refusal, before the no-device decision, and the stage would
+# judge a configuration error instead of the no-device path. Each value is the
+# one the runner's own sample uses; none of them names a device, so the run
+# still has nothing to find. runners/imagestage_test.go
+# (TestImageStageEnvCoversRequiredVariables) fails when a runner's sources
+# refuse a variable this table does not supply.
+stage_env() {
+	case "$1" in
+		# config/samples/mixed-fleet.yaml
+		gemm-sweep | gemm-sweep-rocm) echo "BURNIN_VARIANT_PRECISION=bf16" ;;
+		# config/samples/gpudirect-storage.yaml; only statvfs-ed after the
+		# device check, so it need not exist.
+		gpudirect-storage) echo "GDS_PATH=/mnt/nvme-scratch" ;;
+	esac
+}
 
 applies() {
 	local dir=$1
@@ -65,15 +87,21 @@ run() {
 
 	local name="conformance-stage-$$"
 	local code=0
-	# No --gpus, no --device, no host environment: the runtime sees no device
-	# because there is none. --network none because a no-device run has no
-	# reason to reach anything, and one that tries is a finding in its stderr.
+	local kv
+	local envargs=()
+	while IFS= read -r kv; do
+		[ -n "$kv" ] && envargs+=(-e "$kv")
+	done < <(stage_env "$runner")
+	# No --gpus, no --device, no host environment, only stage_env's: the
+	# runtime sees no device because there is none. --network none because a
+	# no-device run has no reason to reach anything, and one that tries is a
+	# finding in its stderr.
 	timeout --signal=KILL "$TIMEOUT_SECONDS" \
-		docker run --name "$name" --network none --pull never "$image" \
+		docker run --name "$name" --network none --pull never ${envargs[@]+"${envargs[@]}"} "$image" \
 		>"$out/stdout" 2>"$out/stderr" || code=$?
 	docker rm -f "$name" >/dev/null 2>&1 || true
 
-	echo "== $runner: exit $code"
+	echo "== $runner: exit $code (env: ${envargs[*]:-none})"
 	echo "-- stdout"; cat "$out/stdout"
 	echo "-- stderr (head)"; head -c 4000 "$out/stderr"; echo
 
@@ -91,9 +119,12 @@ case "${1:-}" in
 	applies)
 		[ $# -eq 2 ] || die "usage: $0 applies <runners/DIR>"
 		applies "$2" ;;
+	env)
+		[ $# -eq 2 ] || die "usage: $0 env <runner>"
+		stage_env "$2" ;;
 	run)
 		[ $# -eq 4 ] || die "usage: $0 run <runner> <image> <outdir>"
 		run "$2" "$3" "$4" ;;
 	*)
-		die "usage: $0 applies <runners/DIR> | run <runner> <image> <outdir>" ;;
+		die "usage: $0 applies <runners/DIR> | env <runner> | run <runner> <image> <outdir>" ;;
 esac
