@@ -340,8 +340,8 @@ They are used three ways:
   runs on the rest, and judges the domain without them. Membership is listed
   uncached. Node and Pair scope may take part of a domain.
 
-A scope this operator version does not recognise (the enum is open at the API
-level) is recorded as a terminal `Error` for that test, never skipped: a
+A scope this operator version does not recognise (possible when the CRDs are
+newer than the operator) is recorded as a terminal `Error` for that test, never skipped: a
 required acceptance test the operator cannot run must never let hardware pass by
 omission.
 
@@ -1064,7 +1064,7 @@ does not.
 
 | Condition | Set when | What it tells you |
 |---|---|---|
-| `Admitted` | always, at start | `TargetsAvailable` (free), `AdmittedByForce` (contended, admitted anyway — results are not comparable to results measured alone), or `TargetsBusy` on a refusal, naming the run that holds the node |
+| `Admitted` | always, at start | `TargetsAvailable` (free), `AdmittedByForce` (contended, admitted anyway — results are not comparable to results measured alone), `TargetsBusy` on a refusal, naming the run that holds the node, or `Queued` and the other refusal reasons under [Admit](#2-admit) |
 | `PlanExpanded` | only when variants expanded something | how many executions the plan holds, and the node-execution count |
 | `ThresholdsSound` | always, at start, against the **pinned** plan | `Reviewed` when the linter found nothing to say; `UnsoundThresholds` with the offending gates named. **Advisory** — it never changes the phase |
 
@@ -1275,9 +1275,10 @@ rather than an invented one:
 | *periodic* | recurring | `periodic-reverification.yaml` already covers this class (a `BurnInSchedule` with `concurrencyPolicy: Forbid`); no separate `profile-periodic.yaml` duplicates it |
 
 Every file names, in its own header, which of the OTHER sample files it
-reuses tests from by `testRef` and must be applied alongside it —
-`config/samples/*.yaml` is meant to be applied as a whole, not
-file-by-file.
+reuses tests from by `testRef` and must be applied alongside it. Apply
+those files one at a time, after reading each one's `target`; never
+`kubectl apply -f config/samples/` as a whole (see the
+[README](../README.md#quick-start)).
 
 **Which kinds are shipped, in tree, or missing an image is NOT restated
 here.** `docs/vendors/nvidia.md`'s own coverage table said the opposite of

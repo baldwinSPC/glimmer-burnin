@@ -36,6 +36,13 @@ manifests: ## Generate CRDs + RBAC.
 docs: ## Regenerate docs/reference (CRD, metric and runner reference) from the code.
 	go run ./hack/refdocs
 
+DOCS_PYTHON ?= python3
+.PHONY: docs-site
+docs-site: ## Build the documentation site into site/ (MkDocs, strict: a broken link fails).
+	test -x .venv-docs/bin/mkdocs || { $(DOCS_PYTHON) -m venv .venv-docs && \
+		.venv-docs/bin/pip install --require-hashes -r docs/requirements.txt; }
+	.venv-docs/bin/mkdocs build --strict
+
 .PHONY: fmt
 fmt:
 	gofmt -w .

@@ -191,6 +191,7 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | check | severity |
 |---|---|
 | metric name fails the contract grammar (`contract.ValidateMetricName`) — the parser drops such a metric, so the gate can never be satisfied | `Malformed` |
+| a `fromBaseline` threshold that was never resolved to a value | `Malformed` |
 | threshold value does not parse as `float64` | `Malformed` |
 | threshold value is `NaN` or `±Inf` — it expresses no bound, and `NaN` turns `NotEqual` into a gate that always passes | `Malformed` |
 | comparison is not one of the four (an unrecognised comparison fails closed) | `Malformed` |
@@ -198,9 +199,11 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | `Equal`/`NotEqual` against a value that is not a whole number | `Unsound` |
 | the metric is registered with `ThresholdUse: Evidence` | `Unsound` |
 | the metric is **unregistered** and the test's kind is one this project ships | `Unsound` |
+| the test's kind no longer reports the metric under that name (it was renamed for the kind) | `Unsound` |
+| a metric that is `n/a` on every single-device node, gated `Required` | `Unsound` |
 | `provenance: predicted` on `Equal`/`NotEqual`, or a provenance value that is not recognised | `Unsound` |
 
-The last row is asked only where the answer is knowable. `pkg/contract`'s
+The unregistered-name row is asked only where the answer is knowable. `pkg/contract`'s
 registry is an **open world** on purpose — an unregistered lowerCamelCase name is
 legal, which is what lets a third-party runner report a new measurement without a
 release of this project — so for `KindCustom`, and for any kind this project does
@@ -231,7 +234,8 @@ itself, so they apply on day one to any part with nothing measured first:
 | `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `fabric-soak` | `railBandwidthSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `p2p-link-soak` | `p2pLinkBandwidthSpreadPct <= 10`, `p2pLinkWindowSpreadPct <= 10` | `RequiredIfMeasurable` |
-| `memory-stress` | `memoryErrors == 0` | `Required` |
+| `memory-stress` | `memoryErrors == 0`, `miscompares == 0`, `memoryAvailableCoveredPct >= 50` | `Required` |
+| `memory-stress` | `memoryNodeMinCoveredPct >= 50`, `dimmUncorrectedDelta == 0` | `RequiredIfMeasurable` |
 | `host-health` | `xidEvents == 0` | `Required` |
 | `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
 | `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
@@ -459,7 +463,7 @@ read first.
 
 `Kind` is the finer-grained route — `Unsatisfied`, `NotReported`, `NonNumeric`,
 `NonFinite`, `Contradictory`, `UnmeasurableRequired`, `ThresholdValueNonNumeric`,
-`ThresholdValueNonFinite` — and maps onto `Cause` in exactly one place, so the
+`ThresholdValueNonFinite`, and `FleetOutlier` for a `spec.fleetGates` bound — and maps onto `Cause` in exactly one place, so the
 two can never disagree. An unrecognised kind answers `Evidence`: the conservative
 reading is that nothing was established, never that the hardware is at fault.
 

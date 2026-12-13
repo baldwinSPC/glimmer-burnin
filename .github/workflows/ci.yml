@@ -218,6 +218,25 @@ jobs:
             exit 1
           fi
 
+  # ── docs: the documentation site builds, strict ───────────────────────────────
+  #
+  # Blocking. `strict: true` in mkdocs.yml turns every warning into a failure: a
+  # relative link whose target is gone (hack/docsite/hooks.py resolves each one
+  # against the repository), a #fragment no heading has, a page under docs/ the
+  # nav omits. The same build is what .github/workflows/docs.yml deploys from
+  # main, so a PR that passes here is a site that can be published.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install the pinned build tools (every package hash-checked)
+        run: python -m pip install --require-hashes --no-deps -r docs/requirements.txt
+      - name: Build the site (strict)
+        run: mkdocs build --strict
+
   # ── supply chain: licences, vulnerabilities, lint ─────────────────────────────
   #
   # BLOCKING, all three, like everything else in this file. #177 filed these as a
