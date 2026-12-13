@@ -34,8 +34,8 @@ including nodes with no GPU, no RDMA, and no vendor stack:
 |---|---|---|
 | `memory-stress` | host DIMM stress (stressapptest) | shipped |
 | `ib-write-bw` | RDMA write bandwidth over verbs | shipped |
-| `tcp-baseline` | plain TCP throughput and retransmits | in tree |
-| `disk-io` | storage throughput and latency, direct I/O | in tree |
+| `tcp-baseline` | plain TCP throughput and retransmits | shipped |
+| `disk-io` | storage throughput and latency, direct I/O | shipped |
 
 These are the natural first tests in any profile, and on a fleet whose
 accelerator vendor has no runner yet they may be the *only* tests — which is

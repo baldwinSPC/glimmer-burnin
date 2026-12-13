@@ -70,6 +70,7 @@ Each page has the same five sections, in the same order, and a test
 - **Read-only first.** The first pass issues Redfish `GET`s only, and no
   `PATCH`, reset, firmware update or policy change, so the delivered state is
   what gets recorded.
-- **A skip is a result.** A runner with no device code for a part reports a
-  skip with its reason. Record which kinds skipped and why; a skip is not a
-  pass, and it is not a fault in the part.
+- **A skip is a result.** A kind that does not apply to a part reports a skip
+  with its reason; a runner with no device code for a part reports an Error
+  (hardware unjudged) naming the rebuild. Record which kinds skipped or
+  errored and why; neither is a pass, and neither is a fault in the part.

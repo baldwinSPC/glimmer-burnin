@@ -62,3 +62,17 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
+    ignore:
+      # A new Ubuntu major changes the runner base distro: a hardware
+      # verification, not a routine bump. Patch updates still come through.
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "library/ubuntu"
+        update-types: ["version-update:semver-major"]
+      # A Go major or minor cannot land as a FROM-line bump alone: go.mod, every
+      # runner GO_IMAGE, the docs and the lint GOTOOLCHAIN must move together,
+      # by hand, in one change. Patch updates still come through.
+      - dependency-name: "golang"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"

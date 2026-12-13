@@ -37,7 +37,8 @@ make docker-build IMG=...   # multi-arch (arm64 + amd64)
 ## PRs
 
 Small, focused PRs. Include tests. CI must be green (build, vet, test, the
-standalone-import guard, and CRD-drift check).
+standalone-import guard, and CRD-drift check). Every change lands by PR,
+including the maintainer's; see [GOVERNANCE.md](GOVERNANCE.md).
 
 ---
 
@@ -124,7 +125,8 @@ decides whether a verdict can condemn a node.
 
 ## Design proposals
 
-Significant design changes go in a GEP, in this project's private
-design-tracking repository under `docs/geps/`, not a design document here. This
-project's own design is GEP-0178. Implementation issues are filed **here**,
-where the code lands.
+Significant design changes go in a numbered proposal in
+[`docs/design/`](docs/design/README.md), starting from
+[`0000-template.md`](docs/design/0000-template.md). The process is in
+[GOVERNANCE.md](GOVERNANCE.md#design-proposals). Implementation issues are filed
+**here**, where the code lands.

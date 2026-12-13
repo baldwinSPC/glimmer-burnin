@@ -346,7 +346,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |
 | #708 | message-size and precision sweeps | B3.10, R3.4, G3.6 | validates |
 | #717 | run-scoped fault watcher | R3.3, M3.4 (`spec.faultWatch`, #884) | validates |
-| #721 | cpu-bench on a high-core-count part | R3.6 (`cpu-bench` per-core, NUMA and channels) | validates the x86 vendor the node has; the other x86 vendor stays open |
+| #721 | cpu-bench on a high-core-count part | R3.6 | validates the per-core and per-channel figures (`fmaCoreSpreadPct`, `runners/cpu-bench/memory_population.h`) on the x86 host |
 | #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 | validates |
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
@@ -356,7 +356,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #943 | thermal and power cycling soak | R3.8 (`soak.thermalCycle`, operator only) | validates load and idle cycling; the power-cycle option needs a BMC and `node-cycle` |
 | #944 | GPUDirect Storage soak | R3.11 (`gpudirect-storage`) | validates only on a host with GDS installed; without it the run Errors naming why |
 | #948 | fabric error and congestion counters per window | B3.9, B3.11, G3.6, M3.11 | validates: `fabric-soak` files the per-window series; the pinned `ib-write-bw` predates the counters, so build it from source |
-| #949 | one node telemetry sampler for every soak | every `burnin run` step | validates on bare metal; the operator does not publish the `node*` metrics yet |
+| #949 | one node telemetry sampler for every soak | every `burnin run` step | validates on bare metal; in a cluster the `node*` metrics need the node agent (`spec.nodeAgent`) |
 | #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; the Grace sensors need a `cpu-bench` run on a GB300 tray, which no step has yet |
 | #952 | NVIDIA ECC and row remap around every runner, full-HBM soak | R3.3, B3.4, G3.3 | validates with the runners built from source; `config/samples/nvidia-memory-coverage.yaml` gates it |
 | #953 | ROCm RAS deltas per block around every runner | M3, M4 | validates: every `-rocm` runner reports per-block RAS deltas and fails on a rising uncorrectable count |
@@ -366,7 +366,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 
 Of the 57 labelled tickets, 45 have a validating step on these five
 platforms. Seven have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692 needs self-hosted runners. Five more, #656, #675, #679, #954 and #955, get **captures
+hardware not on the list; #692 needs self-hosted CI runners. Five more, #656, #675, #679, #954 and #955, get **captures
 only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts

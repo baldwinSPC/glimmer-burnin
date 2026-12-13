@@ -21,9 +21,13 @@ Applying the CRDs yourself is therefore part of every upgrade, however you
 install the operator, and it comes first: a CRD that accepts more is harmless
 to the operator you are still running.
 
-All six CRDs serve one version, `v1alpha1`, in every release to date, so there is
-no conversion and no stored-version migration. Within `v1alpha1` fields are
-added between releases (see the changelog).
+Every release to date ships six CRDs serving one version, `v1alpha1`, so there
+is no conversion and no stored-version migration. Within `v1alpha1` fields are
+added between releases (see the changelog). The CRDs in this tree add four more
+kinds (`BurnInResult`, `BurnInBaseline`, `BurnInFacilityCeiling` and
+`BurnInPolicy`) and serve `v1beta1` beside `v1alpha1`, which stays the storage
+version, so there is still no migration; see
+[api-versioning.md](api-versioning.md).
 
 ## Procedure
 
@@ -36,6 +40,10 @@ anything:
 kubectl get burninruns,burnintests,burninprofiles,burninschedules,burninsinks,nodefingerprints \
   --all-namespaces -o yaml > burnin-backup.yaml
 ```
+
+On a cluster that already has them, add `burninresults` (the settled detail
+of each run), `burninbaselines`, `burninfacilityceilings` and `burninpolicies`
+to the list.
 
 ### 2. Check nothing is mid-flight (optional)
 
@@ -88,9 +96,11 @@ kubectl wait --for=condition=Established --timeout=60s \
 kubectl get crd burninruns.burnin.glimmer.ai -o jsonpath='{.spec.versions[*].name}{"\n"}'
 ```
 
-The second command should print `v1alpha1`. Every CRD in the group is named
-`<plural>.burnin.glimmer.ai`: `burninruns`, `burnintests`, `burninprofiles`,
-`burninschedules`, `burninsinks` and `nodefingerprints`.
+The second command should print `v1alpha1` (`v1alpha1 v1beta1` with the CRDs
+in this tree). Every CRD in the group is named `<plural>.burnin.glimmer.ai`:
+`burninruns`, `burnintests`, `burninprofiles`, `burninschedules`, `burninsinks`
+and `nodefingerprints`, plus `burninresults`, `burninbaselines`,
+`burninfacilityceilings` and `burninpolicies` in this tree.
 
 ### 5. Upgrade the operator
 

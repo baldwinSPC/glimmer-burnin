@@ -34,17 +34,22 @@ Three structural decisions follow:
 
 ## The objects (CRDs)
 
-Six kinds in `burnin.glimmer.ai/v1alpha1`. [`concepts.md`](../concepts.md) is the
+Ten kinds in `burnin.glimmer.ai`, served as `v1beta1` and as `v1alpha1` (the
+storage version) with identical schemas. [`concepts.md`](../concepts.md) is the
 reference.
 
 | Kind | Role |
 |---|---|
-| `BurnInTest` | One reusable test: a `kind`, a `scope` (`Node`, `Pair` or `Group`), a duration, thresholds, and optionally a runner image override. |
+| `BurnInTest` | One reusable test: a `kind`, a `scope` (`Node`, `Pair`, `Group` or `Rack`), a duration, thresholds, and optionally a runner image override. |
 | `BurnInProfile` | An ordered suite of tests, which are required unless said otherwise, plus failure policy and the sinks to deliver to. |
 | `BurnInRun` | One execution of a profile against a target. Its `status` carries every execution's metrics and the overall verdict. |
 | `BurnInSchedule` | Starts runs of a profile on a cron schedule, because acceptance on the day the hardware arrived proves nothing about today. |
 | `NodeFingerprint` | The captured identity of a node (accelerators, NICs) that a verdict is bound to, and the detector for drift between runs. |
-| `BurnInSink` | Where verdicts go: `Webhook`, `ConfigMap` or `Prometheus`. |
+| `BurnInSink` | Where verdicts go: `Webhook`, `ConfigMap`, `Prometheus`, `S3` or `OTLP`. |
+| `BurnInResult` | The per-node detail of one run, kept outside the run's status so a large run fits; never a reason to pass. |
+| `BurnInBaseline` | What one hardware model normally measures, read by a `fromBaseline` threshold when a plan is pinned. |
+| `BurnInFacilityCeiling` | A cluster-wide bound on concurrent burn-in load per power domain, across every run. |
+| `BurnInPolicy` | The cluster singleton (`default`) saying which namespaces may burn in which nodes, plus facility ceilings. |
 
 The scope decides what a verdict is *about*. A Node verdict is about a node. A
 **Pair** verdict (server pod on one node, client on another) is about the *link*,
@@ -59,15 +64,16 @@ on one end. A Pair costs two concurrency slots and a Group one per rank.
 | [run-lifecycle.md](run-lifecycle.md) | how a run proceeds; plan pinning |
 | [verdicts.md](verdicts.md) | the verdict model |
 | [runners-and-sinks.md](runners-and-sinks.md) | the runner contract; sinks |
-| [soaks.md](../soaks.md) | segmenting, combining metrics, capacity |
+| [soaks.md](soaks.md) | segmenting, combining metrics, capacity |
 
 ## Where each part lives
 
 | Concern | Code |
 |---|---|
-| Types and CRDs | `api/v1alpha1/` (`make generate manifests`) |
+| Types and CRDs | `api/v1alpha1/`, `api/v1beta1/` (`make generate manifests`) |
 | Reconcilers, cordon, pods, Pair and Group, soak folding | `internal/controller/` |
 | Verdict evaluation and the threshold linter | `pkg/verdict/` |
+| Attempt outcome, retry loop and the one-attempt Driver, shared by both dispatchers | `pkg/engine/` |
 | Metric registry, kinds, exit-code vocabulary | `pkg/contract/` |
 | Runner output parsing | `pkg/runner/` |
 | Which image runs which kind | `pkg/runnerimages/` |
@@ -77,9 +83,15 @@ on one end. A Pair costs two concurrency slots and a Group one per rank.
 
 There are two dispatchers over one brain: the in-cluster operator and the
 `burnin` CLI on a host that is not a cluster member. They share the image table,
-the parsers and the verdict code, so a node does not pass under one and fail
+the parsers, the attempt loop and the verdict code, so a node does not pass under one and fail
 under the other ([`bare-metal.md`](../bare-metal.md)).
 
+
+## Design proposals
+
+New design changes are proposed here as numbered files,
+`NNNN-short-name.md`, starting from [`0000-template.md`](0000-template.md). The
+process is in [GOVERNANCE.md](../../GOVERNANCE.md#design-proposals).
 
 ## Reading further
 

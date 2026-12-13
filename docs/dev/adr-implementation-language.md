@@ -1,6 +1,6 @@
 # Decision record: implementation language for new host-level components
 
-**Status:** Proposed — accepted when this PR merges.
+**Status:** Accepted.
 **Issue:** #698. **Evidence:** #697 (spike #900), #696 and #734 (spike #901).
 
 Where this lives: design records and spike write-ups for this project sit in

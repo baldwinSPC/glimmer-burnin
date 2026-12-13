@@ -89,6 +89,10 @@ every accelerator node in the fleet to run a bandwidth test. The reasoning is in
 | `BurnInSchedule` | Runs a profile against a target on a cron schedule. Acceptance at install time only proves the hardware was good on the day it arrived. |
 | `NodeFingerprint` | The captured hardware/network identity (GPUs, NICs/RDMA) a verdict is bound to — and the drift detector between runs. |
 | `BurnInSink` | Where results are exported. The **only** integration seam. |
+| `BurnInResult` | The per-node detail of a run's settled executions, written and owned by the operator. |
+| `BurnInBaseline` | What one hardware model normally measures; a threshold reads it through `fromBaseline`. |
+| `BurnInFacilityCeiling` | Cluster-scoped: how many nodes or watts of one power domain may be under load at once, across every run. |
+| `BurnInPolicy` | Cluster-scoped, optional, named `default`: which namespaces may burn in which nodes, and their ceilings. |
 
 ## Two runs never share a node
 
@@ -204,7 +208,8 @@ half the fleets it was written for:
 | **host (CPU)** | `linux/amd64`, `linux/arm64` | the image's manifest list |
 | **GPU** | `sm_80`, `sm_90`, `sm_100`, `sm_120`, `sm_121`, … | the runner's gencode build arg |
 
-The operator image and **every** runner image are built for `linux/amd64` and
+The operator image and every runner image except the ROCm (`-rocm`) ones and
+`xpu-diag`, which are `linux/amd64` only, are built for `linux/amd64` and
 `linux/arm64`. A node pulls only its own platform's layers, so one tag serves an
 x86 rack and a Grace rack alike.
 
@@ -214,7 +219,7 @@ The GPU axis is per runner and is documented in each runner's README:
 |---|---|
 | `clockprobe`, `thermal-soak`, `gpu-burn` | cubins for sm_80 / sm_90 / sm_100 / sm_120 / sm_121 + PTX — covers A100 through GB300 out of the box |
 | `memory-bw` | nvbandwidth's own arch list; copy-engine testcases launch no kernel, so the gencode does not affect any reported number |
-| `compute-smoke` | **CC 12.x kernel only** — the NVFP4 kernel is CUTLASS `arch::Sm120`. Defaults `sm_121a` on arm64, `sm_120a` on amd64. Never a `Fail`, and the two ways it declines are **not** the same: an H100/A100/L40S `Skip`s (exit 2 — no block-scaled FP4 on those parts at all), while a **B200/GB200/B300/GB300 is an `Error`** (exit 3, hardware **unjudged**) — those parts *do* have NVFP4, by the `tcgen05.mma` path this image does not implement, so the test applies and was not run. SM10x needs its own runner (#10) |
+| `compute-smoke` | **CC 12.x kernel only** — the NVFP4 kernel is CUTLASS `arch::Sm120`. Defaults `sm_121a` on arm64, `sm_120a` on amd64. Never a `Fail`, and the two ways it declines are **not** the same: an H100/A100/L40S `Skip`s (exit 2 — no block-scaled FP4 on those parts at all), while a **B200/GB200/B300/GB300 is an `Error`** (exit 3, hardware **unjudged**) — those parts *do* have NVFP4, by the `tcgen05.mma` path this image does not implement, so the test applies and was not run. SM10x has its own runner, `compute-smoke-sm10x`, published unpinned (#10) |
 | `nccl` | **one gencode, and you may need to change it.** Defaults `sm_121` on arm64, `sm_90` on amd64; a B200 or L40S fleet must rebuild with `--build-arg NCCL_GENCODE=…` |
 | `ib-write-bw`, `gpudirect-rdma`, `memory-stress`, `host-health`, `dcgm-diag` | no gencode — nothing to choose |
 
@@ -235,6 +240,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/reference/`](docs/reference/README.md) | generated from the code: every CRD field at both versions, every registered metric, and every runner |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
+| [`docs/importing-run-summaries.md`](docs/importing-run-summaries.md) | for another system reading results: validate against the JSON Schema, not the Go packages |
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
@@ -535,4 +541,4 @@ ordered checklist, and which guard test catches each mistake.
 
 ## License
 
-[Apache-2.0](./LICENSE). See [NOTICE](./NOTICE). Contributions: [CONTRIBUTING.md](./CONTRIBUTING.md).
+[Apache-2.0](./LICENSE). See [NOTICE](./NOTICE). Contributions: [CONTRIBUTING.md](./CONTRIBUTING.md). How decisions are made: [GOVERNANCE.md](./GOVERNANCE.md).

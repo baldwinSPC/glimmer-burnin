@@ -8,7 +8,8 @@ Part of the [design overview](README.md).
 
 1. **Resolve** the profile, its tests and the target nodes.
 2. **Admit.** A run whose targets overlap an active run is refused (`TargetsBusy`)
-   unless `spec.force` says otherwise. Nothing is queued.
+   unless `spec.force` says otherwise, or waits `Pending` for them when
+   `spec.admission` is `Queue`.
 3. **Plan and lint.** Variants expand into cells, scope and topology are checked,
    and thresholds are linted. A malformed gate refuses the run before any node
    is touched.

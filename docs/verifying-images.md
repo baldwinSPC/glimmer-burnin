@@ -87,13 +87,15 @@ a signature over a mutable *pointer*: it would still verify after the tag moved,
 which is exactly the situation a signature exists to detect. The signature covers
 the content a node actually pulls.
 
-For a runner image there are **three** signatures:
+For a runner image there is one signature on the manifest list and one on each
+platform child: **three** for a two-platform runner, two for an amd64-only one
+(the ROCm runners and `rvs-diag`):
 
 | | |
 |---|---|
 | the manifest list | what a node's readiness gate references |
 | `linux/amd64` child | separately pullable by digest |
-| `linux/arm64` child | separately pullable by digest |
+| `linux/arm64` child | separately pullable by digest (two-platform runners only) |
 
 A mirror, a registry proxy, or anything that resolves a platform before pulling
 will reference a child directly, and a signature on the list alone says nothing
@@ -243,11 +245,11 @@ That dispatch publishes every runner except `xpu-diag`, which stays unpublished
 | `tcp-baseline` | `v0.1.2` | yes | `<version>-unverified` |
 | `disk-io` | `v0.1.2` | yes | `<version>-unverified` |
 | `gemm-sweep` | `v0.7.0` | yes | `<version>-unverified` |
-| `clockprobe-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
-| `compute-smoke-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
-| `memory-bw-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
-| `gpu-burn-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
-| `thermal-soak-rocm` | `v0.1.0` (gfx1151) | no; name it | `<version>-unverified` |
+| `clockprobe-rocm` | `v0.1.0` (gfx1151) | on an `amd` node | `<version>-unverified` |
+| `compute-smoke-rocm` | `v0.1.0` (gfx1151) | on an `amd` node | `<version>-unverified` |
+| `memory-bw-rocm` | `v0.1.0` (gfx1151) | on an `amd` node | `<version>-unverified` |
+| `gpu-burn-rocm` | `v0.1.0` (gfx1151) | on an `amd` node | `<version>-unverified` |
+| `thermal-soak-rocm` | `v0.1.0` (gfx1151) | on an `amd` node | `<version>-unverified` |
 | `nccl-rocm` | none | no | `<version>-unverified` |
 | `cpu-bench` | none published | no | `<version>-unverified` |
 | `memory-retention` | none | no | `<version>-unverified` |
@@ -255,6 +257,11 @@ That dispatch publishes every runner except `xpu-diag`, which stays unpublished
 | `fingerprint-probe` | none | no | `<version>-unverified` |
 | `fabric-soak` | none | no | `<version>-unverified` |
 | `xpu-diag` | none | no | not published |
+
+A ROCm default is chosen only for a node whose fingerprint declares vendor
+`amd` (`vendorDefaults` in `pkg/runnerimages/images.go`); elsewhere name it.
+Runners with a directory under `runners/` but no row here have no
+hardware-verified tag and no default (`WithoutDefault` in the same file).
 
 Several verified pins are older than their runner's current source
 (`go run ./hack/checkpins` lists them). The unverified tag of such a runner is

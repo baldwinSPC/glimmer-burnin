@@ -163,6 +163,7 @@ the rule that is wrong in a way nothing else catches is LIFETIME versus WINDOWED
 | `Last` | a **lifetime** aggregate since reset — `eccUncorrectedLifetime`, `remappedRows` from NVML. A delta and a lifetime total of the same counter are two names, never one (#628). Summing these multiplies them by the number of windows, so a node with four remapped rows reads as twelve after a three-segment soak and is condemned for damage it does not have |
 | `Min` | a **floor**: the worst window describes the part. A soak holding 83% of rated clock for eleven hours and 40% for one is a part that dropped to 40% |
 | `Max` | a **ceiling**, for the same reason inverted |
+| `Attribution` | the identity of the device behind the kind's attributed figure, carried from the same window whose reading the aggregate kept |
 
 **`ThresholdUse: Evidence` for anything whose value is a LABEL.** A threshold is
 compared as a `float64`, so a gate on `true|false|unknown`, or on a word, or on
@@ -232,9 +233,12 @@ are in [multi-device.md](multi-device.md).
 
 ## 4. The environment the operator injects
 
-Every scope gets `BURNIN_DURATION_SECONDS`, `BURNIN_ATTEMPT` and (when the test
-declares limits) `BURNIN_RESOURCE_LIMITS`, plus `BURNIN_VARIANT_<AXIS>` for each
-variant axis.
+Every scope gets `BURNIN_DURATION_SECONDS`, `BURNIN_ATTEMPT`,
+`BURNIN_RUN_NODE_COUNT`, (when the test declares limits)
+`BURNIN_RESOURCE_LIMITS` and (when the node's accelerator count is known)
+`BURNIN_EXPECTED_ACCELERATORS`, plus `BURNIN_VARIANT_<AXIS>` for each variant
+axis. A profile that sets one of the operator's own names in
+`spec.runner.env` is refused at run start (`pkg/contract.ReservedEnv`).
 
 **Pair** additionally:
 
@@ -298,8 +302,10 @@ rendezvous" is true whatever is in the box.
 ## 5. Host access
 
 `spec.runner.hostPaths` is the **only** way a runner pod reaches the node's
-filesystem. A test that declares nothing gets a pod with no volumes at all —
-there is no default `/dev`, no convenience `/sys`, nothing.
+filesystem, except that with `spec.nodeAgent` set the operator mounts the node
+agent's socket into a `host-health` pod itself. Otherwise a test that declares
+nothing gets no hostPath volume at all — there is no default `/dev`, no
+convenience `/sys`, nothing.
 
 `readOnly` **defaults to true** and is a pointer, so "unset" is distinguishable
 from "false": a privilege grant's default has to fall towards the harmless form.
@@ -411,7 +417,7 @@ warning. A header a C++ source includes must be in the Dockerfile's `COPY`.
 
 | file | what |
 |---|---|
-| `api/v1alpha1/burnintest_types.go` | the `Kind*` constant, **and add it to `BuiltInKinds`** — otherwise `ValidateThresholdsForKind` silently stops applying to it |
+| `pkg/contract/vocabulary.go` | the `Kind*` constant, **and add it to `BuiltInKinds`** — otherwise `ValidateThresholdsForKind` silently stops applying to it |
 | `pkg/contract/metrics.go` | every metric, with `Aggregation` and `ThresholdUse` |
 | `pkg/runner/parse.go` | the alias entry, if needed |
 | `pkg/runnerimages/images.go` | the default image, **once a tag exists**. A kind with no runner source deliberately has none, so it fails fast at plan time asking for an explicit `spec.runner.image` instead of pull-failing per node |
@@ -470,12 +476,12 @@ that sentence applied to a specific place where it was once got wrong.
 
 Every Go runner carries `zz_runnerlib.go`, stamped byte-identical from
 `hack/runnerlib/runnerlib.go.src` — `logf`, `metric` (sanitizing), `envInt`,
-`envOr`, `sanitize`. The image build is a throwaway module and cannot import a
+`envOr`, `sanitize`/`flatten` and the value-cap helpers behind them. The image build is a throwaway module and cannot import a
 repository package, so this is how helpers are shared. For a new Go runner:
 
 ```sh
 go run ./hack/runnerlib
 ```
 
-and do not declare any of those five locally — `runners/runnerlib_test.go`
+and do not declare any of them locally — `runners/runnerlib_test.go`
 fails CI on a missing or drifted stamp and on a local re-declaration alike.
