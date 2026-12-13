@@ -431,8 +431,9 @@ func buildSoakHarness(t *testing.T, cxx string, r soakRunner) string {
 
 var (
 	// kernel<<<grid, block[, shm[, stream]]>>>(  — the configuration never
-	// holds a ';', and may span lines.
-	launchSyntax = regexp.MustCompile(`(?s)\b[A-Za-z_][A-Za-z0-9_]*\s*<<<[^;]*?>>>\s*\(`)
+	// holds a ';', and may span lines. The kernel may be a template
+	// instantiation: kernel<T><<<...>>>(.
+	launchSyntax = regexp.MustCompile(`(?s)\b[A-Za-z_][A-Za-z0-9_]*(?:\s*<[^<>;]*>)?\s*<<<[^;]*?>>>\s*\(`)
 	// asm volatile("...;" : ...);  — a ';' may sit inside the string.
 	inlinePTX = regexp.MustCompile(`\basm\s+volatile\s*\((?:[^;"]|"[^"]*")*\)\s*;`)
 )
@@ -450,14 +451,16 @@ func TestRewriteDeviceSyntax(t *testing.T) {
 	in := "fill<<<blocks, 256, 0, d->stream.get()>>>(a, n);\n" +
 		"sgemm<<<dim3(n / 64, n / 64),\n    dim3(16, 16), 0, s>>>(\n    a, b);\n" +
 		"asm volatile(\"mov.u64 %0, %%globaltimer;\" : \"=l\"(t));\n" +
-		"if (a < b && c >> 2) x = y;\n"
+		"if (a < b && c >> 2) x = y;\n" +
+		"verifyKernel<T><<<blocks, 256>>>(got, acc);\n"
 	out, n := rewriteDeviceSyntax(in)
 	want := "stubbedLaunch(a, n);\n" +
 		"stubbedLaunch(\n    a, b);\n" +
 		"/* inline PTX: not run on the host */\n" +
-		"if (a < b && c >> 2) x = y;\n"
-	if out != want || n != 3 {
-		t.Errorf("rewrote %d:\n%s\nwant 3:\n%s", n, out, want)
+		"if (a < b && c >> 2) x = y;\n" +
+		"stubbedLaunch(got, acc);\n"
+	if out != want || n != 4 {
+		t.Errorf("rewrote %d:\n%s\nwant 4:\n%s", n, out, want)
 	}
 }
 
