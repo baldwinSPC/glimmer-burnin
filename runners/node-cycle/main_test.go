@@ -499,3 +499,49 @@ func TestUnknownActionIsAnError(t *testing.T) {
 		t.Errorf("verdict %v", res.Verdict)
 	}
 }
+
+// A SIGTERM mid-window (main wires it to ctx) is an Error that prints no
+// measurand, and the link is set up again on the way out — including when it
+// lands in the LAST flap's retrain wait, where breaking the wait without a
+// retrain must not be counted as a link that failed to retrain (a Fail).
+func TestLinkFlapInterruptedMidWindowIsAnErrorWithNoMeasurand(t *testing.T) {
+	for name, tc := range map[string]struct{ count, cancelAt int }{
+		"during the first hold-down":     {count: 2, cancelAt: 1},
+		"during the last flap's retrain": {count: 1, cancelAt: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeLinks()
+			f.retrainPolls = -1 // never retrains, so the last flap is still waiting when the signal lands
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			cfg := flapCfg("enp1s0f1", tc.count)
+			sleeps := 0
+			inner := cfg.sleep
+			cfg.sleep = func(c context.Context, d time.Duration) {
+				sleeps++
+				if sleeps == tc.cancelAt {
+					cancel()
+				}
+				inner(c, d)
+			}
+			var out bytes.Buffer
+			code := runLinkFlap(ctx, cfg, f, &out)
+			if code != exitError {
+				t.Fatalf("exit %d, want 3:\n%s", code, out.String())
+			}
+			res := runner.Parse("node-cycle", out.String(), code)
+			if res.Verdict != runner.VerdictError {
+				t.Errorf("verdict %v, want Error", res.Verdict)
+			}
+			for _, k := range []string{"linkFlapsCompleted", "linkFlapFailures", "linkRetrainMaxS",
+				"linkRetrainMeanS", "linkErrorsDelta"} {
+				if strings.Contains(out.String(), k+"=") {
+					t.Errorf("printed %s on an interrupted window:\n%s", k, out.String())
+				}
+			}
+			if f.sets[len(f.sets)-1] != "up" {
+				t.Errorf("left the link %s", f.sets[len(f.sets)-1])
+			}
+		})
+	}
+}
