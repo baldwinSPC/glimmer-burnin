@@ -387,7 +387,7 @@ RUN set -eu; mkdir -p /out; \
       -o /out/hpl-mxp-rocm .
 
 # ── final: the binaries, Open MPI, and the collected ROCm runtime ────────────
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.10
 
 # libnuma and zlib are dependencies that come from the DISTRO rather than from
 # ROCm.  No ROCm apt repository is configured: see the collection step above.
