@@ -87,6 +87,12 @@ the parsers, the attempt loop and the verdict code, so a node does not pass unde
 under the other ([`bare-metal.md`](../bare-metal.md)).
 
 
+## Design proposals
+
+New design changes are proposed here as numbered files,
+`NNNN-short-name.md`, starting from [`0000-template.md`](0000-template.md). The
+process is in [GOVERNANCE.md](../../GOVERNANCE.md#design-proposals).
+
 ## Reading further
 
 - [`quickstart.md`](../quickstart.md): install on `kind` without a GPU, then one GPU node.

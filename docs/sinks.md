@@ -795,7 +795,9 @@ Reject on `version` and the `schemaVersion` major alone.
   at [`pkg/contract/schema/envelope.schema.json`](../pkg/contract/schema/envelope.schema.json).
   Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
   fails when the committed copy is stale. The schema does not set
-  `additionalProperties: false`, on purpose.
+  `additionalProperties: false`, on purpose. Systems that import envelopes
+  validate against it rather than importing Go packages
+  ([importing-run-summaries.md](importing-run-summaries.md)).
 - `schemaVersion` is `v1`, written as `"v<major>"`. Refuse an envelope whose
   major is greater than the one you understand, and one whose value you cannot
   parse; treat an absent value as `v1`. In Go, `contract.DecodeEnvelope` does
