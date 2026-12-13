@@ -255,8 +255,17 @@ inline cudaError_t cudaMemGetInfo(size_t *freeBytes, size_t *totalBytes) {
 inline cudaError_t cudaMalloc(void **p, size_t n) {
   *p = nullptr;
   if (cudaError_t e = cudashim::gate()) return e;
-  *p = std::calloc(1, n > 0 ? n : 1);
-  return *p != nullptr ? cudaSuccess : cudaErrorMemoryAllocation;
+  // Page-aligned, as a device allocation is at least: a runner that hands the
+  // pointer to an O_DIRECT transfer (gpudirect-storage through the stand-in
+  // libcufile) needs that alignment, and calloc's 16 bytes make a block
+  // filesystem answer EINVAL before the case's fault is reached.
+  const size_t bytes = n > 0 ? n : 1;
+  if (posix_memalign(p, 4096, bytes) != 0) {
+    *p = nullptr;
+    return cudaErrorMemoryAllocation;
+  }
+  std::memset(*p, 0, bytes);
+  return cudaSuccess;
 }
 template <class T> cudaError_t cudaMalloc(T **p, size_t n) { return cudaMalloc(reinterpret_cast<void **>(p), n); }
 inline cudaError_t cudaMallocManaged(void **p, size_t n, unsigned int = 1) { return cudaMalloc(p, n); }

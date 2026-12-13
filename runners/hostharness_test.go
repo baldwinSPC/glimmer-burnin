@@ -84,7 +84,8 @@ type hostCase struct {
 	id   caseID
 	name string
 	// env beyond the runner's; "{dir}" expands to the case's scratch
-	// directory, "{lib}" to the stand-in library directory.
+	// directory, "{lib}" to the stand-in library directory, "{odirect}" to a
+	// directory seen to take O_DIRECT I/O (hostharness_odirect_test.go).
 	env   map[string]string
 	setup func(t *testing.T, c *caseDirs)
 	// noNVML leaves the stand-in libnvidia-ml.so.1 off the loader path.
@@ -218,6 +219,12 @@ func runHostCase(t *testing.T, r hostRunner, bin, lib string, c hostCase) {
 	writeFile(t, filepath.Join(dirs.dir, "kmsg"), "")
 	if c.setup != nil {
 		c.setup(t, dirs)
+	}
+	if wantsODirect(r.env, c.env) {
+		if dirs.vars == nil {
+			dirs.vars = map[string]string{}
+		}
+		dirs.vars["odirect"] = oDirectScratch(t)
 	}
 	libDir := lib
 	if c.noNVML {
