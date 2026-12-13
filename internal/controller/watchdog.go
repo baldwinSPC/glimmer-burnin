@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
@@ -214,30 +214,18 @@ func interruptionCause(message string) string {
 	return ""
 }
 
+// An errored segment whose message names one is CHARGED by engine.Loop.Next:
+// counted always, and paid for from maxInterruptions while it lasts. A covered
+// interruption consumes neither a segment nor a retry, so the soak resumes at
+// the same index exactly as an error-retry would — the difference is which
+// budget paid.
+
 // maxInterruptions is the test's interruption budget; 0 means none.
 func maxInterruptions(spec *burninv1alpha1.BurnInTestSpec) int32 {
 	if spec.Soak == nil || spec.Soak.MaxInterruptions == nil || *spec.Soak.MaxInterruptions < 0 {
 		return 0
 	}
 	return *spec.Soak.MaxInterruptions
-}
-
-// chargeInterruption records an errored SEGMENT whose message names an
-// interruption, and reports whether the test's interruption budget covers it.
-//
-// It only counts; the decision to resume is completeAttempt's, which is the
-// one place a phase is decided. A covered interruption consumes neither a
-// segment nor a retry, so the soak resumes at the same index exactly as an
-// error-retry would — the difference is which budget paid.
-func chargeInterruption(t plannedTest, res *burninv1alpha1.TestResult, message string) bool {
-	if res.SegmentsRequired <= 0 || interruptionCause(message) == "" {
-		return false
-	}
-	c := continuityOf(res)
-	covered := c.Interruptions < maxInterruptions(&t.Spec)
-	c.Interruptions++
-	c.LastInterruption = message
-	return covered
 }
 
 // recordContinuity folds one finished attempt into its soak's load record:
@@ -253,27 +241,24 @@ func recordContinuity(res *burninv1alpha1.TestResult, a *burninv1alpha1.TestAtte
 		return
 	}
 	c := continuityOf(res)
+	load := engine.Load{Seconds: c.LoadSeconds, MaxGapSeconds: c.MaxLoadGapSeconds, DutyPct: c.LoadDutyPct}
 	if c.LastLoadEndedAt != nil {
-		if gap := secondsBetween(c.LastLoadEndedAt.Time, a.StartedAt.Time); gap > c.MaxLoadGapSeconds {
-			c.MaxLoadGapSeconds = gap
-		}
+		last := c.LastLoadEndedAt.Time
+		load.LastEndedAt = &last
 	}
 	ended := now
 	if a.FinishedAt != nil {
 		ended = *a.FinishedAt
 	}
-	c.LoadSeconds += secondsBetween(a.StartedAt.Time, ended.Time)
-	c.LastLoadEndedAt = &ended
-	soakStart := res.StartedAt
+	var soakStart *time.Time
 	if c.SoakStartedAt != nil {
-		soakStart = c.SoakStartedAt
+		soakStart = &c.SoakStartedAt.Time
+	} else if res.StartedAt != nil {
+		soakStart = &res.StartedAt.Time
 	}
-	if soakStart != nil {
-		if wall := ended.Sub(soakStart.Time).Seconds(); wall > 0 {
-			pct := math.Min(100, 100*float64(c.LoadSeconds)/wall)
-			c.LoadDutyPct = strconv.FormatFloat(pct, 'f', 1, 64)
-		}
-	}
+	load = load.Record(soakStart, a.StartedAt.Time, &ended.Time)
+	c.LoadSeconds, c.MaxLoadGapSeconds, c.LoadDutyPct = load.Seconds, load.MaxGapSeconds, load.DutyPct
+	c.LastLoadEndedAt = &ended
 }
 
 // Continuity metric names: the gateable figures this file publishes into a
@@ -305,12 +290,4 @@ func continuityOf(res *burninv1alpha1.TestResult) *burninv1alpha1.SoakContinuity
 		res.Continuity = &burninv1alpha1.SoakContinuity{}
 	}
 	return res.Continuity
-}
-
-// secondsBetween is whole seconds from a to b, never negative.
-func secondsBetween(a, b time.Time) int64 {
-	if d := int64(b.Sub(a) / time.Second); d > 0 {
-		return d
-	}
-	return 0
 }

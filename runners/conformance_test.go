@@ -53,6 +53,16 @@ var requiredCases = []caseID{
 	caseToolNotFound, caseFaultMidWindow, caseTruncatedOutput, caseTimeout, caseSIGTERM,
 }
 
+// caseUnusableRequest is not one of the required faults: it is a pod asked for
+// something the runner cannot do (a Group rendezvous handed to a Pair-only
+// image, a rendezvous it cannot parse). It is executed where it is the only
+// Error path a host without the hardware can reach, so that runner's Error
+// output is judged at all. The answer is always an Error, never a Skip (#118).
+const caseUnusableRequest caseID = "unusable request"
+
+// optionalCases may be executed or delegated but need not be accounted for.
+var optionalCases = []caseID{caseUnusableRequest}
+
 // needsDeviceSimulation is the gap text for a path that cannot be reached on
 // a host without the accelerator, fabric or fixture tree it reads. #771 is the
 // issue that builds those (fake NVML, fixture sysfs, stubbed kernels).
@@ -145,8 +155,16 @@ func TestEveryRequiredCaseIsAccountedFor(t *testing.T) {
 				t.Errorf("runners/%s: %q is both covered and excused (%s); pick one", dir, id, strings.Join(how, ", "))
 			}
 		}
+		// An optional case may be covered, never excused.
+		covered := map[caseID]bool{}
+		for id := range required {
+			covered[id] = true
+		}
+		for _, id := range optionalCases {
+			covered[id] = true
+		}
 		for id := range entry.delegated {
-			if !required[id] {
+			if !covered[id] {
 				t.Errorf("runners/%s: unknown case %q", dir, id)
 			}
 		}
@@ -158,7 +176,7 @@ func TestEveryRequiredCaseIsAccountedFor(t *testing.T) {
 			}
 		}
 		for _, c := range entry.exec {
-			if !required[c.id] {
+			if !covered[c.id] {
 				t.Errorf("runners/%s: exec case %q has unknown case id %q", dir, c.name, c.id)
 			}
 		}
@@ -237,6 +255,31 @@ func checkDelegation(t *testing.T, dir, ref string) error {
 		if !strings.Contains(string(src), needle) {
 			return fmt.Errorf("%s no longer contains %s", path, needle)
 		}
+	}
+
+	// A test of a package under internal/ covers a runner only through a
+	// stamped copy of the source it tests: a zz_*.go the runner holds whose
+	// header names that source. The stamp's own test fails when a copy drifts,
+	// so the header is enough here.
+	if rest, ok := strings.CutPrefix(filepath.ToSlash(path), "../internal/"); ok {
+		pkg, file, _ := strings.Cut(rest, "/")
+		if !strings.HasSuffix(file, "_test.go") {
+			return fmt.Errorf("cannot tell what source %s tests", path)
+		}
+		source := "internal/" + pkg + "/" + strings.TrimSuffix(file, "_test.go") + ".go"
+		stamped, _ := filepath.Glob(filepath.Join(dir, "zz_*.go"))
+		for _, s := range stamped {
+			b, err := os.ReadFile(s)
+			if err != nil {
+				return err
+			}
+			first, _, _ := strings.Cut(string(b), "\n")
+			if strings.HasPrefix(first, "// Code generated ") && strings.Contains(first, " from "+source+". ") {
+				return nil
+			}
+		}
+		return fmt.Errorf("delegates to %s, which tests %s — and runners/%s holds no stamped copy of it",
+			path, source, dir)
 	}
 
 	owner := strings.SplitN(filepath.ToSlash(path), "/", 2)[0]

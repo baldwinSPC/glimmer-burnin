@@ -25,9 +25,10 @@
 // sensors where there is no k10temp, coretemp or RAPL), and host machine checks
 // from the kernel log. See load_sensors.h and machine_check.h.
 //
-// Every figure is the MEDIAN of its samples. The kernels and sizing rules are
-// ported from an independent GB10 acceptance toolkit; this runner uses plain
-// threads rather than OpenMP so the image carries no GPL runtime.
+// Every figure is the MEDIAN of its samples. The kernel method and sizing rules
+// are ported from an independent GB10 acceptance toolkit (see NOTICE); the
+// kernels themselves are written here. This runner uses plain threads rather
+// than OpenMP so the image carries no GPL runtime.
 //
 // Contract (a runner may only declare what it positively established):
 //   exit 0  CPU_BENCH_PASS    everything measured
@@ -64,6 +65,7 @@
 #include "load_sensors.h"
 #include "machine_check.h"
 #include "memory_population.h"
+#include "stream_verdict.h"
 
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -261,6 +263,7 @@ std::vector<int> loadedCpus() {
 // ── STREAM ───────────────────────────────────────────────────────────────────
 struct StreamResult {
   std::vector<double> copy, scale, add, triad;
+  bool allocated = false; // false: nothing ran, so nothing was verified either
   bool verified = false;
   std::string why;
 };
@@ -277,6 +280,7 @@ StreamResult stream(const std::vector<int> &cpus, long long arrayBytes, double s
     std::free(a), std::free(b), std::free(c);
     return r;
   }
+  r.allocated = true;
   // STREAM's classic scalar is 3, which makes every value grow each
   // iteration: a run of more than a few hundred iterations overflows to
   // infinity and fails its own check. With s = sqrt(2) - 1 one full
@@ -689,6 +693,7 @@ int main() {
   std::printf("streamArrayBytes=%lld\n", arrayBytes);
   if (largestL3 <= 0) std::printf("streamArrayBasis=fallback\n");
   const long long avail = availableMemory();
+  std::string streamUnmeasured; // a per-node STREAM run that never executed
   if (!cpubench::headroomOK(avail, arrayBytes)) {
     std::fprintf(stderr, "cpu-bench: STREAM skipped: three %lld-byte arrays exceed three quarters of the %lld "
                          "bytes available; its metrics are omitted\n", arrayBytes, avail);
@@ -715,8 +720,10 @@ int main() {
       if (pop.ok && pop.channelsKnown && pop.channels > 0) std::printf("hostStreamPerChannelGBs=%.2f\n", triad / pop.channels);
       else std::printf("hostStreamPerChannelGBs=n/a\n");
     }
-    bool verified = r.verified;
-    std::string why = r.why;
+    // The flat run allocated (it returned above otherwise); each node's run is
+    // judged beside it by stream_verdict.h, so a node that could not allocate
+    // is unjudged rather than reported as memory returning wrong values.
+    std::vector<cpubench::StreamRun> runs = {{true, r.verified, r.why}};
     if (perNode) {
       // STREAM per node: first touch puts each node's arrays on that node, so
       // this is the node's local memory bandwidth, and it is verified like the
@@ -724,10 +731,7 @@ int main() {
       std::vector<double> perNodeTriad;
       for (const auto &n : nodes) {
         StreamResult nr = stream(n.cpus, arrayBytes, streamSlice);
-        if (!nr.verified && verified) {
-          verified = false;
-          why = "node " + std::to_string(n.id) + ": " + nr.why;
-        }
+        runs.push_back({nr.allocated, nr.verified, "node " + std::to_string(n.id) + ": " + nr.why});
         if (nr.triad.empty()) continue;
         const double g = cpubench::median(nr.triad);
         perNodeTriad.push_back(g);
@@ -741,10 +745,12 @@ int main() {
     } else {
       std::printf("hostStreamTriadNodeMinGBs=n/a\nhostStreamTriadNodeMaxGBs=n/a\nhostStreamTriadNodeSpreadPct=n/a\n");
     }
-    if (!verified) {
+    const cpubench::StreamJudgement judged = cpubench::judgeStream(runs);
+    if (judged.outcome == cpubench::StreamOutcome::WrongValues) {
       reportSensors();
-      return finish(1, "CPU_BENCH_FAIL", "STREAM produced wrong values: " + why);
+      return finish(1, "CPU_BENCH_FAIL", "STREAM produced wrong values: " + judged.why);
     }
+    if (judged.outcome == cpubench::StreamOutcome::Unmeasured) streamUnmeasured = judged.why;
   }
   reportSensors();
   if (mce.uncorrected > 0) {
@@ -752,6 +758,11 @@ int main() {
   }
   if (coreMismatches > 0) {
     return finish(1, "CPU_BENCH_FAIL", std::to_string(coreMismatches) + " core(s) returned a different FMA result than most cores for the same input; see stderr for which");
+  }
+  // After every finding about the part: an unmeasured node is unjudged, which
+  // a Fail found elsewhere on the same part must not be hidden behind.
+  if (!streamUnmeasured.empty()) {
+    return finish(3, "CPU_BENCH_ERROR", "per-node STREAM did not run, so that node's memory is unjudged: " + streamUnmeasured);
   }
   if (st.empty() || mt.empty() || coreGflops.empty()) return finish(3, "CPU_BENCH_ERROR", "an FMA phase completed no sample");
   std::fprintf(stderr, "cpu-bench: sink %g\n", gSink.load());  // keeps the FMA work observable

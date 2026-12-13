@@ -6,7 +6,7 @@
 // The rules are a port of an independent GB10 acceptance toolkit's sanitizer
 // ruleset, which was designed and adversarially reviewed before it was built.
 // Row numbers in the comments below are that ruleset's, so the two can be read
-// side by side.
+// side by side. NOTICE names the toolkit and records the permission to port it.
 //
 // Four properties hold everything up, and none may be relaxed:
 //

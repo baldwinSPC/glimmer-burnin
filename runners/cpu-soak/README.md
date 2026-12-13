@@ -46,6 +46,9 @@ There is no skip: every node has a CPU.
 | `BURNIN_DURATION_SECONDS` | 300 | the soak window; must hold at least two measurement windows |
 | `CPU_SOAK_WINDOW_SECONDS` | 10 | length of one throughput window |
 
+A value that is not a positive whole number is not refused: the runner logs it
+and uses the default.
+
 ## Licensing
 
 Standard library only, enforced by `kernel_test.go` and by `GOPROXY=off` in the

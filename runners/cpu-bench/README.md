@@ -58,7 +58,7 @@ Ported from an independent GB10 acceptance toolkit, which measured each trap:
 |---|---|---|
 | 0 | `CPU_BENCH_PASS` | measured |
 | 1 | `CPU_BENCH_FAIL` | STREAM produced wrong values: host memory, or the core computing through it, is corrupting data; a core computed a different FMA result; or the kernel logged an uncorrected machine check during the run. Metrics are printed before the verdict |
-| 3 | `CPU_BENCH_ERROR` | could not measure (no CPU in the mask, an amd64 part without AVX2/FMA, allocation failed); unjudged |
+| 3 | `CPU_BENCH_ERROR` | could not measure (no CPU in the mask, an amd64 part without AVX2/FMA, STREAM's arrays could not be allocated — for the flat run or for any one NUMA node's); unjudged. A Fail found elsewhere in the same run outranks an unmeasured node |
 
 There is no skip: every node has a CPU.
 

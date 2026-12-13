@@ -213,7 +213,8 @@ the readiness listener is on a **different port** from the bootstrap listener.
 the rank count.
 
 **Fail (1)** — **incorrect data only.** An all-reduce that ran fast and summed
-wrong is the one hardware verdict this runner returns.
+wrong is the one hardware verdict this runner returns from a measurement. The
+other Fail is decided before anything launches: the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 **Error (3)** — bootstrap failure, HIP/RCCL API failure, fewer than two ranks,
 no size producing a timed result (at every scope), an allocation budget that

@@ -1,10 +1,15 @@
-// Package enginetest is the conformance table for pkg/engine's outcome rules.
+// Package enginetest is the conformance table for pkg/engine's rules.
 //
-// pkg/engine runs every case under both dispatchers' wordings, and each
-// dispatcher's own tests run the same cases through the function it actually
-// calls (internal/controller's attemptOutcome, pkg/localrun's outcome). A
-// dispatcher that stopped routing through pkg/engine, or mapped its soak
-// segmentation onto gatesAtEnd differently, fails there.
+// Cases is the outcome table: pkg/engine runs every case under both
+// dispatchers' wordings, and each dispatcher's own tests run the same cases
+// through the function it actually calls (internal/controller's
+// attemptOutcome, pkg/localrun's outcome). A dispatcher that stopped routing
+// through pkg/engine, or mapped its soak segmentation onto gatesAtEnd
+// differently, fails there.
+//
+// LoopCases is the attempt-loop table: sequences of executions that each
+// dispatcher feeds through its real loop (completeAttempt, runTest), checking
+// the verdict, the bookkeeping and every attempt's trigger.
 package enginetest
 
 import (

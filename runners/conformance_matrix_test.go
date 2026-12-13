@@ -84,7 +84,7 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"fabric-bw": {
-		measurands: []string{"fabric_bandwidth_gbps", "fabric_latency_us"},
+		measurands: []string{"fabric_bandwidth_gbps", "fabric_latency_us", "fabricErrorDelta"},
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "not half of a Pair",
@@ -415,7 +415,7 @@ var conformanceMatrix = map[string]conformance{
 
 	"fabric-soak": {
 		measurands: []string{"meanBandwidthGbps", "minBandwidthGbps", "p1BandwidthGbps", "peakBandwidthGbps",
-			"soakIterations", "soakFailedIterations", "linkErrorEvents"},
+			"soakIterations", "soakFailedIterations", "linkErrorEvents", "fabricErrorDelta"},
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "not half of a Pair",
@@ -494,7 +494,7 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"gpudirect-rdma": {
-		measurands: []string{"bw_average", "t_avg_usec"},
+		measurands: []string{"bw_average", "t_avg_usec", "fabricErrorDelta"},
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "not half of a Pair",
@@ -516,12 +516,11 @@ var conformanceMatrix = map[string]conformance{
 			caseFewerDevices:    {"ib-write-bw/rdma_test.go:TestSelectPortRefusesWhenNothingIsActive"},
 		},
 		gaps: map[caseID]string{
-			caseTelemetryMissing:  "reads no telemetry beyond perftest's own report; " + needsDeviceSimulation,
-			caseCounterUnreadable: needsDeviceSimulation,
-			caseToolNotFound:      "perftest is first exec'd after a GPU, an RDMA port and a peer are found; " + needsDeviceSimulation,
-			caseFaultMidWindow:    needsDeviceSimulation,
-			caseTimeout:           needsDeviceSimulation,
-			caseSIGTERM:           needsDeviceSimulation,
+			caseTelemetryMissing: "reads no telemetry beyond perftest's own report; " + needsDeviceSimulation,
+			caseToolNotFound:     "perftest is first exec'd after a GPU, an RDMA port and a peer are found; " + needsDeviceSimulation,
+			caseFaultMidWindow:   needsDeviceSimulation,
+			caseTimeout:          needsDeviceSimulation,
+			caseSIGTERM:          needsDeviceSimulation,
 		},
 	},
 
@@ -646,7 +645,7 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"ib-write-bw": {
-		measurands: []string{"bw_average", "latency_us", "latency_p99_us", "msg_rate_mpps"},
+		measurands: []string{"bw_average", "latency_us", "latency_p99_us", "msg_rate_mpps", "fabricErrorDelta"},
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "not half of a Pair",
@@ -674,8 +673,7 @@ var conformanceMatrix = map[string]conformance{
 			},
 		},
 		notApplicable: map[caseID]string{
-			caseTelemetryMissing:  "reads no telemetry beyond perftest's own report",
-			caseCounterUnreadable: "reads no counters; bandwidth and latency come from perftest's table",
+			caseTelemetryMissing: "reads no telemetry beyond perftest's own report",
 		},
 		gaps: map[caseID]string{
 			caseToolNotFound:   "perftest is first exec'd after an RDMA port and a peer are found; " + needsDeviceSimulation,
@@ -686,7 +684,10 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"memory-retention": {
-		measurands: []string{"retention_bit_flips", "retention_bytes_flipped", "retention_patterns_completed"},
+		measurands: []string{"retention_bit_flips", "retention_bytes_flipped", "retention_patterns_completed",
+			// The host counters bracketing the hold (#1029).
+			"edac_ue_delta", "edac_ce_delta", "dimm_uncorrected_delta", "dimm_corrected_per_hour", "edac_dimms",
+			"xid_count", "kernel_hw_errors"},
 		exec: []execCase{
 			{
 				id: caseTelemetryMissing, name: "malformed configuration",
@@ -763,7 +764,7 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"nccl": {
-		measurands: []string{"busbw", "algbw", "latency_us", "wrong_count"},
+		measurands: []string{"busbw", "algbw", "latency_us", "wrong_count", "fabricErrorDelta"},
 		exec: []execCase{
 			{
 				id: caseNoDevice, name: "node scope with no accelerator",
@@ -928,10 +929,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFewerDevices:     "diagnoses the one device BURNIN_XPU_DEVICE_ID names",
 			caseTelemetryMissing: "samples no telemetry; xpu-smi's JSON is the whole result",
-		},
-		gaps: map[caseID]string{
-			caseNoDevice: "never skips: a node with no Intel device surfaces as an xpu-smi error, and no " +
-				"captured no-device document exists to drive it; " + needsDeviceSimulation,
 		},
 	},
 
@@ -1310,6 +1307,99 @@ func init() {
 			marker: `^DCGM_DIAG_ERROR: this pod was allocated 1 NVIDIA GPU`,
 		},
 	)
+}
+
+// ------------------------------------------ fail-closed coverage table ---
+//
+// Cases that fill TestFailClosedCoverageTable's columns: every Go runner
+// executes an Error path, every Go runner that can skip executes a Skip with
+// its marker, and every unread counter is shown to be omitted rather than n/a.
+
+func init() {
+	// The Pair-only fabric runners: a Group rendezvous is answered before any
+	// hardware is inspected, and the answer is an Error, never a Skip (#118).
+	// It is the one Error path a host with no RDMA device reaches.
+	for kind, prefix := range map[string]string{"ib-write-bw": "IB_WRITE_BW", "gpudirect-rdma": "GPUDIRECT_RDMA",
+		"fabric-soak": "FABRIC_SOAK"} {
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "Group-scope run of a Pair-only runner",
+			env:    map[string]string{"BURNIN_RANK": "0", "BURNIN_NRANKS": "2", "BURNIN_DURATION_SECONDS": "10"},
+			want:   runner.VerdictError,
+			marker: `^` + prefix + `_ERROR: `,
+		})
+	}
+	// nccl does speak the Group rendezvous, and one it cannot parse is an
+	// Error before any accelerator is counted.
+	addExec("nccl", execCase{
+		id: caseUnusableRequest, name: "Group rendezvous that does not parse",
+		env:    map[string]string{"BURNIN_RANK": "first", "BURNIN_NRANKS": "2", "BURNIN_DURATION_SECONDS": "10"},
+		want:   runner.VerdictError,
+		marker: `^NCCL_ERROR: `,
+	})
+
+	// The two Pair runners read the port error counters through the stamped
+	// fabriccounters reader (#948); an unread counter is omitted there, never
+	// zero, and that reader's tests prove it for every stamped copy.
+	for _, kind := range []string{"ib-write-bw", "gpudirect-rdma"} {
+		addDelegated(kind, caseCounterUnreadable,
+			"../internal/fabriccounters/fabriccounters_test.go:TestNothingReadIsOmittedNeverZero",
+			"../internal/fabriccounters/fabriccounters_test.go:TestACounterThatDisappearsIsBrokenButAnUnreadableSourceIsOmitted")
+	}
+
+	// disk-soak: a declared path that is a file, not a directory. statfs
+	// answers for it, so the space check passes and the first open fails:
+	// the soak never reached the device, and its pass and error counts must
+	// not be printed as zeros it measured. O_DIRECT is Linux-only.
+	addExec("disk-soak", execCase{
+		id: caseNoDevice, name: "declared path is not a directory",
+		env: map[string]string{"DISK_SOAK_PATH": "{dir}/not-a-dir", "DISK_SOAK_SIZE_MB": "1",
+			"BURNIN_DURATION_SECONDS": "5"},
+		setup:    func(t *testing.T, c *caseDirs) { c.file(t, "not-a-dir", "") },
+		onlyGOOS: "linux",
+		want:     runner.VerdictError,
+		marker:   `^DISK_SOAK_ERROR: could not use `,
+		absent:   []string{"ioErrors", "diskSoakPasses", "diskSoakVerifyErrors"},
+	})
+
+	// The memory runners skip only a node too small to test with no cgroup
+	// limit in force; a floor larger than any machine makes every node that.
+	// Both read the host's own /proc/meminfo and cgroup files with no
+	// override, so the case runs only on Linux where no cgroup limit file is.
+	noCgroupLimit := []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}
+	addExec("memory-stress", execCase{
+		id: caseNoDevice, name: "node smaller than the minimum region",
+		env: map[string]string{"BURNIN_DURATION_SECONDS": "5", "BURNIN_MEMORY_MIN_MB": "1099511627776",
+			"BURNIN_STRESSAPPTEST_BIN": "{bin}/stressapptest",
+			"BURNIN_KMSG_PATH":         "{dir}/kmsg", "BURNIN_SYSFS_ROOT": "{dir}/sys"},
+		setup:         fakeEDACAndKmsg,
+		onlyGOOS:      "linux",
+		requireAbsent: noCgroupLimit,
+		want:          runner.VerdictSkip,
+		marker:        `^STRESSAPPTEST_SKIP: `,
+	})
+	addExec("memory-retention", execCase{
+		id: caseNoDevice, name: "node smaller than the minimum region",
+		env: map[string]string{"BURNIN_DURATION_SECONDS": "5", "BURNIN_RETENTION_MIN_MB": "1099511627776",
+			"BURNIN_KMSG_PATH": "{dir}/kmsg"},
+		setup:         fakeEDACAndKmsg,
+		onlyGOOS:      "linux",
+		requireAbsent: noCgroupLimit,
+		want:          runner.VerdictSkip,
+		marker:        `^MEMORY_RETENTION_SKIP: `,
+	})
+
+	// xpu-diag never skips: xpu-smi's own error document (no device behind
+	// the requested ID) is an Error, and what it said stays on one line.
+	addExec("xpu-diag", execCase{
+		id: caseNoDevice, name: "xpu-smi reports no such device",
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30"},
+		setup: func(t *testing.T, c *caseDirs) {
+			c.file(t, "xpu.json", `{"errno": 3, "error": "device not found`+strings.ReplaceAll(canary, "\n", `\n`)+`"}`)
+			c.script(t, "xpu-smi", "/bin/cat "+c.dir+"/xpu.json\nexit 1")
+		},
+		want:   runner.VerdictError,
+		marker: `^XPU_DIAG_ERROR: device not found`,
+	})
 }
 
 func addExec(dir string, cases ...execCase) {

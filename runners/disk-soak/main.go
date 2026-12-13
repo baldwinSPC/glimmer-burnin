@@ -72,6 +72,8 @@ func run() int {
 		return fin(exitError, "%v", err)
 	}
 
+	// envInt answers a value that is not a positive whole number with the
+	// default (and a log line), so sizeMB and blockKB are positive here.
 	sizeMB := envInt("DISK_SOAK_SIZE_MB", 1024)
 	blockKB := envInt("DISK_SOAK_BLOCK_KB", 1024)
 	duration := envInt("BURNIN_DURATION_SECONDS", 600)
@@ -79,9 +81,6 @@ func run() int {
 	if block <= 0 || block%alignment != 0 {
 		return fin(exitError, "DISK_SOAK_BLOCK_KB=%d is not a positive multiple of the %d-byte alignment "+
 			"O_DIRECT requires", blockKB, alignment)
-	}
-	if sizeMB <= 0 {
-		return fin(exitError, "DISK_SOAK_SIZE_MB=%d writes nothing", sizeMB)
 	}
 	total := uint64(sizeMB) * 1024 * 1024
 	total -= total % uint64(block)
@@ -117,7 +116,11 @@ func run() int {
 		return fin(exitError, "%s already exists. Refusing to open it: this runner only ever writes a file it "+
 			"created. Remove it once you are satisfied it is not something else", target)
 	case res.err != nil && (!res.reached || res.openFailed):
-		report(res)
+		// A soak that never moved a byte has no evidence to report: its
+		// ioErrors and diskSoakPasses would be zeros nobody measured.
+		if res.reached {
+			report(res)
+		}
 		return fin(exitError, "could not use %s: %v — the soak never reached the device, so this says nothing "+
 			"about it", target, res.err)
 	case res.err != nil:

@@ -1569,7 +1569,7 @@ how many allocated devices declared that the test does not apply to THEM — a M
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devicesVisible`
 

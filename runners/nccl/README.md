@@ -61,6 +61,8 @@ figures coincide and a Group run's do not. That is arithmetic, not a fault.
 | Not applicable to this node | `NCCL_SKIP: <reason>` | 2 |
 | Unjudged (runner or configuration fault) | `NCCL_ERROR: <reason>` | 3 |
 
+Besides wrong data, it is a Fail before anything launches when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
+
 | Runner key | Canonical metric | Meaning |
 |---|---|---|
 | `busbw` | `busBandwidthGBs` | **peak** bus bandwidth across the sweep |

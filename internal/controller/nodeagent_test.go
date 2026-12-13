@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,5 +202,173 @@ func TestNodeAgentSocketGroupDefaults(t *testing.T) {
 	pod := nodeAgentPod(t, &burninv1alpha1.NodeAgentSpec{Image: "img"})
 	if g := pod.Spec.InitContainers[0].SecurityContext.RunAsGroup; g == nil || *g != burninv1alpha1.DefaultNodeAgentSocketGroup {
 		t.Errorf("runAsGroup = %v, want %d", g, burninv1alpha1.DefaultNodeAgentSocketGroup)
+	}
+}
+
+func socketKindPod(t *testing.T, kind burninv1alpha1.TestKind, na *burninv1alpha1.NodeAgentSpec, runnerSpec func(*burninv1alpha1.RunnerSpec)) *corev1.Pod {
+	t.Helper()
+	spec := burninv1alpha1.BurnInTestSpec{
+		Kind: kind, DurationSeconds: 15,
+		Runner: &burninv1alpha1.RunnerSpec{Image: "registry.invalid/r:v1"},
+	}
+	if runnerSpec != nil {
+		runnerSpec(spec.Runner)
+	}
+	pod, err := podForTest(newRun("r", "p", "n1"), 0, 1, "health", &spec, nil, "n1", nil, burninv1alpha1.TargetSelector{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withNodeAgent(pod, na, "health", 1, nil)
+	withNodeAgentSocket(pod, na, kind)
+	return pod
+}
+
+func runnerOf(t *testing.T, pod *corev1.Pod) *corev1.Container {
+	t.Helper()
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == "runner" {
+			return &pod.Spec.Containers[i]
+		}
+	}
+	t.Fatal("no runner container")
+	return nil
+}
+
+func volumeNamed(pod *corev1.Pod, name string) *corev1.Volume {
+	for i := range pod.Spec.Volumes {
+		if pod.Spec.Volumes[i].Name == name {
+			return &pod.Spec.Volumes[i]
+		}
+	}
+	return nil
+}
+
+func envValue(c *corev1.Container, name string) (string, bool) {
+	v, ok := "", false
+	for _, e := range c.Env {
+		if e.Name == name {
+			v, ok = e.Value, true // the kubelet takes the last
+		}
+	}
+	return v, ok
+}
+
+// With spec.nodeAgent, a host-health runner gets the socket directory
+// read-only, the socket's group and the variable naming the socket, and no
+// other grant.
+func TestNodeAgentSocketIsMountedIntoHostHealth(t *testing.T) {
+	pod := socketKindPod(t, burninv1alpha1.KindHostHealth,
+		&burninv1alpha1.NodeAgentSpec{Image: "img", SocketDir: "/var/lib/agent", SocketGroup: 3003}, nil)
+	c := runnerOf(t, pod)
+
+	if v, ok := envValue(c, "BURNIN_NODE_AGENT_SOCKET"); !ok || v != "/var/lib/agent/agent.sock" {
+		t.Errorf("BURNIN_NODE_AGENT_SOCKET = %q (set %v), want /var/lib/agent/agent.sock", v, ok)
+	}
+	var dir, gate *corev1.VolumeMount
+	for i := range c.VolumeMounts {
+		switch c.VolumeMounts[i].Name {
+		case nodeAgentVolume:
+			dir = &c.VolumeMounts[i]
+		case nodeAgentReadyVolume:
+			gate = &c.VolumeMounts[i]
+		}
+	}
+	if dir == nil || dir.MountPath != "/var/lib/agent" || !dir.ReadOnly {
+		t.Errorf("socket directory mount = %+v, want /var/lib/agent read-only", dir)
+	}
+	if v := volumeNamed(pod, nodeAgentVolume); v == nil || v.HostPath == nil || v.HostPath.Path != "/var/lib/agent" {
+		t.Errorf("socket directory volume = %+v", v)
+	}
+	// Fail closed: the kubelet holds the pod until the socket exists.
+	if gate == nil || !gate.ReadOnly || strings.HasPrefix(gate.MountPath, "/var/lib/agent/") {
+		t.Errorf("readiness mount = %+v, want read-only and outside the socket directory", gate)
+	}
+	if v := volumeNamed(pod, nodeAgentReadyVolume); v == nil || v.HostPath == nil ||
+		v.HostPath.Path != "/var/lib/agent/agent.sock" || v.HostPath.Type == nil || *v.HostPath.Type != corev1.HostPathSocket {
+		t.Errorf("readiness volume = %+v, want a Socket-typed hostPath at the socket", v)
+	}
+	if sc := pod.Spec.SecurityContext; sc == nil || !slices.Contains(sc.SupplementalGroups, 3003) {
+		t.Errorf("pod security context = %+v, want supplemental group 3003", sc)
+	}
+	// The socket is all it is given.
+	if sc := c.SecurityContext; sc != nil && ((sc.Privileged != nil && *sc.Privileged) || (sc.RunAsUser != nil && *sc.RunAsUser == 0)) {
+		t.Errorf("runner security context = %+v: the socket needs no privilege", sc)
+	}
+	if n := len(pod.Spec.Volumes); n != len(slices.CompactFunc(slices.Clone(pod.Spec.Volumes), func(a, b corev1.Volume) bool { return a.Name == b.Name })) {
+		t.Errorf("duplicate volume names: %+v", pod.Spec.Volumes)
+	}
+}
+
+// Other kinds, and a profile with no nodeAgent, are left exactly as before.
+func TestNodeAgentSocketOnlyForKindsThatReadIt(t *testing.T) {
+	for name, pod := range map[string]*corev1.Pod{
+		"custom with nodeAgent": socketKindPod(t, burninv1alpha1.KindCustom, &burninv1alpha1.NodeAgentSpec{Image: "img", SocketGroup: 2001}, nil),
+		"host-health, no agent": socketKindPod(t, burninv1alpha1.KindHostHealth, nil, nil),
+		"memory-bw, with agent": socketKindPod(t, burninv1alpha1.KindMemoryBW, &burninv1alpha1.NodeAgentSpec{Image: "img", SocketGroup: 2001}, nil),
+	} {
+		c := runnerOf(t, pod)
+		if _, ok := envValue(c, "BURNIN_NODE_AGENT_SOCKET"); ok {
+			t.Errorf("%s: runner was given the socket variable", name)
+		}
+		for _, m := range c.VolumeMounts {
+			if m.Name == nodeAgentVolume || m.Name == nodeAgentReadyVolume {
+				t.Errorf("%s: runner mounts %s", name, m.Name)
+			}
+		}
+		if volumeNamed(pod, nodeAgentReadyVolume) != nil {
+			t.Errorf("%s: readiness volume added", name)
+		}
+		if sc := pod.Spec.SecurityContext; sc != nil && slices.Contains(sc.SupplementalGroups, 2001) {
+			t.Errorf("%s: runner pod given the socket group", name)
+		}
+	}
+}
+
+// A profile that already declares the mount by hand still builds a valid pod:
+// no second mount at the same path, no duplicate group, and its own env wins.
+func TestNodeAgentSocketKeepsAHandWrittenMount(t *testing.T) {
+	dirType := corev1.HostPathDirectory
+	pod := socketKindPod(t, burninv1alpha1.KindHostHealth, &burninv1alpha1.NodeAgentSpec{Image: "img", SocketGroup: 2001},
+		func(r *burninv1alpha1.RunnerSpec) {
+			r.HostPaths = []burninv1alpha1.HostPathMount{{Path: "/run/glimmer-burnin", MountPath: "/run/glimmer-burnin/", Type: &dirType}}
+			r.SupplementalGroups = []int64{2001}
+			r.Env = []corev1.EnvVar{{Name: "BURNIN_NODE_AGENT_SOCKET", Value: "/elsewhere.sock"}}
+		})
+	c := runnerOf(t, pod)
+	n := 0
+	for _, m := range c.VolumeMounts {
+		if path.Clean(m.MountPath) == "/run/glimmer-burnin" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d mounts at /run/glimmer-burnin, want the profile's one: %+v", n, c.VolumeMounts)
+	}
+	if g := pod.Spec.SecurityContext.SupplementalGroups; len(g) != 1 {
+		t.Errorf("supplemental groups = %v, want [2001]", g)
+	}
+	if v, _ := envValue(c, "BURNIN_NODE_AGENT_SOCKET"); v != "/elsewhere.sock" {
+		t.Errorf("BURNIN_NODE_AGENT_SOCKET = %q, want the profile's own", v)
+	}
+	if volumeNamed(pod, nodeAgentReadyVolume) == nil {
+		t.Error("the readiness gate was dropped with a hand-written mount")
+	}
+}
+
+// A pod with no window sidecar (a fault watcher) gets the directory volume
+// added once.
+func TestNodeAgentSocketWithoutTheSidecar(t *testing.T) {
+	spec := burninv1alpha1.BurnInTestSpec{Kind: burninv1alpha1.KindHostHealth, DurationSeconds: 15,
+		Runner: &burninv1alpha1.RunnerSpec{Image: "registry.invalid/r:v1"}}
+	pod, err := podForTest(newRun("r", "p", "n1"), 0, 1, "watch", &spec, nil, "n1", nil, burninv1alpha1.TargetSelector{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withNodeAgentSocket(pod, &burninv1alpha1.NodeAgentSpec{Image: "img"}, spec.Kind)
+	if v := volumeNamed(pod, nodeAgentVolume); v == nil || v.HostPath == nil || v.HostPath.Path != nodeAgentDefaultDir {
+		t.Errorf("socket directory volume = %+v, want %s", v, nodeAgentDefaultDir)
+	}
+	if !slices.Contains(pod.Spec.SecurityContext.SupplementalGroups, burninv1alpha1.DefaultNodeAgentSocketGroup) {
+		t.Errorf("supplemental groups = %v, want the default socket group", pod.Spec.SecurityContext.SupplementalGroups)
 	}
 }

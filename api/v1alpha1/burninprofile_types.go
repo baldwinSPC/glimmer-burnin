@@ -69,7 +69,8 @@ type BurnInProfileSpec struct {
 	// absent or unreachable merges NO node* metric (omitted, never zero), so
 	// such a gate still fails closed. The sidecar runs as uid 65532 with
 	// socketGroup as its group, mounts only SocketDir, read-only, and holds no
-	// privilege; the runner container is not given either.
+	// privilege. Only a host-health runner is also given SocketDir, read-only,
+	// and the group, and its pod starts only once the agent's socket exists.
 	// +optional
 	NodeAgent *NodeAgentSpec `json:"nodeAgent,omitempty"`
 

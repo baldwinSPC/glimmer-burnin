@@ -454,11 +454,6 @@ func soakMeasured(res *burninv1alpha1.TestResult) bool {
 	return false
 }
 
-// devicesLostMessage explains a Skip that arrived after the soak had measured.
-const devicesLostMessage = "DevicesLostDuringSoak: segment %d of %d reported that this test does not apply " +
-	"(%s), after %d segment(s) had already measured this hardware. The devices were there and were " +
-	"measured; a device that disappears mid-soak is a hardware failure, not a test out of scope"
-
 // ─── Plan-time refusals ───────────────────────────────────────────────────────
 
 // validateSoak refuses a segmented test that could not mean what it says.
