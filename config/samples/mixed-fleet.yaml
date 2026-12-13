@@ -16,7 +16,7 @@ spec:
           limits:
             nvidia.com/gpu: 1
       - vendor: amd
-        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0
+        image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0@sha256:0721476e8f1e25b1727e2e61ed48cf82abe6c55b005f8e991971f81970d35352
         resources:
           limits:
             amd.com/gpu: 1
