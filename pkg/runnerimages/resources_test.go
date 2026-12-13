@@ -16,7 +16,7 @@ import (
 )
 
 func TestVendorSelection(t *testing.T) {
-	const amd = "ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0"
+	const amd = "ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0@sha256:0721476e8f1e25b1727e2e61ed48cf82abe6c55b005f8e991971f81970d35352"
 	nvidia, _ := Default(api.KindMemoryBW)
 	hybrid := []string{"nvidia", "amd"}
 	for _, tc := range []struct {
@@ -55,9 +55,9 @@ func TestVendorSelection(t *testing.T) {
 func TestPublishedAMDDefaults(t *testing.T) {
 	for _, kind := range []api.TestKind{api.KindClockProbe, api.KindComputeSmoke, api.KindGPUBurn, api.KindThermalSoak, api.KindMemoryBW} {
 		dir := string(kind) + "-rocm"
-		want := "ghcr.io/baldwinspc/glimmer-burnin-" + dir + ":v0.1.0"
+		want := "ghcr.io/baldwinspc/glimmer-burnin-" + dir + ":v0.1.0@sha256:"
 		got, err := Resolve(kind, nil, "amd")
-		if err != nil || got != want || PublishedRunners()[dir] != want {
+		if err != nil || !strings.HasPrefix(got, want) || PublishedRunners()[dir] != got {
 			t.Errorf("%s: image %q, %v, audited pin %q", kind, got, err, PublishedRunners()[dir])
 		}
 	}

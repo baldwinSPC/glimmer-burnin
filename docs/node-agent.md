@@ -9,6 +9,10 @@ things no single runner can:
   grant. With the agent holding that grant, runners can stay unprivileged:
   host-health reads its kernel records through the agent
   ([below](#kernel-records-for-host-health)).
+- **The NVMe SMART log.** Each controller's SMART / Health log is an admin
+  ioctl on `/dev/nvmeN`, which needs `CAP_SYS_ADMIN`. The agent holds it, so
+  host-health reads the log through the agent
+  ([below](#the-nvme-smart-log-for-host-health)) and stays unprivileged.
 - **Device inventory.** It probes once at start, through the same
   `pkg/hostinfo` probe `burnin run` uses on a bare host.
 - **Continuous telemetry.** Every `--interval` (10 s by default) it reads
@@ -49,7 +53,8 @@ install -m 0644 config/agent/glimmer-burnin-agent.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now glimmer-burnin-agent
 ```
 
-The unit runs as root with only `CAP_SYSLOG` in its bounding set. It mounts
+The unit runs as root with only `CAP_SYSLOG` (the kernel log) and
+`CAP_SYS_ADMIN` (the NVMe SMART log) in its bounding set. It mounts
 the filesystem read-only except for its runtime directory (`/run/glimmer-burnin`)
 and state directory (`/var/lib/glimmer-burnin`).
 
@@ -72,6 +77,7 @@ It is granted:
 | `privileged: true`, `runAsUser: 0`, `/dev/kmsg` as a `CharDevice` hostPath | Reading the kernel log needs all three on these nodes. Any one alone reads EPERM or finds no device (`runners/host-health/README.md`). |
 | `/run/glimmer-burnin` hostPath | The socket, so runners and host tools can reach it. |
 | `/var/lib/glimmer-burnin` hostPath | The persisted sample that outlives a reboot. |
+| The host's `/dev`, read-only at `/host/dev`, and `--nvme-dev-root=/host/dev` | The NVMe SMART log: an admin ioctl on `/dev/nvmeN`, with `CAP_SYS_ADMIN` from `privileged`. A privileged pod is not reliably given the host's device nodes on these nodes, so they are mounted. |
 | `tolerations: [{operator: Exists}]` | It must stay on tainted accelerator nodes and on cordoned nodes under burn-in. |
 
 It is not granted:
@@ -160,8 +166,34 @@ leaves the node unjudged (Error). It is never quietly replaced by a narrower
 source. The details are in
 [`runners/host-health/README.md`](../runners/host-health/README.md#the-kernel-log-through-the-node-agent).
 
-The NVMe SMART log is not served by the agent, so host-health still needs
-`CAP_SYS_ADMIN` for those keys.
+## The NVMe SMART log for host-health
+
+host-health reads each NVMe controller's SMART / Health log (log page `02h`)
+at both ends of its window. The log is an NVMe admin command, an ioctl on
+`/dev/nvmeN` that needs `CAP_SYS_ADMIN`. With the agent's socket mounted, the
+runner asks the agent instead:
+
+```sh
+curl --unix-socket /run/glimmer-burnin/agent.sock 'http://agent/v1/nvme/smart?controller=nvme0'
+```
+
+The answer is `pkg/nodeagent.NVMeSmartResult` (schema
+`glimmer-burnin.nodeagent.nvme-smart/v1`): the controller's name and the raw
+512-byte page, base64 in JSON. The agent decodes nothing. host-health decodes
+the page with the decoder it uses on the direct path, so every NVMe key means
+the same on either path. A name that is not `nvmeN` answers `400`. A device
+that is missing or not a character device, an ioctl the kernel or the
+controller refuses, or a page that is not 512 bytes answers `503` with the
+reason. `--nvme-dev-root` (default `/dev`) says where the device nodes are; the
+shipped DaemonSet mounts the host's `/dev` at `/host/dev` and passes that.
+
+**Fail closed.** With the socket mounted, the agent is host-health's only
+SMART source. An agent that cannot be reached or that answers anything but a
+whole page, including one from before this endpoint existed (`404`), leaves
+that controller unread. The node-wide NVMe keys are then omitted, never zero,
+and the run is an **Error**. host-health does not try its own ioctl. Details
+are in
+[`runners/host-health/README.md`](../runners/host-health/README.md#the-nvme-smart-log-through-the-node-agent).
 
 ## Test windows: node* metrics in a cluster
 

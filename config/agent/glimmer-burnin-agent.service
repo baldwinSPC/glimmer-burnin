@@ -25,8 +25,9 @@ TimeoutStopSec=15
 Restart=always
 RestartSec=5
 
-# The agent reads the kernel log, sysfs and procfs and writes only its socket
-# and state directory. Everything else is taken away.
+# The agent reads the kernel log, sysfs, procfs and the NVMe controllers'
+# SMART logs, and writes only its socket and state directory. Everything else
+# is taken away.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -38,7 +39,9 @@ ProtectControlGroups=yes
 # network namespace would reduce to loopback. AF_INET/AF_NETLINK are how the
 # inventory finds the host's primary address; nothing listens on them.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-CapabilityBoundingSet=CAP_SYSLOG
+# CAP_SYSLOG for the kernel log; CAP_SYS_ADMIN for the NVMe SMART log, an
+# admin ioctl on /dev/nvmeN (GET /v1/nvme/smart).
+CapabilityBoundingSet=CAP_SYSLOG CAP_SYS_ADMIN
 MemoryMax=128M
 
 [Install]

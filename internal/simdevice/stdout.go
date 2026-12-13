@@ -2,6 +2,7 @@ package simdevice
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -24,6 +25,47 @@ type Runner struct {
 	// FailsOnThrottle mirrors a runner that judges its own clock floor or
 	// throttle count; FailsOnECC one that fails itself on an ECC count.
 	FailsOnThrottle, FailsOnECC bool
+	// KernelMajor and ScopeMajors mirror an image's arch gate (arch_match.h):
+	// the compute-capability major whose kernel the image carries
+	// (kKernelFamilyMajor) and the majors the test applies to at all
+	// (scopeOf). A part outside ScopeMajors is a Skip, exit 2; one in scope
+	// whose kernel the image lacks is an Error, exit 3, UNJUDGED. Zero and nil
+	// mean the image has no such gate. A test holds both to the source.
+	KernelMajor int
+	ScopeMajors []int
+}
+
+// Covers reports whether the image's kernel runs on part p at all.
+func (r *Runner) Covers(p Part) bool {
+	return r.KernelMajor == 0 || p.ccMajor() == r.KernelMajor
+}
+
+// GatePhase is the phase the runner's arch gate settles part p as, when the
+// gate stops it: "Skipped" or "Error". gated is false where the image runs.
+func (r *Runner) GatePhase(p Part) (phase string, gated bool) {
+	_, code, ok := r.gate(p)
+	switch {
+	case ok:
+		return "", false
+	case code == 2:
+		return "Skipped", true
+	}
+	return "Error", true
+}
+
+// gate is the runner's own arch decision on part p, before anything is
+// measured: the marker line and exit code it leaves with, or ok.
+func (r *Runner) gate(p Part) (line string, code int, ok bool) {
+	if r.ScopeMajors != nil && !slices.Contains(r.ScopeMajors, p.ccMajor()) {
+		return fmt.Sprintf("%s_SKIP: this part reports compute capability %s, which the test does not apply to; "+
+			"the part is NOT failed\n", r.Marker, p.ComputeCap()), 2, false
+	}
+	if !r.Covers(p) {
+		return fmt.Sprintf("%s_ERROR: this part reports compute capability %s, which this image's kernel "+
+			"(SM%dx) does not implement; nothing was launched and the hardware is UNJUDGED\n",
+			r.Marker, p.ComputeCap(), r.KernelMajor), 3, false
+	}
+	return "", 0, true
 }
 
 // DeviceKind is one device-runner TestKind and its image per vendor.
@@ -82,11 +124,11 @@ var DeviceKinds = []DeviceKind{
 	},
 	{Kind: contract.KindComputeSmoke,
 		NVIDIA: &Runner{Dir: "compute-smoke", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
-			Fold: []string{"nonfinite_count", "max_abs_error"}},
+			Fold: []string{"nonfinite_count", "max_abs_error"}, KernelMajor: 12, ScopeMajors: []int{12, 10}},
 		AMD: &Runner{Dir: "compute-smoke-rocm", Source: "compute_smoke_rocm.cc", Marker: "WMMA_GEMM",
 			Fold: []string{"nonfinite_count", "max_abs_error"}},
 		Alt: []*Runner{{Dir: "compute-smoke-sm10x", Source: "fp4_smoke.cu", Marker: "FP4_GEMM",
-			Fold: []string{"nonfinite_count", "max_abs_error"}}},
+			Fold: []string{"nonfinite_count", "max_abs_error"}, KernelMajor: 10, ScopeMajors: []int{12, 10}}},
 	},
 	{Kind: contract.KindGemmSweep,
 		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
@@ -169,11 +211,19 @@ func DeviceKindFor(kind contract.TestKind) (DeviceKind, bool) {
 	return DeviceKind{}, false
 }
 
-// RunnerFor is the image of this kind that runs on part p, or nil where the
-// vendor has none.
+// RunnerFor is the image of this kind a profile for part p names, or nil where
+// the vendor has none: the vendor's primary image, unless its kernel does not
+// cover p and an Alt image's does (a fleet's spec.runner.image per SKU).
 func (k DeviceKind) RunnerFor(p Part) *Runner {
 	if p.VendorID == VendorAMD {
 		return k.AMD
+	}
+	if k.NVIDIA != nil && !k.NVIDIA.Covers(p) {
+		for _, alt := range k.Alt {
+			if alt.Covers(p) {
+				return alt
+			}
+		}
 	}
 	return k.NVIDIA
 }
@@ -218,6 +268,10 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 		kv("gfx_target", n.Part.Arch)
 	}
 	kv("pci_bus_id", strings.ToUpper(buses[0]))
+	if line, code, ok := r.gate(n.Part); !ok {
+		b.WriteString(line)
+		return b.String(), code, nil
+	}
 
 	peer := map[string]bool{}
 	for _, key := range k.PeerKeys {

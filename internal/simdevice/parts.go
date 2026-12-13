@@ -15,11 +15,14 @@
 // window.
 //
 // WHAT THIS IS NOT. Nothing here runs a kernel. Device runners (the CUDA and
-// HIP soak, smoke and bandwidth kernels) are out of scope, and so is a fake
-// NVML shared library for the C++ host harnesses: device-runner stdout is
-// SYNTHESISED in each runner's own vocabulary, which tests pin to the runner's
-// source, to pkg/contract and to the real captures, but no number in it was
-// measured. A simulated pass says the orchestration,
+// HIP soak, smoke and bandwidth kernels) are out of scope, and so is the C++
+// host harnesses' NVML (runners/fakenvml_test.go's stand-in library drives
+// those): device-runner stdout is SYNTHESISED in each runner's own vocabulary,
+// which tests pin to the runner's source, to pkg/contract and to the real
+// captures, but no number in it was measured. Where an image's own arch gate
+// refuses a part (compute-smoke's FP4 kernel on an H100), the simulation
+// refuses it the same way and reports nothing measured. A simulated pass says
+// the orchestration,
 // plan resolution, thresholds, fold rules and envelope handle that part's
 // shape; it says nothing about the part itself.
 //
@@ -43,8 +46,8 @@ const (
 // Part is one accelerator part, and the node shape it is simulated in.
 //
 // VendorID, DeviceID and Arch are the values pkg/hwcatalog records for the
-// same part (#766, #800); the simulator does not invent a part the catalog does
-// not name. Model is the driver's name for it, which is not always the
+// same part (#766, #800); the simulator does not invent a part: one the catalog
+// does not name is listed in Uncatalogued with where its ID comes from. Model is the driver's name for it, which is not always the
 // catalog's marketing name (nvidia-smi calls an H100 SXM5 "NVIDIA H100 80GB
 // HBM3"). GPUs is the SIMULATED node's
 // accelerator count: the catalog's reference platform where it states one
@@ -100,25 +103,49 @@ func (p Part) ComputeCap() string {
 	return sm[:len(sm)-1] + "." + sm[len(sm)-1:]
 }
 
-// Parts is every simulated part. Every entry's PCI ID is one pkg/hwcatalog
-// catalogues; a part not listed there is not simulated here.
+// ccMajor is the compute-capability major of an sm_* target, and -1 for
+// anything else.
+func (p Part) ccMajor() int {
+	cc, _, ok := strings.Cut(p.ComputeCap(), ".")
+	if !ok {
+		return -1
+	}
+	n := 0
+	for _, c := range cc {
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+// Parts is every simulated part: one per pkg/hwcatalog entry (a test fails
+// if a catalogued PCI ID has none), plus the Uncatalogued parts.
 var Parts = []Part{
+	{Name: "rtx-6000-ada", Model: "NVIDIA RTX 6000 Ada Generation",
+		VendorID: VendorNVIDIA, DeviceID: 0x26b1, Arch: "sm_89", GPUs: 1, Class: "0x030000", ECC: true},
+	{Name: "rtx-pro-6000-maxq", Model: "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+		VendorID: VendorNVIDIA, DeviceID: 0x2bb4, Arch: "sm_120", GPUs: 1, Class: "0x030000", ECC: true},
 	{Name: "rtx-pro-6000-ws", Model: "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
 		VendorID: VendorNVIDIA, DeviceID: 0x2bb1, Arch: "sm_120", GPUs: 1, Class: "0x030000", ECC: true},
 	{Name: "rtx-pro-6000-server", Model: "NVIDIA RTX PRO 6000 Blackwell Server Edition",
 		VendorID: VendorNVIDIA, DeviceID: 0x2bb5, Arch: "sm_120", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 4},
+	{Name: "h100-pcie", Model: "NVIDIA H100 PCIe",
+		VendorID: VendorNVIDIA, DeviceID: 0x2331, Arch: "sm_90", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 4},
 	{Name: "h100-sxm", Model: "NVIDIA H100 80GB HBM3",
 		VendorID: VendorNVIDIA, DeviceID: 0x2330, Arch: "sm_90", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 8},
 	{Name: "h200-sxm", Model: "NVIDIA H200",
 		VendorID: VendorNVIDIA, DeviceID: 0x2335, Arch: "sm_90", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 8},
 	{Name: "b200", Model: "NVIDIA B200",
 		VendorID: VendorNVIDIA, DeviceID: 0x2901, Arch: "sm_100", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 8},
+	{Name: "b200-2909", Model: "NVIDIA B200",
+		VendorID: VendorNVIDIA, DeviceID: 0x2909, Arch: "sm_100", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 8},
 	{Name: "b300", Model: "NVIDIA B300 SXM6 AC",
 		VendorID: VendorNVIDIA, DeviceID: 0x3182, Arch: "sm_103", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 8},
 	{Name: "gb200", Model: "NVIDIA GB200",
 		VendorID: VendorNVIDIA, DeviceID: 0x2941, Arch: "sm_100", GPUs: 4, Class: "0x030200", ECC: true, IBPorts: 4},
 	{Name: "gb300", Model: "NVIDIA GB300",
 		VendorID: VendorNVIDIA, DeviceID: 0x31c2, Arch: "sm_103", GPUs: 4, Class: "0x030200", ECC: true, IBPorts: 4},
+	{Name: "gb300-31c3", Model: "NVIDIA GB300",
+		VendorID: VendorNVIDIA, DeviceID: 0x31c3, Arch: "sm_103", GPUs: 4, Class: "0x030200", ECC: true, IBPorts: 4},
 	{Name: "gb10", Model: "NVIDIA GB10",
 		VendorID: VendorNVIDIA, DeviceID: 0x2e12, Arch: "sm_121", GPUs: 1, Class: "0x030000", ECC: false},
 	{Name: "mi300x", Model: "AMD Instinct MI300X",
@@ -129,6 +156,20 @@ var Parts = []Part{
 		VendorID: VendorAMD, DeviceID: 0x75a0, Arch: "gfx950", GPUs: 8, Class: "0x120000", ECC: true, IBPorts: 8},
 	{Name: "mi355x", Model: "AMD Instinct MI355X",
 		VendorID: VendorAMD, DeviceID: 0x75a3, Arch: "gfx950", GPUs: 8, Class: "0x120000", ECC: true, IBPorts: 8},
+	// Strix Halo's iGPU, the -rocm images' first target. pkg/hwcatalog has no
+	// entry for it yet; its PCI ID is the one hostinfo and fingerprint-probe
+	// list as a known accelerator (pci.ids: Strix Halo [Radeon Graphics ...]).
+	// It presents as an "other display controller" with no RAS block, and its
+	// LPDDR5X has no ECC the driver reports.
+	{Name: "strix-halo", Model: "AMD Radeon Graphics",
+		VendorID: VendorAMD, DeviceID: 0x1586, Arch: "gfx1151", GPUs: 1, Class: "0x038000", ECC: false},
+}
+
+// Uncatalogued are the simulated parts pkg/hwcatalog does not list, keyed by
+// Name, each with where its PCI ID comes from instead. A test holds every
+// other part to the catalog, and every catalog entry to a part here.
+var Uncatalogued = map[string]string{
+	"strix-halo": "pkg/hostinfo's known accelerator IDs (0x1002:0x1586, gfx1151); no catalog entry yet",
 }
 
 // PartNamed returns the part with the given Name.
@@ -149,6 +190,16 @@ func (p Part) Labels() map[string]string {
 	return map[string]string{
 		d + "gpu.product": strings.ReplaceAll(p.Model, " ", "-"),
 		d + "gpu.count":   fmt.Sprint(p.GPUs),
+	}
+}
+
+// NFDLabels are what Node Feature Discovery publishes for this part when it is
+// configured to label PCI devices by class, vendor and device (the layout its
+// documentation shows): the operator's NodeFingerprint resolves the part from
+// pkg/hwcatalog by them.
+func (p Part) NFDLabels() map[string]string {
+	return map[string]string{
+		fmt.Sprintf("feature.node.kubernetes.io/pci-%s_%04x_%04x.present", p.Class[2:6], p.VendorID, p.DeviceID): "true",
 	}
 }
 
