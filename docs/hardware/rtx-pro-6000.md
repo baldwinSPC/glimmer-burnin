@@ -88,6 +88,7 @@ otherwise (a baseline run carrying a gate is refused at start). Durations are
 | R3.8 single-node soak | `thermal-soak`, `gpu-burn` | `config/samples/profile-extended.yaml` tests, then `profile-soak.yaml` | 90 min, then 48 h (segmented) | `telemetry.jsonl` kept for every attempt |
 | R3.9 transients | `power-swing` (site build) | `config/samples/power-pulse.yaml` | 5 min per run | Node scope only: one node has no rack to pulse |
 | R3.10 repeats for thresholds | the predicted or generated profile | see [R5](#r5-measured-thresholds) | 5 x the profile | five clean runs |
+| R3.11 link soaks | `pcie-link-soak`, `p2p-link-soak`, `gpudirect-storage` | in tree, unpublished: build from `runners/<kind>` | 30 min each | `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares` and `p2pMiscompares` at 0; every directed PCIe P2P pair listed; `p2pLinkErrors` reads `n/a` (no NVLink); `gpudirect-storage` Errors naming why on a host without GDS |
 
 Run each step on bare metal with:
 
