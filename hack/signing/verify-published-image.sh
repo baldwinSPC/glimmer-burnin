@@ -136,7 +136,9 @@ if cosign verify \
     "$image" >/dev/null 2>"$negout"; then
   die "a wrong workflow identity verified ${image}; the identity check proves nothing"
 fi
-grep -q 'none of the expected identities matched' "$negout" \
+# cosign v2.6.6 reports "expected SAN value to match regex"; v3 reports "none of
+# the expected identities matched". Both name the identity, not the network.
+grep -Eq 'expected SAN value to match regex|none of the expected identities matched' "$negout" \
   || { cat "$negout" >&2; die "the wrong-identity check failed for a reason other than the identity"; }
 echo "ok: a signature check against any other workflow is rejected"
 
