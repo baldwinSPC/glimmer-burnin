@@ -64,13 +64,15 @@ func pcieSysfs(devEdits pcieEnd) func(*testing.T, *caseDirs) {
 	}
 }
 
-// rewriteAfter rewrites a file of the device's end d into the run: a counter
-// that moves while the link is under load.
-func pcieRewriteAfter(d time.Duration, file, body string) func(*caseDirs, *os.Process) {
-	return func(c *caseDirs, _ *os.Process) {
-		time.Sleep(d)
+// pcieRewriteAfterBaseline rewrites a file of the device's end into the run: a
+// counter that moves while the link is under load. The runner reads its AER
+// baseline under its first copy, before that copy's device-to-host half, so
+// the rewrite waits for the second copy call: after the baseline, never before
+// it however slowly the runner started.
+func pcieRewriteAfterBaseline(file, body string) func(*caseDirs, *os.Process) {
+	return afterCopies(2, 30*time.Second, func(c *caseDirs) {
 		_ = os.WriteFile(filepath.Join(c.dir, pcieDevRel, file), []byte(body), 0o600)
-	}
+	})
 }
 
 func init() {
@@ -82,7 +84,7 @@ func init() {
 	linkKeys := []string{"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples"}
 	healthy := pcieSysfs(nil)
 	narrowed := pcieSysfs(pcieEnd{"current_link_width": "8\n"})
-	uncorrectedRise := pcieRewriteAfter(2*time.Second, "aer_dev_nonfatal", "Undefined 2\nTOTAL_ERR_NONFATAL 2\n")
+	uncorrectedRise := pcieRewriteAfterBaseline("aer_dev_nonfatal", "Undefined 2\nTOTAL_ERR_NONFATAL 2\n")
 	failVerdict := []runner.Verdict{runner.VerdictFail}
 	registerHostRunner(hostRunner{
 		dir: "pcie-link-soak", kind: "pcie-link-soak", sources: []string{"pcie_link_soak.cu"},
@@ -147,7 +149,7 @@ func init() {
 			{
 				id: caseFaultMidWindow, name: "a fatal Xid on the device under test",
 				setup:  healthy,
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   failVerdict, marker: `^PCIE_LINK_SOAK_FAIL: `,
 			},
 			{
@@ -180,7 +182,7 @@ func init() {
 			{
 				id: caseTelemetryMissing, name: "no sysfs view of the device",
 				env:    map[string]string{"BURNIN_SYSFS_ROOT": "{dir}/nowhere"},
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   failVerdict, absent: append(append([]string{}, aerKeys...), linkKeys...),
 			},
 			{

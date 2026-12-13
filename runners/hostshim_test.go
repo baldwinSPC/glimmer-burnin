@@ -30,6 +30,9 @@ package runners
 //	CUDASHIM_FAULT_AFTER     (default 1) completions have been asked for, the
 //	                         context faults, and that call and every later one
 //	                         answers the fault, as a real sticky context error
+//	CUDASHIM_COPY_MARK       a file path: one byte is appended to it for each of
+//	                         the first eight memcpy calls the runner makes, so
+//	                         a test can tell how far the runner has got
 //	CUDASHIM_CC              compute capability "major.minor" (default 9.0)
 //	HIPSHIM_GFX              gcnArchName (default gfx942:sramecc+:xnack-)
 //
@@ -44,6 +47,7 @@ const cudaShimSource = `// SPDX-License-Identifier: Apache-2.0
 // A host stand-in for cuda_runtime.h (runners/hostshim_test.go).
 #pragma once
 #include <math.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <atomic>
@@ -135,6 +139,18 @@ inline bool driverMissing() { return std::strcmp(env("CUDASHIM_DRIVER", "ok"), "
 inline bool hung() { return std::getenv("CUDASHIM_HANG") != nullptr; }
 inline int deviceCount() { return static_cast<int>(buses().size()); }
 inline bool validDevice(int d) { return d >= 0 && d < deviceCount(); }
+// copied appends a byte to CUDASHIM_COPY_MARK for each of the first eight copy
+// calls: the file's size is how many copies the runner has issued, the
+// evidence a test waits on instead of a sleep.
+inline void copied() {
+  static std::atomic<int> n{0};
+  const char *p = std::getenv("CUDASHIM_COPY_MARK");
+  if (p == nullptr || *p == '\0' || n.fetch_add(1) >= 8) return;
+  if (FILE *f = std::fopen(p, "a")) {
+    std::fputc('.', f);
+    std::fclose(f);
+  }
+}
 // faultCode is the sticky error the context answers once it has faulted.
 inline cudaError_t faultCode() {
   const char *f = env("CUDASHIM_FAULT", "");
@@ -255,9 +271,32 @@ inline cudaError_t cudaMemGetInfo(size_t *freeBytes, size_t *totalBytes) {
 inline cudaError_t cudaMalloc(void **p, size_t n) {
   *p = nullptr;
   if (cudaError_t e = cudashim::gate()) return e;
-  *p = std::calloc(1, n > 0 ? n : 1);
-  return *p != nullptr ? cudaSuccess : cudaErrorMemoryAllocation;
+  // Page-aligned, as a device allocation is at least: a runner that hands the
+  // pointer to an O_DIRECT transfer (gpudirect-storage through the stand-in
+  // libcufile) needs that alignment, and calloc's 16 bytes make a block
+  // filesystem answer EINVAL before the case's fault is reached.
+  //
+  // An anonymous mapping, not posix_memalign and memset: vram-pattern and
+  // its kin size their working set from cudaMemGetInfo's 8 GiB free, and a
+  // memset commits every page of it, so parallel rows exhaust the host's RAM.
+  // A fresh mapping is zero-filled on first touch, as calloc's large blocks
+  // were. Its length sits in a header page just below the returned pointer.
+  const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  const size_t bytes = n > 0 ? n : 1;
+  const size_t total = page + (bytes + page - 1) / page * page;
+  void *base = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (base == MAP_FAILED) return cudaErrorMemoryAllocation;
+  *static_cast<size_t *>(base) = total;
+  *p = static_cast<char *>(base) + page;
+  return cudaSuccess;
 }
+namespace cudashim {
+inline void unmap(void *p) {
+  if (p == nullptr) return;
+  char *base = static_cast<char *>(p) - static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  munmap(base, *reinterpret_cast<size_t *>(base));
+}
+}  // namespace cudashim
 template <class T> cudaError_t cudaMalloc(T **p, size_t n) { return cudaMalloc(reinterpret_cast<void **>(p), n); }
 inline cudaError_t cudaMallocManaged(void **p, size_t n, unsigned int = 1) { return cudaMalloc(p, n); }
 template <class T> cudaError_t cudaMallocManaged(T **p, size_t n, unsigned int = 1) {
@@ -269,24 +308,27 @@ inline cudaError_t cudaHostAlloc(void **p, size_t n, unsigned int) { return cuda
 template <class T> cudaError_t cudaHostAlloc(T **p, size_t n, unsigned int) {
   return cudaMalloc(reinterpret_cast<void **>(p), n);
 }
-inline cudaError_t cudaFree(void *p) { std::free(p); return cudaSuccess; }
-inline cudaError_t cudaFreeHost(void *p) { std::free(p); return cudaSuccess; }
+inline cudaError_t cudaFree(void *p) { cudashim::unmap(p); return cudaSuccess; }
+inline cudaError_t cudaFreeHost(void *p) { cudashim::unmap(p); return cudaSuccess; }
 inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKind k) {
   if (k == cudaMemcpyDeviceToHost || k == cudaMemcpyDefault) {
     if (cudaError_t e = cudashim::complete(true)) return e;
   } else if (cudaError_t e = cudashim::gate()) {
     return e;
   }
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }
 inline cudaError_t cudaMemcpyAsync(void *dst, const void *src, size_t n, cudaMemcpyKind, cudaStream_t = nullptr) {
   if (cudaError_t e = cudashim::gate()) return e;
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }
 inline cudaError_t cudaMemcpyPeer(void *dst, int, const void *src, int, size_t n) {
   if (cudaError_t e = cudashim::gate()) return e;
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }

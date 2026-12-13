@@ -84,7 +84,8 @@ type hostCase struct {
 	id   caseID
 	name string
 	// env beyond the runner's; "{dir}" expands to the case's scratch
-	// directory, "{lib}" to the stand-in library directory.
+	// directory, "{lib}" to the stand-in library directory, "{odirect}" to a
+	// directory seen to take O_DIRECT I/O (hostharness_odirect_test.go).
 	env   map[string]string
 	setup func(t *testing.T, c *caseDirs)
 	// noNVML leaves the stand-in libnvidia-ml.so.1 off the loader path.
@@ -219,6 +220,12 @@ func runHostCase(t *testing.T, r hostRunner, bin, lib string, c hostCase) {
 	if c.setup != nil {
 		c.setup(t, dirs)
 	}
+	if wantsODirect(r.env, c.env) {
+		if dirs.vars == nil {
+			dirs.vars = map[string]string{}
+		}
+		dirs.vars["odirect"] = oDirectScratch(t)
+	}
 	libDir := lib
 	if c.noNVML {
 		libDir = lib + "-empty"
@@ -232,7 +239,8 @@ func runHostCase(t *testing.T, r hostRunner, bin, lib string, c hostCase) {
 		"LD_LIBRARY_PATH": libDir, "DYLD_LIBRARY_PATH": libDir,
 		"PATH": dirs.bin + ":/usr/bin:/bin", "HOME": dirs.dir, "TMPDIR": dirs.dir,
 		"BURNIN_DURATION_SECONDS": "5", "BURNIN_KMSG_PATH": "{dir}/kmsg",
-		"FAKE_NVML_BUSES": soakBus,
+		"CUDASHIM_COPY_MARK": "{dir}/" + copyMarkFile,
+		"FAKE_NVML_BUSES":    soakBus,
 	}
 	if r.hip {
 		env["BURNIN_RESOURCE_LIMITS"] = "amd.com/gpu=1"
@@ -498,6 +506,31 @@ func TestHostHarnessRowsAreHonest(t *testing.T) {
 }
 
 // sigtermAfter is the kubelet stopping the pod d into the run.
+// copyMarkFile is where the stand-in runtime records the runner's copies
+// (CUDASHIM_COPY_MARK): one byte per copy call, for the first few.
+const copyMarkFile = "copy-mark"
+
+// afterCopies runs act once the runner has issued n copies, the runner's own
+// evidence of how far it has got, in place of a sleep from process start that a
+// loaded host can outrun. The runners read their baselines (an AER counter, an
+// open kernel log) before the copy that follows them, so a fault injected here
+// lands after the baseline and inside the window. If the copies never come
+// within `within`, act runs anyway: the run still ends, and the case's marker
+// shows whether the window was reached.
+func afterCopies(n int, within time.Duration, act func(*caseDirs)) func(*caseDirs, *os.Process) {
+	return func(c *caseDirs, _ *os.Process) {
+		path := filepath.Join(c.dir, copyMarkFile)
+		deadline := time.Now().Add(within)
+		for time.Now().Before(deadline) {
+			if st, err := os.Stat(path); err == nil && st.Size() >= int64(n) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		act(c)
+	}
+}
+
 func sigtermAfter(d time.Duration) func(*caseDirs, *os.Process) { return signalAfter(d, sigterm) }
 
 // errorOrFail is what an interrupted or faulted run may settle as.

@@ -22,6 +22,11 @@ import (
 // zeros, not the pattern: the runner's independent host-side O_DIRECT read
 // finds every word wrong, and a run that gets that far Fails. Every case
 // either stops it earlier or is that Fail; none may Pass.
+//
+// GDS_PATH is {odirect}, a directory seen to take O_DIRECT I/O
+// (hostharness_odirect_test.go), not the case's TMPDIR: on a CI runner whose
+// TMPDIR refuses it, the rows that need a completed write stopped at the first
+// cuFileWrite before their fault fired.
 func init() {
 	measurands := []string{"gds_write_bandwidth_gbs", "gds_read_bandwidth_gbs", "gds_write_latency_us",
 		"gds_write_p99_latency_us", "gds_read_latency_us", "gds_read_p99_latency_us", "gds_miscompares",
@@ -31,7 +36,7 @@ func init() {
 		dir: "gpudirect-storage", kind: "gpudirect-storage", sources: []string{"gpudirect_storage.cu"},
 		shimExtra:  gdsShimExtra,
 		extraFiles: map[string]string{"cufile.h": cufileHeaderSource},
-		env: map[string]string{"GDS_PATH": "{dir}", "GDS_LIBCUFILE": "{dir}/cufile/libcufile.so.0",
+		env: map[string]string{"GDS_PATH": oDirectVar, "GDS_LIBCUFILE": "{dir}/cufile/libcufile.so.0",
 			"GDS_SIZE_MB": "1", "GDS_IO_KB": "64"},
 		cases: []hostCase{
 			{
