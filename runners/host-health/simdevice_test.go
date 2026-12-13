@@ -134,6 +134,18 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 				} else if got := res.Metrics["amdGpus"]; got != fmt.Sprint(p.GPUs) {
 					t.Errorf("amdGpus = %q, want %d: the card is still on the bus", got, p.GPUs)
 				}
+				if !nvidia && !p.ECC {
+					// An AMD part with no RAS block (Strix Halo) gives
+					// host-health nothing per device to read: the card is on
+					// the bus and the ECC counter is honestly n/a either way.
+					// The loss is the device runners' to find (one device
+					// fewer than the bus lists: ExpectedHardwareAbsent, in
+					// cmd/burnin's simulated run).
+					if !res.Unmeasurable["eccUncorrectedLifetime"] {
+						t.Errorf("eccUncorrectedLifetime must stay declared n/a on a part with no RAS:\n%s", out)
+					}
+					return
+				}
 				if v, ok := res.Metrics["eccUncorrectedLifetime"]; ok || res.Unmeasurable["eccUncorrectedLifetime"] {
 					t.Errorf("eccUncorrectedLifetime = %q with a GPU unreachable; it must be omitted:\n%s", v, out)
 				}
