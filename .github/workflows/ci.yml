@@ -172,7 +172,10 @@ jobs:
           # finding would hide the rest behind it.
           rc=0
           while IFS= read -r -d '' f; do
-            clang-tidy --quiet "$f" -- -std=c++17 -I"$(dirname "$f")" || rc=1
+            # -I runners/common: the shared headers (#693), as cxxtests_test.go
+            # compiles them.
+            clang-tidy --quiet "$f" -- -std=c++17 -I"$(dirname "$f")" \
+              -Irunners/common -Irunners/common/kmsg || rc=1
           done < <(find runners -name '*_test.cc' -print0)
           exit $rc
 
@@ -554,9 +557,12 @@ jobs:
   # So the selection is:
   #
   #   * the runners this change TOUCHES — which is the case that matters, because
-  #     a runner's Docker build context is its own directory and nothing else can
-  #     affect it. The PR that shipped the two broken Dockerfiles touched exactly
-  #     those directories;
+  #     a runner's Docker build context is its own directory plus, for the C++
+  #     runners, the shared runners/common tree passed as the named context
+  #     `common` (#693), and nothing else can affect it. A change under
+  #     runners/common touches every runner whose Dockerfile COPYs --from=common.
+  #     The PR that shipped the two broken Dockerfiles touched exactly those
+  #     directories;
   #   * plus the runners that cost almost nothing (every build stage is
   #     --platform=$BUILDPLATFORM, so nothing runs emulated), as a standing smoke
   #     test that the build tooling itself still works;
@@ -600,7 +606,10 @@ jobs:
           # Space-separated, not newline-separated: this is both iterated over and
           # membership-tested with `case " $all " in *" $d "*`, and that pattern
           # silently matches nothing against newlines.
-          all=$(ls -d runners/*/ | xargs -n1 basename | sort | tr '\n' ' ')
+          # runners/common is not a runner: it is the shared source tree the
+          # C++ runners COPY --from (a BuildKit named context), so it has no
+          # Dockerfile and no image of its own.
+          all=$(ls -d runners/*/ | xargs -n1 basename | grep -vx common | sort | tr '\n' ' ')
 
           # A runner is CHEAP when no RUN executes in an emulated stage — that is,
           # every stage with work in it is pinned to --platform=$BUILDPLATFORM and
@@ -642,6 +651,15 @@ jobs:
               for d in $changed; do
                 case " $all " in *" $d "*) touched="$touched $d" ;; esac
               done
+              # A change under runners/common reaches every runner whose
+              # Dockerfile COPYs from it, so each of those is touched too.
+              if printf '%s\n' $changed | grep -qx common; then
+                for d in $all; do
+                  if grep -q -- '--from=common' "runners/$d/Dockerfile"; then
+                    touched="$touched $d"
+                  fi
+                done
+              fi
               selected=$(printf '%s\n' $touched $cheap | sort -u)
               why="changed:${touched:- none} + always:${cheap}"
             fi
@@ -809,6 +827,11 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: runners/${{ matrix.runner }}
+          # The shared C++ sources (#693): a runner's Dockerfile reaches them
+          # with COPY --from=common. Passed to every runner, and unused by the
+          # ones that do not refer to it. publish-runner.yml passes the same.
+          build-contexts: |
+            common=runners/common
           # ONE platform, matching the host. Both are still covered — by the other
           # leg of the matrix, on its own native runner. An arm64-only runner image
           # is unusable by every x86 adopter (H100, B200, MI300), which was the

@@ -184,7 +184,7 @@ func TestTelemetrySeriesReadsEachDevicesPostWarmupClockAsWindowMeans(t *testing.
 }
 
 // p2pTelemetry renders p2p-link-soak's artifact the way
-// runners/p2p-link-soak/p2p_soak.h renderTelemetry does: a header, then one
+// runners/common/p2p_soak.h renderTelemetry does: a header, then one
 // line per (link, window).
 func p2pTelemetry(windows int, bw func(link string, w int) float64) string {
 	var b strings.Builder

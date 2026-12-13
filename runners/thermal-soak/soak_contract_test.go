@@ -47,19 +47,70 @@ const (
 	p2pLinkSoakDir     = "../p2p-link-soak"
 	p2pLinkSoakRocmDir = "../p2p-link-soak-rocm"
 	cpuBenchDir        = "../cpu-bench"
+	// commonDir is runners/common, the one copy of the shared C++ sources
+	// (#693). A runner takes a file from it with COPY --from=common.
+	commonDir = "../common"
 )
 
-// sharedSources are byte-identical in both runner directories. They are copies
-// rather than a shared path because the publish-runner workflow builds each
-// runner with its OWN directory as the Docker build context, and COPY cannot
-// reach outside a build context.
+// commonCopy matches a Dockerfile line taking files from the named context.
+var commonCopy = regexp.MustCompile(`(?m)^\s*COPY\s+--from=common\s+(.+)$`)
+
+// takesShared reports whether dir's Dockerfile COPYs rel from runners/common.
+func takesShared(t *testing.T, dir, rel string) bool {
+	t.Helper()
+	df, err := os.ReadFile(filepath.Join(dir, "Dockerfile")) //nolint:gosec // a path under runners/
+	if err != nil {
+		t.Fatalf("reading %s/Dockerfile: %v", dir, err)
+	}
+	for _, m := range commonCopy.FindAllStringSubmatch(string(df), -1) {
+		fields := strings.Fields(m[1])
+		for _, f := range fields[:len(fields)-1] {
+			if f == rel {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sourcePath resolves a file a runner carries: its own, or the shared copy it
+// COPYs from runners/common.
+func sourcePath(t *testing.T, dir, rel string) string {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, rel)); err == nil {
+		return filepath.Join(dir, rel)
+	}
+	if takesShared(t, dir, rel) {
+		return filepath.Join(commonDir, rel)
+	}
+	return filepath.Join(dir, rel)
+}
+
+// requireShared fails unless every dir takes rel from runners/common. The one
+// copy can no longer drift; what this names is a runner dropping the file or
+// growing a fork of its own, which would end the sharing with nothing failing.
+func requireShared(t *testing.T, rel, why string, dirs map[string]string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(commonDir, rel)); err != nil {
+		t.Fatalf("runners/common/%s: %v", rel, err)
+	}
+	for _, name := range sortedDirNames(dirs) {
+		if _, err := os.Stat(filepath.Join(dirs[name], rel)); err == nil {
+			t.Errorf("runners/%s carries its own %s; %s — delete it and COPY --from=common", name, rel, why)
+		}
+		if !takesShared(t, dirs[name], rel) {
+			t.Errorf("runners/%s/Dockerfile does not COPY %s --from=common; %s", name, rel, why)
+		}
+	}
+}
+
+// sharedSources are the soak engine every soak runner shares: one copy each, in
+// runners/common.
 var sharedSources = []string{"soak_core.cuh", "nvml_dynamic.h", "kmsg/kmsg_watch.h", "soak_series.h"}
 
-// otherSoakDirs are every OTHER directory that carries a byte-identical copy
-// of sharedSources, checked against thermal-soak as the canonical copy.
+// otherSoakDirs are every OTHER directory that runs the shared engine.
 // power-swing joined gpu-burn here for the same reason gpu-burn was here
-// first: it shares thermal-soak's engine byte-for-byte (soak_core.cuh,
-// nvml_dynamic.h, kmsg/kmsg_watch.h) and differs only in its own main().
+// first: it shares thermal-soak's engine and differs only in its own main().
 var otherSoakDirs = map[string]string{
 	"gpu-burn":    gpuBurnDir,
 	"power-swing": powerSwingDir,
@@ -71,27 +122,17 @@ var otherSoakDirs = map[string]string{
 //
 // The runners are only comparable — same load, same sampler, so
 // sustainedThroughputTflops means the same thing across all of them — for as
-// long as the copies agree. A fix applied to one copy and not the others would
+// long as they run the same engine. A runner that grew its own copy would
 // leave two tests silently measuring different things under one set of metric
 // names, which is precisely the failure pkg/contract's naming rules exist to
 // prevent.
 func TestSharedSoakSourcesAreIdentical(t *testing.T) {
+	dirs := map[string]string{"thermal-soak": thermalSoakDir}
+	for k, v := range otherSoakDirs {
+		dirs[k] = v
+	}
 	for _, name := range sharedSources {
-		a, err := os.ReadFile(filepath.Join(thermalSoakDir, name))
-		if err != nil {
-			t.Fatalf("reading thermal-soak/%s: %v", name, err)
-		}
-		for _, other := range sortedDirNames(otherSoakDirs) {
-			dir := otherSoakDirs[other]
-			b, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatalf("reading %s/%s: %v", other, name, err)
-			}
-			if string(a) != string(b) {
-				t.Errorf("%s has drifted between runners/thermal-soak and runners/%s (%d vs %d bytes); "+
-					"copy one over the other", name, other, len(a), len(b))
-			}
-		}
+		requireShared(t, name, "the soak kinds are one implementation", dirs)
 	}
 }
 
@@ -102,18 +143,11 @@ func TestSharedSoakSourcesAreIdentical(t *testing.T) {
 // through the same Watch. Seven today; the count is not the point, agreement
 // is.
 //
-// It lives here rather than in runners/sharedsource_test.go because that
-// guard's scan is deliberately top-level-only (os.ReadDir, no recursion), so a
-// file inside a kmsg/ subdirectory — needed because runners/thermal-soak/
-// already holds this Go package and cannot also hold a .cc file — is invisible
-// to it. Nothing else checks the ROCm pair's copies, or checks any copy against
-// the NVIDIA ones, without this.
-//
 // The highest-risk code in kmsg/kmsg_watch.h is the OS-facing fd/lseek/EPIPE
-// mechanics, reused byte-for-byte by every one of them rather than hand-folded
-// separately into each engine — see that file's own header comment for why a
-// second, independently-maintained copy of exactly that logic is the drift this
-// project's "duplication that has to be checked" rule exists to catch.
+// mechanics, reused by every one of them rather than hand-folded separately
+// into each engine — see that file's own header comment for why a second,
+// independently-maintained copy of exactly that logic is the drift this
+// project exists to avoid. It is one file in runners/common.
 func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 	const rel = "kmsg/kmsg_watch.h"
 	dirs := map[string]string{
@@ -132,26 +166,7 @@ func TestKmsgWatchIsIdenticalAcrossEverySoakRunner(t *testing.T) {
 		"p2p-link-soak-rocm": p2pLinkSoakRocmDir,
 		"cpu-bench":          cpuBenchDir,
 	}
-	const canonical = "thermal-soak"
-	want, err := os.ReadFile(filepath.Join(dirs[canonical], rel))
-	if err != nil {
-		t.Fatalf("reading %s/%s: %v", canonical, rel, err)
-	}
-	for _, name := range sortedDirNames(dirs) {
-		if name == canonical {
-			continue
-		}
-		got, err := os.ReadFile(filepath.Join(dirs[name], rel))
-		if err != nil {
-			t.Fatalf("reading %s/%s: %v", name, rel, err)
-		}
-		if string(got) != string(want) {
-			t.Errorf("%s/%s has drifted from %s/%s (%d vs %d bytes); copy one over the other — "+
-				"the fd/lseek/EPIPE mechanics in this file are meant to be ONE implementation, "+
-				"not several independently-maintained copies of similar logic",
-				name, rel, canonical, rel, len(got), len(want))
-		}
-	}
+	requireShared(t, rel, "the fd/lseek/EPIPE mechanics in this file are meant to be ONE implementation", dirs)
 }
 
 func sortedDirNames(m map[string]string) []string {
@@ -164,34 +179,19 @@ func sortedDirNames(m map[string]string) []string {
 }
 
 // TestEveryCudaRunnerCarriesTheOneNvmlHeader names the runners that resolve
-// NVML through nvml_dynamic.h and holds each copy byte-identical to this
-// runner's.
+// NVML through nvml_dynamic.h and holds each to the one copy in runners/common.
 //
 // clockprobe and gemm-sweep used to carry a SUBSET without the ECC entry
-// points, checked here constant by constant. #952 gave them, vram-pattern and
-// memory-bw the memory-health reads (mem_health.h), so there is now one
-// header. runners/sharedsource_test.go already refuses two copies that differ,
-// but it is derived from filenames: a deleted or renamed copy would simply stop
-// being shared and that sweep would pass. These are ABI constants — a shifted
-// throttle bit or memory-location value makes a runner mis-read the driver and
-// nothing at runtime would notice — so the list is named.
+// points. #952 gave them, vram-pattern and memory-bw the memory-health reads
+// (mem_health.h), so there is now one header. These are ABI constants — a
+// shifted throttle bit or memory-location value makes a runner mis-read the
+// driver and nothing at runtime would notice — so the list is named.
 func TestEveryCudaRunnerCarriesTheOneNvmlHeader(t *testing.T) {
-	want, err := os.ReadFile(filepath.Join(thermalSoakDir, "nvml_dynamic.h"))
-	if err != nil {
-		t.Fatalf("reading the soak header: %v", err)
-	}
-	for _, dir := range []string{gpuBurnDir, powerSwingDir, clockprobeDir, "../gemm-sweep", "../vram-pattern", "../memory-bw",
-		"../compute-smoke", "../compute-smoke-sm10x"} {
-		got, err := os.ReadFile(filepath.Join(dir, "nvml_dynamic.h"))
-		if err != nil {
-			t.Errorf("%s must carry nvml_dynamic.h: %v", dir, err)
-			continue
-		}
-		if string(got) != string(want) {
-			t.Errorf("%s/nvml_dynamic.h differs from thermal-soak's; it is one NVML ABI and must stay "+
-				"byte-identical (copy it, do not edit one side)", dir)
-		}
-	}
+	requireShared(t, "nvml_dynamic.h", "it is one NVML ABI", map[string]string{
+		"thermal-soak": thermalSoakDir, "gpu-burn": gpuBurnDir, "power-swing": powerSwingDir,
+		"clockprobe": clockprobeDir, "gemm-sweep": "../gemm-sweep", "vram-pattern": "../vram-pattern",
+		"memory-bw": "../memory-bw", "compute-smoke": "../compute-smoke", "compute-smoke-sm10x": "../compute-smoke-sm10x",
+	})
 }
 
 // emittedKeyPattern finds every metric key a runner can print. The '=' is part
@@ -204,7 +204,7 @@ func emittedKeys(t *testing.T, dir string, files ...string) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	for _, f := range files {
-		src, err := os.ReadFile(filepath.Join(dir, f))
+		src, err := os.ReadFile(sourcePath(t, dir, f)) //nolint:gosec // a path under runners/
 		if err != nil {
 			t.Fatalf("reading %s/%s: %v", dir, f, err)
 		}
@@ -521,7 +521,7 @@ func TestExtendedTelemetryKeysLandOnRegisteredNames(t *testing.T) {
 		}
 	}
 
-	src, err := os.ReadFile(filepath.Join(thermalSoakDir, "soak_core.cuh"))
+	src, err := os.ReadFile(filepath.Join(commonDir, "soak_core.cuh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,26 +619,15 @@ func containsString(list []string, want string) bool {
 // barrier to ONE implementation. Both power-swing images are dispatched for
 // one Group test, and the ranks of a mixed group speak this protocol to each
 // other, so a fix in one copy and not the other is two images that cannot
-// rendezvous — or, worse, that agree on a start computed two ways. The
-// generic guard in runners/sharedsource_test.go would also catch drift; this
-// one names the pair, so deleting a copy fails rather than passes.
+// rendezvous — or, worse, that agree on a start computed two ways. There is
+// one copy, in runners/common; this names the pair, so a runner dropping it or
+// forking it fails rather than passes.
 //
 // Each image must also print the barrier's figures under the same names in
 // its soak swing, so a Group result folds them whichever vendor ran.
 func TestBothPowerSwingImagesShareTheRackBarrier(t *testing.T) {
-	const name = "rack_barrier.h"
-	a, err := os.ReadFile(filepath.Join(powerSwingDir, name))
-	if err != nil {
-		t.Fatalf("reading power-swing/%s: %v", name, err)
-	}
-	b, err := os.ReadFile(filepath.Join(powerSwingRocmDir, name))
-	if err != nil {
-		t.Fatalf("reading power-swing-rocm/%s: %v", name, err)
-	}
-	if string(a) != string(b) {
-		t.Errorf("%s has drifted between runners/power-swing and runners/power-swing-rocm (%d vs %d bytes); "+
-			"copy one over the other", name, len(a), len(b))
-	}
+	requireShared(t, "rack_barrier.h", "the ranks of a mixed group speak this protocol to each other",
+		map[string]string{"power-swing": powerSwingDir, "power-swing-rocm": powerSwingRocmDir})
 
 	for _, c := range []struct {
 		image string

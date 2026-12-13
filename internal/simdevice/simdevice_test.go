@@ -251,7 +251,12 @@ func TestFoldTablesMatchTheRunnersSource(t *testing.T) {
 			if r.Source == "" {
 				continue
 			}
+			// A runner's own source, or the shared one it COPYs from
+			// runners/common (p2p_soak.h, #693).
 			src, err := os.ReadFile(filepath.Join("..", "..", "runners", r.Dir, r.Source))
+			if os.IsNotExist(err) {
+				src, err = os.ReadFile(filepath.Join("..", "..", "runners", "common", r.Source))
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -282,9 +287,25 @@ func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
 			have[r.Dir] = true
 		}
 	}
-	matches, err := filepath.Glob("../../runners/*/device_fold.h")
+	// The device-folding runners are the ones whose Dockerfile takes
+	// device_fold.h from runners/common (#693).
+	dockerfiles, err := filepath.Glob("../../runners/*/Dockerfile")
 	if err != nil {
 		t.Fatal(err)
+	}
+	takesFold := regexp.MustCompile(`(?m)^\s*COPY\s+--from=common\s.*\bdevice_fold\.h\b`)
+	var matches []string
+	for _, df := range dockerfiles {
+		body, err := os.ReadFile(df) //nolint:gosec // a path under runners/
+		if err != nil {
+			t.Fatal(err)
+		}
+		if takesFold.Match(body) {
+			matches = append(matches, df)
+		}
+	}
+	if len(matches) == 0 {
+		t.Fatal("no runner COPYs device_fold.h --from=common, which cannot be right")
 	}
 	// notYetSimulated are device-folding runners whose verdict this package's
 	// one-process model cannot produce yet; each is named with why.

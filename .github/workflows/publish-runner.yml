@@ -456,6 +456,10 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: runners/${{ matrix.runner }}
+          # The shared C++ sources (#693), reached with COPY --from=common; the
+          # same named context ci.yml's runner-images job passes.
+          build-contexts: |
+            common=runners/common
           platforms: ${{ matrix.platform }}
           # push-by-digest publishes CONTENT and no tag. The merge job below is
           # the only thing that creates the version tag, which is what makes a

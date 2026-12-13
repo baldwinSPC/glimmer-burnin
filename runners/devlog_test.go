@@ -17,10 +17,9 @@ import (
 // devlogSoaks are the runners that keep the per-device series and event log
 // (#755): every soak engine, both vendors.
 //
-// sharedsource_test.go already fails if two copies of devlog.h differ. What it
-// cannot see is a copy that is MISSING, or one that is present and never
-// built or never emitted — the image would ship the old record and nothing
-// would say so. This is that half.
+// devlog.h is one file in runners/common. What that cannot see is a runner
+// that stopped COPYing it, or one that carries it and never emits — the image
+// would ship the old record and nothing would say so. This is that half.
 var devlogSoaks = map[string]string{
 	"thermal-soak":      "soak_core.cuh",
 	"gpu-burn":          "soak_core.cuh",
@@ -56,7 +55,7 @@ func TestEveryGoSoakKeepsTheDeviceLog(t *testing.T) {
 
 func TestEverySoakKeepsTheDeviceLog(t *testing.T) {
 	for dir, emitter := range devlogSoaks {
-		if _, err := os.Stat(filepath.Join(dir, "devlog.h")); err != nil {
+		if err := statRunnerFile(t, dir, "devlog.h"); err != nil {
 			t.Errorf("%s has no devlog.h: %v", dir, err)
 			continue
 		}
@@ -64,10 +63,10 @@ func TestEverySoakKeepsTheDeviceLog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(docker), "COPY devlog.h /src/devlog.h") {
+		if !strings.Contains(string(docker), "COPY --from=common devlog.h /src/devlog.h") {
 			t.Errorf("%s/Dockerfile does not copy devlog.h into the build; the image would not compile", dir)
 		}
-		src, err := os.ReadFile(filepath.Join(dir, emitter))
+		src, err := readRunnerSource(t, dir, emitter)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +83,7 @@ func TestEverySoakKeepsTheDeviceLog(t *testing.T) {
 // beside metric lines.
 func TestDevlogArtifactIsValidNDJSON(t *testing.T) {
 	cxx := compiler(t)
-	inc, err := filepath.Abs("gpu-burn")
+	inc, err := filepath.Abs(commonDir)
 	if err != nil {
 		t.Fatal(err)
 	}

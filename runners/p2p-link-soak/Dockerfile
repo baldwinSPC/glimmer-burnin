@@ -40,8 +40,9 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
-COPY p2p_link_soak.cu p2p_soak.h nvlink_counters.h nvml_dynamic.h device_fold.h /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY p2p_link_soak.cu nvlink_counters.h /src/
+COPY --from=common p2p_soak.h nvml_dynamic.h device_fold.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change.  -static-libstdc++/-static-libgcc go through

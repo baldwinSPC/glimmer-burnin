@@ -14,13 +14,12 @@ import (
 	"testing"
 )
 
-// Several runners carry byte-identical copies of the same source file.
+// Several runners still carry byte-identical copies of the same source file.
 //
-// That duplication is STRUCTURAL and cannot be factored out: each runner is its
-// own Docker build context, `COPY` cannot reach outside it, and each image
-// builds a throwaway Go module from the files in its own directory. It is the
-// same constraint that puts cxxtests_test.go and the memory-bw metric-name test
-// in this package rather than beside their runners.
+// The shared C++ headers have moved to runners/common, one copy each, reached
+// through a BuildKit named context (sharedtree_test.go, #693). What is still
+// copied — the Go sources each image builds into a throwaway module from its
+// own directory, and the build scripts — is guarded here until it moves too.
 //
 // pins_test.go already cites this duplication as the precedent for accepting
 // other duplication — and until now NOTHING CHECKED IT. Four files were copied
@@ -234,65 +233,12 @@ func describe(groups map[string][]string) string {
 }
 
 func sortedNames(m map[string]map[string][]string) []string {
-	out := make([]string, 0, len(pinnedShared))
-	for k := range pinnedShared {
+	out := make([]string, 0, len(m))
+	for k := range m {
 		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out
-}
-
-// TestMfmaTileLayoutIsCarriedAndShared holds compute-smoke-rocm's CDNA lane
-// layout to gemm-sweep-rocm's.
-//
-// The drift sweep above is derived, so it would keep passing if one of the two
-// copies were deleted (a file in one runner is "not shared; nothing to keep in
-// step") — and compute-smoke-rocm's MFMA kernels would then be indexing with a
-// layout nothing else checks. A wrong layout does not crash; it fails a healthy
-// part. So the pair is named here and must exist and be byte-identical.
-func TestMfmaTileLayoutIsCarriedAndShared(t *testing.T) {
-	const name = "tile_layout.h"
-	var want []byte
-	for _, dir := range []string{"gemm-sweep-rocm", "compute-smoke-rocm"} {
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatalf("%s must carry %s (the shared MFMA lane layout): %v", dir, name, err)
-		}
-		if want == nil {
-			want = body
-			continue
-		}
-		if string(body) != string(want) {
-			t.Errorf("%s/%s differs from gemm-sweep-rocm/%s; they are one layout and must stay "+
-				"byte-identical (copy it, do not edit one side)", dir, name, name)
-		}
-	}
-}
-
-// TestVramPatternHeadersAreSharedWithTheROCmSibling holds the one promise
-// vram-pattern-rocm's whole design rests on (#649): its patterns, fault keys,
-// range accounting and coverage arithmetic ARE the NVIDIA runner's, byte for
-// byte, so the unit tests beside runners/vram-pattern cover both vendors.
-//
-// TestSharedRunnerSourcesDoNotDrift already refuses two copies that differ,
-// but it is derived from filenames: a rename or a deleted copy in one runner
-// would simply stop the file being shared, and that sweep would pass while
-// the two vendors quietly began answering "which word was wrong" differently.
-// This names the pair so the sharing itself cannot end without a failure.
-func TestVramPatternHeadersAreSharedWithTheROCmSibling(t *testing.T) {
-	for _, name := range []string{"vram_pattern.h", "vram_budget.h"} {
-		a, err := os.ReadFile(filepath.Join("vram-pattern", name))
-		if err != nil {
-			t.Fatalf("vram-pattern/%s: %v", name, err)
-		}
-		b, err := os.ReadFile(filepath.Join("vram-pattern-rocm", name))
-		if err != nil {
-			t.Fatalf("vram-pattern-rocm/%s: %v — the ROCm sibling must carry the shared header, not its own", name, err)
-		}
-		if string(a) != string(b) {
-			t.Errorf("%s differs between vram-pattern and vram-pattern-rocm; copy the NVIDIA runner's over the other", name)
-		}
-	}
 }
 
 // pinnedShared are copies that MUST exist, byte-identical, in every runner
@@ -328,36 +274,6 @@ func TestPinnedSharedFilesAreIdentical(t *testing.T) {
 	}
 }
 
-// TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling names the headers the
-// two power-swing images share, so the pair cannot quietly stop being a pair.
-//
-// The derived sweep above would keep passing if one copy were deleted or
-// renamed (one carrier is "not shared"), and power-swing-rocm's pulse mode
-// would then refuse, grid and judge by rules nothing holds to the CUDA image's.
-// pulse_core.h is the configuration refusals, step grid, FMA reference values,
-// verdict order and rack-alignment fold (#686); rack_barrier.h is the Group
-// start barrier both images meet at (#961). A mixed rack runs as one group
-// only while both are byte-identical.
-func TestPowerSwingPulseHeadersAreSharedWithTheROCmSibling(t *testing.T) {
-	for _, name := range []string{"pulse_core.h", "rack_barrier.h"} {
-		var want []byte
-		for _, dir := range []string{"power-swing", "power-swing-rocm"} {
-			body, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				t.Fatalf("%s must carry %s (shared with the other power-swing image): %v", dir, name, err)
-			}
-			if want == nil {
-				want = body
-				continue
-			}
-			if string(body) != string(want) {
-				t.Errorf("%s/%s differs from power-swing/%s; both images must stay byte-identical "+
-					"(copy it, do not edit one side)", dir, name, name)
-			}
-		}
-	}
-}
-
 func pinnedNames() []string {
 	out := make([]string, 0, len(pinnedShared))
 	for k := range pinnedShared {
@@ -367,22 +283,49 @@ func pinnedNames() []string {
 	return out
 }
 
-// TestPCIeLinkHeaderIsSharedWithTheROCmSibling is the same promise for
-// pcie-link-soak (#942): the sysfs reading, the downgrade rule, the AER
-// deltas and the verdict are one implementation on both vendors, so the
-// fake-sysfs tests beside runners/pcie-link-soak cover the ROCm image too.
-func TestPCIeLinkHeaderIsSharedWithTheROCmSibling(t *testing.T) {
-	for _, name := range []string{"pcie_link.h", "device_fold.h"} {
-		a, err := os.ReadFile(filepath.Join("pcie-link-soak", name))
-		if err != nil {
-			t.Fatalf("pcie-link-soak/%s: %v", name, err)
+// sharedPairs are shared headers whose SHARING is the design, named so it
+// cannot quietly end. runners/common holds one copy, so the copies can no
+// longer differ; what can still happen is one runner growing its own fork, or
+// dropping the file, and its sibling then answering the question by different
+// rules with nothing failing. Each runner listed must take the file from
+// runners/common.
+var sharedPairs = map[string][]string{
+	// compute-smoke-rocm's MFMA kernels index with gemm-sweep-rocm's CDNA lane
+	// layout; a wrong layout does not crash, it fails a healthy part.
+	"tile_layout.h": {"gemm-sweep-rocm", "compute-smoke-rocm"},
+	// vram-pattern-rocm's patterns, fault keys, range accounting and coverage
+	// arithmetic ARE the NVIDIA runner's (#649), so one set of unit tests
+	// covers both vendors.
+	"vram_pattern.h": {"vram-pattern", "vram-pattern-rocm"},
+	"vram_budget.h":  {"vram-pattern", "vram-pattern-rocm"},
+	// pulse_core.h is the configuration refusals, step grid, FMA reference
+	// values, verdict order and rack-alignment fold (#686); rack_barrier.h is
+	// the Group start barrier both power-swing images meet at (#961). A mixed
+	// rack runs as one group only while both images share them.
+	"pulse_core.h":   {"power-swing", "power-swing-rocm"},
+	"rack_barrier.h": {"power-swing", "power-swing-rocm"},
+	// pcie-link-soak (#942): the sysfs reading, the downgrade rule, the AER
+	// deltas and the verdict are one implementation on both vendors.
+	"pcie_link.h":   {"pcie-link-soak", "pcie-link-soak-rocm"},
+	"device_fold.h": {"pcie-link-soak", "pcie-link-soak-rocm"},
+}
+
+func TestNamedPairsTakeTheSharedCopy(t *testing.T) {
+	names := make([]string, 0, len(sharedPairs))
+	for name := range sharedPairs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(commonDir, name)); err != nil {
+			t.Errorf("runners/common/%s is gone; %v depend on sharing it: %v", name, sharedPairs[name], err)
+			continue
 		}
-		b, err := os.ReadFile(filepath.Join("pcie-link-soak-rocm", name))
-		if err != nil {
-			t.Fatalf("pcie-link-soak-rocm/%s: %v — the ROCm sibling must carry the shared header, not its own", name, err)
-		}
-		if string(a) != string(b) {
-			t.Errorf("%s differs between pcie-link-soak and pcie-link-soak-rocm; copy the NVIDIA runner's over the other", name)
+		for _, dir := range sharedPairs[name] {
+			if !commonFiles(dir)[name] {
+				t.Errorf("runners/%s/Dockerfile does not COPY %s --from=common; it shares that header with %v "+
+					"by design, so it must take the one copy rather than carry its own", dir, name, sharedPairs[name])
+			}
 		}
 	}
 }

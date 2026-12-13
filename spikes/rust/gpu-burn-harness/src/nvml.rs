@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 
-//! The NVML surface of runners/gpu-burn/nvml_dynamic.h, resolved with
+//! The NVML surface of runners/common/nvml_dynamic.h, resolved with
 //! dlopen/dlsym declared directly against libc — no `libloading`, no
 //! `nvml-wrapper`, no crate graph. Only the entry points the spike's sampler
 //! reads are resolved; throttle reasons and power limits are not ported.

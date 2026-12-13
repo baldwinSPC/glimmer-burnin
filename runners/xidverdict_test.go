@@ -22,11 +22,10 @@ var fatalKmsgFails = regexp.MustCompile(`xidFatalOnTest\s*>\s*0\)\s*\{\s*return\
 func TestAFatalKernelLogVerdictIsDocumented(t *testing.T) {
 	found := 0
 	for _, dir := range runnerDirs(t) {
-		srcs, _ := filepath.Glob(filepath.Join(dir, "*.c*"))
-		hs, _ := filepath.Glob(filepath.Join(dir, "*.h"))
 		fails := false
-		for _, p := range append(srcs, hs...) {
-			if strings.HasSuffix(p, "_test.cc") {
+		for _, p := range topLevelSources(t, dir) {
+			if strings.HasSuffix(p, "_test.cc") ||
+				!(strings.HasPrefix(filepath.Ext(p), ".c") || filepath.Ext(p) == ".h") {
 				continue
 			}
 			b, err := os.ReadFile(p) //nolint:gosec // a path under runners/

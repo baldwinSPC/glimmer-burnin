@@ -230,7 +230,7 @@ verdict here stays comparable with the upstream tool's published numbers.
 ## Build
 
 ```sh
-docker build -t glimmer-burnin-memory-bw:dev .
+docker build --build-context common=../common -t glimmer-burnin-memory-bw:dev .
 ```
 
 Build args:

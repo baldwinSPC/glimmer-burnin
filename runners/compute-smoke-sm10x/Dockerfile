@@ -108,13 +108,13 @@ COPY arch_match.h /src/arch_match.h
 # Shared across every runner that iterates devices (docs/dev/multi-device.md);
 # duplicated because each runner is its own Docker build context and COPY
 # cannot leave one. runners/devicefold_test.go refuses drift between copies.
-COPY device_fold.h /src/device_fold.h
+COPY --from=common device_fold.h /src/device_fold.h
 # Memory health around the run (#952): ECC, the row remapper, the PCIe link
 # (NVML, dlopened at runtime, so nothing NVIDIA is linked) and the kernel log's
 # Xid lines. Shared byte-identically with vram-pattern, memory-bw, clockprobe
 # and gemm-sweep; runners/sharedsource_test.go refuses drift.
-COPY mem_health.h ecc_gate.h nvml_dynamic.h /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY --from=common mem_health.h ecc_gate.h nvml_dynamic.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change.  -static-libstdc++/-static-libgcc are host-compiler

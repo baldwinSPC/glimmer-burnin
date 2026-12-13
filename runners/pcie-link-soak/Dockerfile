@@ -26,8 +26,9 @@ FROM ${CUDA_IMAGE} AS build
 # against the CUDA runtime headers, which also keeps the CUDA-arch guard in
 # runners/cudaarch_test.go honest: it applies to every nvcc build, and this is
 # not one.
-COPY pcie_link_soak.cu pcie_link.h device_fold.h /src/
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY pcie_link_soak.cu /src/
+COPY --from=common pcie_link.h device_fold.h /src/
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # The same static-link posture as gpu-burn: the CUDA runtime linked statically
 # (libcudart_static, which needs librt and libdl, both part of libc on glibc >=

@@ -309,21 +309,20 @@ func TestPublishWorkflowCanSelectTheNCCLGencode(t *testing.T) {
 func TestRuntimeArchGateIsWiredWhereverItIsIncluded(t *testing.T) {
 	n := 0
 	for _, d := range runnerDirs(t) {
-		if _, err := os.Stat(filepath.Join(d, "cuda_arch_gate.h")); err != nil {
+		if err := statRunnerFile(t, d, "cuda_arch_gate.h"); err != nil {
 			continue
 		}
 		n++
 		df, _ := os.ReadFile(filepath.Join(d, "Dockerfile"))
-		if !strings.Contains(string(df), "COPY cuda_arch_gate.h") || !strings.Contains(string(df), "built_targets.h") {
+		if !strings.Contains(string(df), "COPY --from=common cuda_arch_gate.h") || !strings.Contains(string(df), "built_targets.h") {
 			t.Errorf("%s/Dockerfile does not copy cuda_arch_gate.h and write built_targets.h", d)
 		}
 		called := false
-		entries, _ := os.ReadDir(d)
-		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".cu") && !strings.HasSuffix(e.Name(), ".cuh") {
+		for _, p := range topLevelSources(t, d) {
+			if !strings.HasSuffix(p, ".cu") && !strings.HasSuffix(p, ".cuh") {
 				continue
 			}
-			src, _ := os.ReadFile(filepath.Join(d, e.Name()))
+			src, _ := os.ReadFile(p) //nolint:gosec // a path under runners/
 			if strings.Contains(string(src), "cudaarch::refusal(") {
 				called = true
 			}

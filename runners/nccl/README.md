@@ -591,7 +591,7 @@ on B200, L40S or A100 gets an image with no kernels for its part and must
 rebuild:
 
 ```sh
-docker build \
+docker build --build-context common=runners/common \
   --build-arg NCCL_GENCODE=-gencode=arch=compute_100,code=sm_100 \
   --build-arg CUDA_ARCH=sm_100 \
   runners/nccl        # B200 / GB200

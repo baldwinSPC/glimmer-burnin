@@ -143,7 +143,7 @@ It is now covered three ways, in ascending order of how much they prove:
    capability it does not have:
 
    ```console
-   $ docker build --target build -t cs-build .
+   $ docker build --build-context common=../common --target build -t cs-build .
    $ docker run --rm --gpus all cs-build bash -c '
        nvcc -std=c++17 -O3 -arch=sm_121a --expt-relaxed-constexpr \
          -DBURNIN_CUDA_ARCH=\"sm_121a\" \
@@ -372,7 +372,7 @@ could produce a passing result without the FP4 units.
 ## Build
 
 ```sh
-docker build -t glimmer-burnin-compute-smoke:dev .
+docker build --build-context common=../common -t glimmer-burnin-compute-smoke:dev .
 ```
 
 Build args: `CUDA_IMAGE`, `CUTLASS_REF` (default `v4.6.1`), `CUTLASS_SHA`,
@@ -383,7 +383,7 @@ amd64; use `sm_120f` for one binary covering CC 12.0 + 12.1). See
 The image is built for `linux/amd64` and `linux/arm64`:
 
 ```sh
-docker buildx build --platform linux/amd64,linux/arm64 -t glimmer-burnin-compute-smoke:dev .
+docker buildx build --build-context common=../common --platform linux/amd64,linux/arm64 -t glimmer-burnin-compute-smoke:dev .
 ```
 
 The build **asserts the upstream commit**: a tag can be moved, and here CUTLASS

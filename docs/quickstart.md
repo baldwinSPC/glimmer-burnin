@@ -286,7 +286,7 @@ README). What works today:
 | Minutes | Do | What it tells you |
 |---|---|---|
 | 0-10 | Section 1's `memory-stress` test, targeting your APU node. | Host memory is sound. Vendor-free, so it runs unchanged. Set a pod memory limit: on a unified-memory APU the GPU and CPU share the pool. |
-| 10-20 | Build the accelerator runner you want from its own directory, for example `docker build -t <registry>/glimmer-burnin-memory-bw-rocm:dev runners/memory-bw-rocm`, push it where the node can pull, and name it in `spec.runner.image` (or `imagesByVendor` with `vendor: amd`). | The ROCm path. The runner README says which targets it covers (gfx1151, gfx1100, gfx942). |
+| 10-20 | Build the accelerator runner you want from its own directory, for example `docker build --build-context common=runners/common -t <registry>/glimmer-burnin-memory-bw-rocm:dev runners/memory-bw-rocm`, push it where the node can pull, and name it in `spec.runner.image` (or `imagesByVendor` with `vendor: amd`). | The ROCm path. The runner README says which targets it covers (gfx1151, gfx1100, gfx942). |
 | 20-30 | Run it with `amd.com/gpu: 1`, no thresholds, and read the metrics. | A first baseline. Because the runner is unverified, treat any `Error` as a runner finding to report, not a verdict on the node. |
 
 The node needs a device plugin advertising `amd.com/gpu` and `/dev/kfd` and

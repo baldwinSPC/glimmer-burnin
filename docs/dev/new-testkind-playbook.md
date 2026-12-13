@@ -215,8 +215,8 @@ against those fixtures, and only then publish a tag.
 **A Node verdict describes EVERY accelerator on the node.** If your runner
 opens a device, it iterates over every device it was allocated and folds the
 readings — the gated metric keeps its name and is the WORST device — through
-the shared CUDA-free header `device_fold.h` (its home is `runners/gpu-burn/`;
-take a byte-identical copy, `sharedsource_test.go` refuses drift). The header
+the shared CUDA-free header `device_fold.h` (one copy, in `runners/common/`;
+take it with `COPY --from=common device_fold.h /src/device_fold.h`). The header
 decides how many devices you may touch (`BURNIN_RESOURCE_LIMITS`, budget ≠
 visible is exit 3), how long each gets, how readings combine, which device the
 verdict names, and what stdout says. The design and every refused alternative
@@ -420,11 +420,14 @@ warning. A header a C++ source includes must be in the Dockerfile's `COPY`.
 | `config/samples/` | a sample that decodes strictly and lints clean |
 | `.github/workflows/publish-runner.yml` | the `runner` choice list, or the image cannot be built by the workflow at all |
 
-If you duplicate source across runners — each is its own Docker build context and
-`COPY` cannot reach outside one — declare it in the relevant contract test as
-**shared** (byte-identical) or **forked** (with the reason). The fabric table is
-total: a new duplicate fails until it is declared, and a declared fork must
-really differ.
+A C++ header more than one runner needs goes in `runners/common/`, once, and
+each runner's Dockerfile takes it with `COPY --from=common <file> /src/...`
+(`runners/sharedtree_test.go`; both workflows pass the named build context
+`common=runners/common`). Go sources are still copied per runner: if you
+duplicate one, declare it in the relevant contract test as **shared**
+(byte-identical) or **forked** (with the reason). The fabric table is total: a
+new duplicate fails until it is declared, and a declared fork must really
+differ.
 
 ---
 

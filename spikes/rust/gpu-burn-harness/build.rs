@@ -5,7 +5,7 @@
 //
 //   default         kernel/kernel_cpu_stub.c with the system C compiler ($CC or cc)
 //   GB_KERNEL=cuda  kernel/gb_kernel_cuda.cu with nvcc, including
-//                   runners/gpu-burn/soak_core.cuh unchanged. NOT exercised in
+//                   runners/common/soak_core.cuh unchanged. NOT exercised in
 //                   the spike (no nvcc where it was written).
 //
 // No `cc` crate: two process invocations are all this needs, and zero
@@ -30,7 +30,8 @@ fn main() {
     let obj = out.join("gb_kernel.o");
     match env::var("GB_KERNEL").as_deref() {
         Ok("cuda") => {
-            let soak = manifest.join("../../../runners/gpu-burn");
+            // The soak engine and its headers are one copy in runners/common.
+            let soak = manifest.join("../../../runners/common");
             run(Command::new("nvcc")
                 .args(["-O3", "-std=c++17", "-Xcompiler", "-fPIC", "-c"])
                 .arg("-I")

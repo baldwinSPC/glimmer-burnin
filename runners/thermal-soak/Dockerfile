@@ -76,21 +76,21 @@ COPY thermal_soak.cu /src/thermal_soak.cu
 
 # The gencode this binary is built with, recorded for its own startup check
 # (cuda_arch_gate.h): the list is read back out of the same string nvcc gets.
-COPY cuda_arch_gate.h /src/cuda_arch_gate.h
+COPY --from=common cuda_arch_gate.h /src/cuda_arch_gate.h
 RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(printf '%s' "${CUDA_ARCH_FLAGS}" \
       | grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" \
       > /src/built_targets.h && cat /src/built_targets.h
-COPY devlog.h /src/devlog.h
-COPY soak_core.cuh /src/soak_core.cuh
-COPY ecc_gate.h /src/ecc_gate.h
-COPY nvml_dynamic.h /src/nvml_dynamic.h
-COPY device_fold.h /src/device_fold.h
-COPY device_handles.h /src/device_handles.h
-COPY vram_budget.h /src/vram_budget.h
-COPY soak_series.h /src/soak_series.h
-COPY hang_watch.h /src/hang_watch.h
-COPY load_ramp.h /src/load_ramp.h
-COPY kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
+COPY --from=common devlog.h /src/devlog.h
+COPY --from=common soak_core.cuh /src/soak_core.cuh
+COPY --from=common ecc_gate.h /src/ecc_gate.h
+COPY --from=common nvml_dynamic.h /src/nvml_dynamic.h
+COPY --from=common device_fold.h /src/device_fold.h
+COPY --from=common device_handles.h /src/device_handles.h
+COPY --from=common vram_budget.h /src/vram_budget.h
+COPY --from=common soak_series.h /src/soak_series.h
+COPY --from=common hang_watch.h /src/hang_watch.h
+COPY --from=common load_ramp.h /src/load_ramp.h
+COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
 # survives a toolchain change.  -static-libstdc++/-static-libgcc are host-compiler

@@ -343,7 +343,7 @@ carries a `config_warnings` entry. Never set it in a profile.
 ## Build
 
 ```sh
-docker build -t ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:vX.Y.Z runners/gpu-burn
+docker build --build-context common=runners/common -t ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:vX.Y.Z runners/gpu-burn
 ```
 
 Build args: `CUDA_IMAGE` (default `nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04`)
