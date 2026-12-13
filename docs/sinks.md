@@ -554,7 +554,7 @@ wall clock, never of a random source.
 | `TestCompleted` | `<test>/<node>[+<node>…]`, or the bare test name for a result that covers no node at all (a resolution error, say) |
 | `Checkpoint` | the sequence number |
 
-The checkpoint sequence is *derived* — it is the index of the interval window
+The operator's checkpoint sequence is *derived* — it is the index of the interval window
 the checkpoint falls in, counted from the run's start — rather than counted from
 a persisted counter. That is the whole reason it is a number and not a
 timestamp: a timestamped key would mint a new identity on every attempt and
