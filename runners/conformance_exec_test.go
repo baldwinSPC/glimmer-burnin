@@ -346,9 +346,16 @@ func judge(kind, stdout string, code int, entry conformance, c execCase) []strin
 			}
 		}
 	}
+	// An absent key must not have been printed at all, whatever the verdict
+	// (Parse keeps an Error's lines in Partial), except in a snapshotting
+	// case, where it must only stay out of Metrics.
+	absentIn := res.Printed()
+	if c.progress {
+		absentIn = res.Metrics
+	}
 	for _, k := range c.absent {
 		name := canonical(kind, k)
-		if v, ok := res.Metrics[name]; ok {
+		if v, ok := absentIn[name]; ok {
 			problems = append(problems, fmt.Sprintf("%s=%s was emitted, but this case leaves it unread — "+
 				"an unread counter is omitted, never a number", k, v))
 		}

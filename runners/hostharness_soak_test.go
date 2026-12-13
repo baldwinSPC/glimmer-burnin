@@ -130,6 +130,42 @@ func pulseSIGTERMAfterSnapshot() hostCase {
 	return c
 }
 
+// secondBus is a second stand-in device beside soakBus.
+const secondBus = "0000:19:00.0"
+
+// mixedECCCases are two-device boards whose devices do not agree about ECC.
+// "n/a" says the node has no ECC subsystem and a count says the node's ECC
+// delta, so either is printed only when EVERY device established it (the rule
+// device_fold.h applies to every folded key). Each board here has one device
+// that did not, so the ECC keys must be omitted, never n/a and never one
+// device's count. The device faults mid-window so the run settles Fail with
+// its measurement block printed.
+func mixedECCCases(marker string) []hostCase {
+	board := func(ecc, bus string) map[string]string {
+		return map[string]string{"FAKE_NVML_BUSES": soakBus + "," + secondBus, "BURNIN_RESOURCE_LIMITS": "nvidia.com/gpu=2",
+			"FAKE_NVML_ECC": ecc, "FAKE_NVML_ECC_BUS": bus,
+			"CUDASHIM_FAULT": "illegal-address", "CUDASHIM_FAULT_AFTER": "40"}
+	}
+	eccKeys := []string{"ecc_errors", "ecc_corrected", "ecc_uncorrected"}
+	return []hostCase{
+		{
+			id: caseCounterUnreadable, name: "device 0 has no ECC, device 1 has ECC",
+			env: board("absent", soakBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+		{
+			id: caseCounterUnreadable, name: "device 0 has ECC, device 1 has none",
+			env: board("absent", secondBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+		{
+			id: caseCounterUnreadable, name: "device 0 has ECC, device 1's ECC mode cannot be read",
+			env: board("unknown", secondBus), want: errorOrFail, marker: `^` + marker + `_(FAIL|ERROR): `,
+			absent: eccKeys,
+		},
+	}
+}
+
 func allocation(hip bool, n int) string {
 	if hip {
 		return "amd.com/gpu=" + string(rune('0'+n))
@@ -153,6 +189,7 @@ func init() {
 		if r.dir == "power-swing" {
 			cases = append(cases, pulseSIGTERMAfterSnapshot())
 		}
+		cases = append(cases, mixedECCCases(r.marker)...)
 		registerHostRunner(hostRunner{
 			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env, cases: cases,
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, iterations, miscompares)...)
