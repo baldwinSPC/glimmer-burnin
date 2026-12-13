@@ -141,7 +141,7 @@ The storage version moves to `v1beta1` in a **later** release, in these steps:
 3. **Storage migration**, after R+1 is installed, rewrites every stored object
    so it is stored as `v1beta1`:
    ```sh
-   for k in burnintests burninprofiles burninruns burninschedules burninsinks nodefingerprints burninresults; do
+   for k in burnintests burninprofiles burninruns burninschedules burninsinks nodefingerprints burninresults burninbaselines burninfacilityceilings burninpolicies; do
      kubectl get "$k.burnin.glimmer.ai" -A -o json | kubectl replace -f -
    done
    ```

@@ -37,6 +37,6 @@ delivery envelope** carries the run, every result, each violated threshold
 classified by cause, the unmeasurable and not-evaluated gates, and a `baseline`
 flag. Delivery is at-least-once with a stable `deliveryId`, so a receiver
 deduplicates; fields are added and never repurposed, so an older consumer decodes
-a newer envelope. `Webhook`, `ConfigMap` and `Prometheus` are the three sinks.
+a newer envelope. `Webhook`, `ConfigMap`, `Prometheus`, `S3` and `OTLP` are the five sinks.
 The detail, including the things consumers get wrong, is in
 [`sinks.md`](../sinks.md).

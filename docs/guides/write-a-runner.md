@@ -133,7 +133,9 @@ go run ./hack/runnerlib
 ```
 
 A runner that reads the kernel log takes the signature table from
-`pkg/kernsig` the same way (`go run ./hack/kernsigstamp`). A runner that
+`pkg/kernsig` the same way (`go run ./hack/kernsigstamp`). Shared C++ headers
+and build scripts are never copied into the runner's directory: the Dockerfile
+takes them from `runners/common` with `COPY --from=common`. A runner that
 opens accelerators folds every device through `runners/common/device_fold.h`
 ([multi-device.md](../dev/multi-device.md)). Decisions that could produce a
 wrong verdict go in a CUDA-free header with a `*_test.cc` beside it

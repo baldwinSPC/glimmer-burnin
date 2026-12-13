@@ -60,13 +60,16 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
 
 Expected outcomes that are not faults:
 
-- `compute-smoke` **skips** (its kernels exist for `12.x` only).
+- `compute-smoke` reports an **Error** (exit 3, hardware unjudged), not a
+  skip: 10.3 is in scope for NVFP4, but the default build's kernel is `12.x`
+  only. `runners/compute-smoke-sm10x` is the build for this part.
 - `gemm-sweep` and `nccl` default builds carry no device code for 10.3 on
   amd64 (`sm_120a` and `sm_90` respectively). Build site images with
   `CUDA_ARCH` and `NCCL_GENCODE` naming the part before first contact;
   `sm_100a` will not run on 10.3.
-- `gpu-burn`, `thermal-soak` and `clockprobe` carry a `compute_100` cubin and
-  PTX; which one executes on 10.3 is read from their output.
+- `gpu-burn`, `thermal-soak` and `clockprobe` carry an `sm_100` cubin (their
+  only PTX is `compute_121`, which cannot JIT onto 10.3); which code ran on
+  10.3 is read from their output.
 
 ## Open questions
 

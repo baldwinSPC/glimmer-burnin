@@ -31,11 +31,16 @@ func TestTheCommunityFilesExistAndSayWhatTheyMustSay(t *testing.T) {
 			// The immutability rule, which decides what a fix looks like.
 			"never re-publish",
 		},
-		"SUPPORT.md":         {"SECURITY.md", "issue", "Question template"},
-		"MAINTAINERS.md":     {"baldwinSPC"},
-		"CONTRIBUTING.md":    {"SECURITY.md", "Signed-off-by", "immutable"},
-		"CODE_OF_CONDUCT.md": {"Contributor Covenant"},
-		".github/CODEOWNERS": {"@baldwinSPC"},
+		"SUPPORT.md":     {"SECURITY.md", "issue", "Question template"},
+		"MAINTAINERS.md": {"baldwinSPC", "GOVERNANCE.md"},
+		// How a change lands, where proposals live, and the path to a second
+		// maintainer and code owner.
+		"GOVERNANCE.md": {"pull request", "CI is green", "docs/design/0000-template.md",
+			"second maintainer", "CODEOWNERS"},
+		"docs/design/0000-template.md": {"Status", "Compatibility"},
+		"CONTRIBUTING.md":              {"SECURITY.md", "Signed-off-by", "immutable", "GOVERNANCE.md"},
+		"CODE_OF_CONDUCT.md":           {"Contributor Covenant"},
+		".github/CODEOWNERS":           {"@baldwinSPC"},
 		".github/PULL_REQUEST_TEMPLATE.md": {
 			// The two things CONTRIBUTING.md demands and that otherwise depend
 			// on memory.
@@ -112,7 +117,7 @@ func TestNoDocumentSendsASecurityReportToAPublicIssue(t *testing.T) {
 func TestNothingLinksToDisabledDiscussions(t *testing.T) {
 	const discussions = "github.com/baldwinSPC/glimmer-burnin/discussions"
 	for _, name := range []string{
-		"README.md", "SUPPORT.md", "CONTRIBUTING.md", "SECURITY.md", "MAINTAINERS.md",
+		"README.md", "SUPPORT.md", "CONTRIBUTING.md", "SECURITY.md", "MAINTAINERS.md", "GOVERNANCE.md",
 		".github/ISSUE_TEMPLATE/config.yml", ".github/PULL_REQUEST_TEMPLATE.md",
 	} {
 		data, err := os.ReadFile(filepath.Join("..", "..", name))

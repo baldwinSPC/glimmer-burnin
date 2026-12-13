@@ -136,6 +136,43 @@ func everyPage(t *testing.T) []page {
 	return load(t, append(names, "../README.md"))
 }
 
+// everyOtherPage is every markdown page outside docs/ other than the README:
+// the top-level files, runner READMEs, chart and hack notes. Each is named
+// relative to docs/ ("../runners/nccl/README.md"), so its links resolve from
+// its own directory. Hidden directories and testdata fixtures are skipped.
+func everyOtherPage(t *testing.T) []page {
+	t.Helper()
+	var names []string
+	err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if e.IsDir() {
+			name := e.Name()
+			if rel != "." && (strings.HasPrefix(name, ".") || name == "testdata" || rel == "docs") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(rel, ".md") && rel != "README.md" {
+			names = append(names, "../"+rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) < 30 {
+		t.Fatalf("found only %d pages outside docs/; the walk is broken", len(names))
+	}
+	return load(t, names)
+}
+
 // helpFlags are the flags Go's flag package answers without defining them.
 var helpFlags = map[string]bool{"h": true, "help": true}
 
@@ -497,14 +534,14 @@ func anchors(doc string) map[string]bool {
 	return out
 }
 
-// Every relative link in any page resolves, and every anchor into a markdown file names a
-// heading in it.
+// Every relative link in any markdown page in the repository resolves, and
+// every anchor into a markdown file names a heading in it.
 func TestLinksResolve(t *testing.T) {
 	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	// Text in an inline code span is not markdown, so a regular expression
 	// such as `^[a-z]([-a-z]*)$` quoted in one is not a link.
 	codeSpan := regexp.MustCompile("`[^`\n]+`")
-	for _, p := range everyPage(t) {
+	for _, p := range append(everyPage(t), everyOtherPage(t)...) {
 		dir := filepath.Join(root, "docs", filepath.Dir(p.name))
 		for _, m := range link.FindAllStringSubmatch(codeSpan.ReplaceAllString(p.text, "``"), -1) {
 			target := m[1]

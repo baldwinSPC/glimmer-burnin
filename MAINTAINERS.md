@@ -23,6 +23,8 @@ PR may wait.
 
 ## Becoming a maintainer
 
+The process is in [GOVERNANCE.md](GOVERNANCE.md#adding-a-second-maintainer).
+
 There is no formal ladder yet. Sustained, reviewed contribution is the path, and
 the honest prerequisite is judgement about the project's central distinction —
 that an `Error` is not a `Fail`, and that a measurement nobody took is not a

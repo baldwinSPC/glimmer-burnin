@@ -50,8 +50,8 @@ kubectl annotate node tray-01 burnin.glimmer.ai/power-watts=1400
 
 Repeat for every tray. `burnin.glimmer.ai/power-watts` must come from a
 measured single-tray load (the day-one ladder's rung 4), not a datasheet. A
-scale-up domain must be targeted whole: a run that takes part of one is refused
-at start.
+Rack- or Group-scope test must target a scale-up domain whole: a run whose such
+test takes part of one is refused at start.
 
 Bound the load every run in the cluster may put on the rack at once, from the
 facility's figures (start from `config/samples/facility-ceiling.yaml`):

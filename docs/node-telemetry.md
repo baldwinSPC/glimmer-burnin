@@ -1,7 +1,8 @@
 # Node telemetry
 
-One sampler reads the node during every test: CPU, DRAM (EDAC), NVMe, NIC,
-thermal zones and the accelerators' hwmon devices. Each test's window of that
+One sampler reads the node during every test: CPU, DRAM (EDAC), host machine
+checks, NVMe, NIC, thermal zones, the RDMA fabric, the accelerators' hwmon
+devices, amdgpu RAS counters and NVIDIA memory health. Each test's window of that
 series is filed with its results, and window aggregates join the test's metrics
 so a profile can gate them (#949).
 
@@ -84,14 +85,24 @@ name and ignores names it does not know.
 | `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction | `nodeGpuJunctionTempC` (Max) |
 | `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem | `nodeGpuMemTempC` (Max) |
 | `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input` | `nodeGpuPowerW` (Max) |
+| `mce.correctedErrors`, `mce.uncorrectedErrors` | counter | — | `/dev/kmsg` lines classified by `pkg/kernsig` | `nodeMceCorrectedErrors`, `nodeMceUncorrectedErrors` (Sum of increase) |
+| `powermeter.gracePowerW` | gauge | package | ACPI power meter "Grace Power Socket N" | `nodeGracePowerW` (Max) |
+| `fabric.errors` | counter | port | error-class counters of every ACTIVE RDMA port (`internal/fabriccounters`) | `nodeFabricErrors` (Sum of increase) |
+| `fabric.opticTempC` | gauge | port | pluggable module EEPROM (needs `CAP_NET_ADMIN`) | `nodeFabricOpticTempC` (Max) |
+| `amdras.<block><Ue\|Ce\|De>` | counter | device | amdgpu `ras/<block>_err_count` | `nodeAmdRas<Block><Ue\|Ce\|De>` (Sum of increase) |
+| `nvidiamem.eccCorrected`, `nvidiamem.eccUncorrected` | counter | device | one `nvidia-smi` query, volatile ECC totals | `nodeGpuEccCorrectedErrors`, `nodeGpuEccUncorrectedErrors` (Sum of increase) |
+| `nvidiamem.remapPending`, `nvidiamem.remapFailure` | gauge | device | `nvidia-smi` `remapped_rows.*` | `nodeGpuRemapPending`, `nodeGpuRemapFailure` (Max) |
+
+The fabric source's congestion, FEC and other optic fields, and the
+`nvidiamem` PCIe link fields, are series only.
 
 Every window also publishes `nodeTelemetrySamples` (the heartbeat: how many
 samples fell in the window) and `nodeTelemetryUnreadable` (how many readings
 were omitted).
 
-NVIDIA devices are listed as unreadable, with a reason, until an in-process
-NVML reader is wired in. Optic (DOM) temperature needs `ethtool -m` and is not
-read yet.
+NVIDIA devices are listed as unreadable in the `gpu.*` fields, with a reason,
+until an in-process NVML reader is wired in. Their memory health comes from
+`nvidia-smi` in the `nvidiamem` fields.
 
 ## How the verdict reads it
 

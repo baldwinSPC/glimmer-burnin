@@ -16,6 +16,13 @@ spec:
       durationSeconds: 30
       kind: host-health
       resources: {}
+      runner:
+        hostPaths:
+        - mountPath: /dev/kmsg
+          path: /dev/kmsg
+          type: CharDevice
+        privileged: true
+        runAsUser: 0
       scope: Node
       thresholds:
       - comparison: Equal
@@ -87,6 +94,13 @@ spec:
       durationSeconds: 30
       kind: host-health
       resources: {}
+      runner:
+        hostPaths:
+        - mountPath: /dev/kmsg
+          path: /dev/kmsg
+          type: CharDevice
+        privileged: true
+        runAsUser: 0
       scope: Node
       thresholds:
       - comparison: Equal
@@ -182,6 +196,13 @@ spec:
       durationSeconds: 30
       kind: host-health
       resources: {}
+      runner:
+        hostPaths:
+        - mountPath: /dev/kmsg
+          path: /dev/kmsg
+          type: CharDevice
+        privileged: true
+        runAsUser: 0
       scope: Node
       thresholds:
       - comparison: Equal

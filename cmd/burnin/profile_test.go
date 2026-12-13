@@ -136,3 +136,50 @@ func TestExtendedProfileLeavesHostMemorySizeToTheRunner(t *testing.T) {
 		t.Error("the generator must not size host memory from device memory")
 	}
 }
+
+// TestGeneratedHostHealthCanReadTheKernelLog: every generated profile gates
+// host-health's xidEvents as Required, and the runner omits the metric when it
+// cannot read the kernel log. Each generated host-health test must therefore
+// carry the /dev/kmsg grant, or it fails closed on a healthy node.
+func TestGeneratedHostHealthCanReadTheKernelLog(t *testing.T) {
+	for _, name := range platformNames() {
+		out, err := generateProfiles(name, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range strings.Split(string(out), "---\n") {
+			var p burninv1alpha1.BurnInProfile
+			if err := yaml.UnmarshalStrict([]byte(d), &p); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			for i, pt := range p.Spec.Tests {
+				spec := pt.Inline
+				if spec.Kind != "host-health" {
+					continue
+				}
+				gatesXid := false
+				for _, th := range spec.Thresholds {
+					if th.Metric == "xidEvents" {
+						gatesXid = true
+					}
+				}
+				if !gatesXid {
+					continue
+				}
+				r := spec.Runner
+				ok := r != nil && r.Privileged && r.RunAsUser != nil && *r.RunAsUser == 0
+				mounted := false
+				if r != nil {
+					for _, m := range r.HostPaths {
+						if m.Path == "/dev/kmsg" && m.MountPath == "/dev/kmsg" && m.Type != nil && *m.Type == "CharDevice" {
+							mounted = true
+						}
+					}
+				}
+				if !ok || !mounted {
+					t.Errorf("%s/%s test %d: host-health gates xidEvents without the /dev/kmsg grant (privileged, runAsUser 0, the CharDevice mount)", name, p.Name, i)
+				}
+			}
+		}
+	}
+}
