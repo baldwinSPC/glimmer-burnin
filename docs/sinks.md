@@ -7,7 +7,8 @@ this operator has: nothing downstream imports this project's code, and this
 project imports nothing of the consumer's. What crosses the boundary is a
 versioned JSON document — the **envelope**, defined in
 [`pkg/contract/envelope.go`](../pkg/contract/envelope.go) — over a webhook, a
-ConfigMap, or the operator's own `/metrics` endpoint.
+ConfigMap or an S3 bucket; an OTLP collector and the operator's own `/metrics`
+endpoint get metrics derived from it rather than the document itself.
 
 `pkg/contract` is deliberately free of Kubernetes types. A consumer decoding a
 verdict should not have to pull in client-go to do it.
@@ -93,15 +94,16 @@ the block.
   },
   "producer": {
     "name": "glimmer-burnin-operator",
-    "version": "v0.10.4",
+    "version": "(devel)",
     "commit": "1e44a67c2f0d4b8e9a3f5c6d7e8f9a0b1c2d3e4f"
   },
   "cluster": {
-    "name": "spark-lab-1",
+    "name": "lab-1",
     "uid": "1b7cf0a2-32b4-4a51-8d3c-0f9e4a71c505"
   },
+  "sequence": 9,
   "fingerprint": {
-    "spark-01": "kernel=6.11.0-1013-nvidia os=Ubuntu 24.04.2 LTS arch=arm64 nvidia.com/gpu.product=NVIDIA GB10"
+    "node-01": "kernel=6.11.0-1013-nvidia os=Ubuntu 24.04.2 LTS arch=arm64 nvidia.com/gpu.product=NVIDIA GB10"
   },
   "results": [
     {
@@ -109,7 +111,7 @@ the block.
       "kind": "clockprobe",
       "scope": "Node",
       "phase": "Failed",
-      "nodes": ["spark-01"],
+      "nodes": ["node-01"],
       "startedAt": "2026-08-08T03:52:04Z",
       "finishedAt": "2026-08-08T04:07:31Z",
       "metrics": {
@@ -134,7 +136,7 @@ the block.
       "kind": "host-health",
       "scope": "Node",
       "phase": "Passed",
-      "nodes": ["spark-01"],
+      "nodes": ["node-01"],
       "startedAt": "2026-08-08T04:07:35Z",
       "finishedAt": "2026-08-08T04:08:02Z",
       "metrics": { "xidEvents": "0", "pcieReplayErrors": "0" },
@@ -153,7 +155,7 @@ the block.
       "kind": "dcgm-diag",
       "scope": "Node",
       "phase": "Passed",
-      "nodes": ["spark-01"],
+      "nodes": ["node-01"],
       "startedAt": "2026-08-08T04:08:06Z",
       "finishedAt": "2026-08-08T04:11:48Z",
       "metrics": { "diagTestsFailed": "0" },
@@ -785,7 +787,7 @@ Four things that will surprise you if nobody says them:
 
 - **Exposition is not durable delivery.** A scrape that does not happen before
   the operator restarts loses that sample. The system of record is the BurnInRun
-  object and the envelope delivered to a Webhook or ConfigMap sink. **Pair a
+  object and the envelope delivered to a Webhook, ConfigMap or S3 sink. **Pair a
   Prometheus sink with a durable one; a fleet that gates acceptance on a scrape
   has gated it on a cache.**
 - **Only metrics registered in `pkg/contract` become series.** An unregistered
