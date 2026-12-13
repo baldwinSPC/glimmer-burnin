@@ -908,6 +908,10 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
     out->tflopsKnown = true;
     out->sustainedTflops = totalFlops / totalWindowSeconds / 1e12;
     out->peakTflops = peakWindowTflops;
+    // Per device, because fmaThroughputSpreadPct is a spread OF this key and
+    // device_fold.h reads each device's values for it. Without it the spread
+    // was omitted on every multi-device node and a gate on it failed closed.
+    out->values["sustained_fma_throughput_tflops"] = out->sustainedTflops;
   }
 
   out->reasonsKnown = s.reasonsN > 0;

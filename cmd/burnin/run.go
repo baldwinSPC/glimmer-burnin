@@ -152,6 +152,12 @@ ACCELERATOR VISIBILITY
   ExpectedHardwareAbsent: a device the bus lists and the runtime cannot reach
   has fallen off the bus or lost its driver.
 
+  A test that requests no device gets the NVIDIA flag anyway when its kind's
+  NVIDIA image declares NVIDIA_VISIBLE_DEVICES=all (every GPU runner does) and
+  the PCI bus lists an NVIDIA GPU: in a cluster that image sees every GPU on
+  the node through the NVIDIA runtime, and here it sees the same. AMD has no
+  such path in a cluster or here, so an AMD test must request amd.com/gpu.
+
 PROGRESS
 
   A test that sets checkpointIntervalSeconds publishes the metrics it has

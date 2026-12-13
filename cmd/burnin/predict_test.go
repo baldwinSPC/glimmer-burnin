@@ -5,8 +5,12 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -82,6 +86,7 @@ func TestPredictRefuses(t *testing.T) {
 		"reference, no values": {"--device", "10de:2330", "--reference", "10de:2335"},
 		"bad value":            {"--device", "10de:2330", "--reference", "10de:2335", "--reference-value", "hostToDeviceBandwidthGBs=NaN"},
 		"nothing predictable":  {"--device", "10de:2e12"},
+		"negative --gpus":      {"--device", "10de:2330", "--gpus", "-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -100,7 +105,7 @@ func TestPredictRefuses(t *testing.T) {
 // none on the rest.
 func TestPredictGEMMPrintsALoadablePredictedSweep(t *testing.T) {
 	var out bytes.Buffer
-	if err := predictTo(&out, []string{"--kind", "gemm-sweep", "--device", "10de:2bb1"}); err != nil {
+	if err := predictTo(&out, []string{"--kind", "gemm-sweep", "--device", "10de:2bb1", "--gpus", "4"}); err != nil {
 		t.Fatal(err)
 	}
 	s := &suite{Profiles: map[string]*api.BurnInProfile{}, Tests: map[string]*api.BurnInTest{}}
@@ -125,6 +130,9 @@ func TestPredictGEMMPrintsALoadablePredictedSweep(t *testing.T) {
 			gated[v.Name] = v.Thresholds
 		}
 	}
+	if q := bt.Spec.Resources.Limits["nvidia.com/gpu"]; q.String() != "4" {
+		t.Errorf("gpu limit %q, want --gpus 4", q.String())
+	}
 	if len(prof.Spec.Tests[0].Variants) != 5 {
 		t.Errorf("want all five precisions swept, got %d", len(prof.Spec.Tests[0].Variants))
 	}
@@ -144,11 +152,90 @@ func TestPredictGEMMRefuses(t *testing.T) {
 		"the reference":    {"--kind", "gemm-sweep", "--device", "10de:2e12"},
 		"with a reference": {"--kind", "gemm-sweep", "--device", "10de:2bb1", "--reference", "10de:2e12", "--reference-value", "fp4=1"},
 		"unknown kind":     {"--kind", "nccl", "--device", "10de:2330"},
+		"no device count":  {"--kind", "gemm-sweep", "--device", "10de:2bb1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
 			if err := predictTo(&out, args); err == nil || out.Len() != 0 {
 				t.Fatalf("err %v; printed:\n%s", err, out.String())
+			}
+		})
+	}
+}
+
+// Every predicted test requests the node's accelerators. A part whose catalog
+// entry states no count (the RTX PRO 6000s) needs --gpus, and is refused
+// without it: a predicted memory-bw test with no request ran on a 4-GPU node,
+// was given no device, and skipped with "libcuda.so.1 is not present".
+func TestPredictedTestsAlwaysRequestTheAccelerators(t *testing.T) {
+	var out bytes.Buffer
+	err := predictTo(&out, []string{"--device", "10de:2bb5"})
+	if err == nil || out.Len() != 0 {
+		t.Fatalf("a part with no catalog count was predicted without --gpus (err %v):\n%s", err, out.String())
+	}
+	if !strings.Contains(err.Error(), "--gpus") {
+		t.Errorf("the refusal does not name the fix: %v", err)
+	}
+	for _, c := range []struct {
+		args     []string
+		resource string
+		want     string
+	}{
+		{[]string{"--device", "10de:2bb5", "--gpus", "4"}, "nvidia.com/gpu", "4"},
+		{[]string{"--device", "10de:2330"}, "nvidia.com/gpu", "8"},
+		{[]string{"--device", "10de:2330", "--gpus", "2"}, "nvidia.com/gpu", "2"},
+		{[]string{"--device", "1002:74a1"}, "amd.com/gpu", "8"},
+	} {
+		out.Reset()
+		if err := predictTo(&out, c.args); err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		s := &suite{Profiles: map[string]*api.BurnInProfile{}, Tests: map[string]*api.BurnInTest{}}
+		if err := s.readAll(strings.NewReader(out.String()), "predict"); err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		for name, bt := range s.Tests {
+			if q := bt.Spec.Resources.Limits[corev1.ResourceName(c.resource)]; q.String() != c.want {
+				t.Errorf("%v: %s requests %s %q, want %q", c.args, name, c.resource, q.String(), c.want)
+			}
+		}
+	}
+}
+
+// predictedGoldens are `burnin predict` invocations whose output is checked in
+// under testdata/predicted, so pkg/localrun's tests can run a predicted suite
+// through the launch path `burnin run` uses (TestEveryGPUTestInAShippedSuiteGetsTheGPUs).
+var predictedGoldens = map[string][]string{
+	// The part and count of the 4x RTX PRO 6000 host whose request-free
+	// predicted memory-bw test skipped for want of a GPU.
+	"rtx-pro-6000-server-memory-bw": {"--device", "10de:2bb5", "--gpus", "4"},
+	"rtx-pro-6000-ws-gemm-sweep":    {"--kind", "gemm-sweep", "--device", "10de:2bb1", "--gpus", "4"},
+	"h100-memory-bw":                {"--device", "10de:2330"},
+	"mi300x-memory-bw":              {"--device", "1002:74a1"},
+}
+
+func TestPredictedSuitesMatchGolden(t *testing.T) {
+	for name, args := range predictedGoldens {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := predictTo(&out, args); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join("testdata", "predicted", name+".yaml")
+			if os.Getenv("UPDATE_GOLDEN") != "" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path) // #nosec G304 -- a fixed name under testdata
+			if err != nil {
+				t.Fatalf("%v (run with UPDATE_GOLDEN=1)", err)
+			}
+			if !bytes.Equal(want, out.Bytes()) {
+				t.Errorf("%s differs from `burnin predict %s`; regenerate with UPDATE_GOLDEN=1", path, strings.Join(args, " "))
 			}
 		})
 	}

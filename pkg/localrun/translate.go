@@ -303,6 +303,11 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
 	sort.Strings(spec.Devices)
+
+	// A request-free NVIDIA runner sees every GPU in a cluster through its
+	// image's NVIDIA_VISIBLE_DEVICES=all; here it gets the same. See
+	// nvidiaInjectedKinds.
+	grantInjectedNVIDIA(&spec, t.Spec.Kind, vendors)
 	return spec, nil
 }
 
