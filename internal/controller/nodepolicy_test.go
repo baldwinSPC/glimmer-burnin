@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -311,4 +312,30 @@ func TestNoPreflightMeansNoRefusal(t *testing.T) {
 // the drain lists by, which a real apiserver serves natively.
 func podNodeNameIndex(obj client.Object) []string {
 	return []string{obj.(*corev1.Pod).Spec.NodeName}
+}
+
+// TestTheReleaseRecordIsABoundedOrderedSet: releases add to the record rather
+// than replace it, a repeat moves to the newest slot, the oldest entry goes at
+// the cap, and the single-run value an earlier version wrote still reads.
+func TestTheReleaseRecordIsABoundedOrderedSet(t *testing.T) {
+	key := burninv1alpha1.AnnotationHoldReleasedKey()
+	ann := map[string]string{key: "ns/old/u0"} // earlier version: one run id
+	if !holdReleasedFor(ann, "ns/old/u0") {
+		t.Fatal("the single-run value from an earlier version no longer reads")
+	}
+	recordHoldReleased(ann, "ns/a/u1")
+	recordHoldReleased(ann, "ns/b/u2")
+	recordHoldReleased(ann, "ns/a/u1")
+	if want := "ns/old/u0,ns/b/u2,ns/a/u1"; ann[key] != want {
+		t.Fatalf("record = %q, want %q", ann[key], want)
+	}
+	for i := 0; i < maxHoldReleased+3; i++ {
+		recordHoldReleased(ann, fmt.Sprintf("ns/r%d/u", i))
+	}
+	if n := len(heldReleasedRuns(ann)); n != maxHoldReleased {
+		t.Fatalf("record holds %d runs, want the cap %d", n, maxHoldReleased)
+	}
+	if holdReleasedFor(ann, "ns/old/u0") || !holdReleasedFor(ann, fmt.Sprintf("ns/r%d/u", maxHoldReleased+2)) {
+		t.Errorf("the cap did not drop the oldest and keep the newest: %q", ann[key])
+	}
 }
