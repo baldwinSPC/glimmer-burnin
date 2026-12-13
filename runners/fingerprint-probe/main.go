@@ -118,6 +118,10 @@ func run() int {
 	reportPhyAndCabling(sysfs)
 	reportFirmware(sysfs, res.Devices)
 
+	for _, d := range res.SetAside {
+		logf("fingerprint-probe: %s (vendor %s, device %s, class %s) is an AMD display GPU with no RAS block "+
+			"beside NVIDIA GPUs — an integrated GPU, not counted as an accelerator", d.PCIAddress, d.VendorID, d.DeviceID, d.Class)
+	}
 	if len(res.Ambiguous) > 0 {
 		logf("fingerprint-probe: %d accelerator(s) under %s, and %d display-class device(s) "+
 			"from an accelerator vendor with no DRM render node — the count is UNMEASURABLE",
@@ -158,9 +162,12 @@ func report(res scanResult) {
 				d.PCIAddress, d.VendorID, d.DeviceID, d.Class, d.Driver))
 		}
 		metric("acceleratorCountDetail", "display-class device(s) from an accelerator vendor "+
-			"exposing no DRM render node, so this node cannot be counted from sysfs alone: "+
-			strings.Join(parts, "; ")+". Either a display adapter or an accelerator whose "+
-			"driver did not bind; check that the vendor driver is loaded")
+			"that sysfs alone cannot classify: "+
+			strings.Join(parts, "; ")+". With no DRM render node it is either a display adapter or an "+
+			"accelerator whose driver did not bind; check that the vendor driver is loaded. An amdgpu "+
+			"device with no RAS block is an integrated GPU beside NVIDIA GPUs and the accelerator on a node "+
+			"with none, and NVIDIA was neither seen on the PCI bus nor ruled out (nvidia or nvgpu module "+
+			"loaded, or /sys/module unreadable)")
 	} else {
 		// Always emitted, including zero. Unlike the identity strings, a count
 		// of zero IS a measurement here: the runner reached sysfs, found no

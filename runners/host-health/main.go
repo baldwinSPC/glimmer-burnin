@@ -394,11 +394,12 @@ func run(cfg config, w io.Writer) (code int) {
 	// accelerator rather than an integrated GPU beside one (amdwindow.go).
 	noNVIDIA, nvidiaAbsent := nvidiaAbsence(cfg.sysfsRoot, gpu0, gpu1)
 	klog.noNVIDIA = noNVIDIA
-	amd0 = promoteAPUs(amd0, cfg.sysfsRoot, nvidiaAbsent)
-	amd1 = promoteAPUs(amd1, cfg.sysfsRoot, nvidiaAbsent)
+	nvidiaOnBus := nvidiaPCIGPUs(cfg.sysfsRoot)
+	amd0 = promoteAPUs(amd0, cfg.sysfsRoot, nvidiaOnBus > 0, nvidiaAbsent)
+	amd1 = promoteAPUs(amd1, cfg.sysfsRoot, nvidiaOnBus > 0, nvidiaAbsent)
 	klog.emit(out)
 	emitGPU(out, gpu0, gpu1)
-	emitNVIDIAPresence(out, nvidiaPCIGPUs(cfg.sysfsRoot), gpu1)
+	emitNVIDIAPresence(out, nvidiaOnBus, gpu1)
 	emitAMD(out, amd0, amd1)
 	emitAMDRAS(out, ras0, ras1)
 	emitFenceInfo(out, fence0, fence1)

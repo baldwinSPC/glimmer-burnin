@@ -405,6 +405,7 @@ func accelerators(sysfsRoot string) []Accelerator {
 		return nil
 	}
 
+	nvidiaOnBus, nvidiaAbsent := nvidiaEvidence(sysfsRoot, filepath.Join(sysfsRoot, "bus", "pci", "devices"), entries)
 	var out []Accelerator
 	for _, e := range entries {
 		dir := filepath.Join(sysfsRoot, "bus", "pci", "devices", e.Name())
@@ -414,6 +415,15 @@ func accelerators(sysfsRoot string) []Accelerator {
 		switch {
 		case isAccelerator(class) || knownAcceleratorDevice(vendorID, readTrimmed(filepath.Join(dir, "device"))):
 			// An unambiguous accelerator class. No further question.
+		case isDisplay(class) && amdDisplayGPUShape(class, driverOf(dir), hasRAS(dir)):
+			// An AMD display GPU with no RAS block: the integrated GPU on the
+			// CPU package beside NVIDIA GPUs (not an accelerator), or an APU
+			// such as gfx1151 on a node with none (the accelerator). The rule
+			// is the one the runners carry in zz_runnerlib.go; undetermined is
+			// dropped, as the ambiguous case below is.
+			if amdDisplayGPURoleOn(nvidiaOnBus, nvidiaAbsent) != displayGPUAccelerator {
+				continue
+			}
 		case isDisplay(class) && hasRenderNode(dir):
 			// Display class WITH a render node: it computes, so it counts —
 			// the GB10 case (#380).
@@ -569,4 +579,76 @@ func readInt(path string) int64 {
 		return 0
 	}
 	return v
+}
+
+// The AMD display-GPU rule, a copy of the one hack/runnerlib/runnerlib.go.src
+// stamps into fingerprint-probe and host-health (this package cannot import a
+// runner, nor a runner this package). runners/fingerprint-probe's conformance
+// test holds the two scans to the same answer, iGPU and APU cases included.
+
+type displayGPURole int
+
+const (
+	displayGPUAccelerator displayGPURole = iota
+	displayGPUBesideNVIDIA
+	displayGPUUndetermined
+)
+
+// amdDisplayGPUShape: an amdgpu-bound display-class (0x0300, 0x0380) function
+// with no ras/ directory.
+func amdDisplayGPUShape(class, driver string, hasRAS bool) bool {
+	c := strings.ToLower(strings.TrimSpace(class))
+	return driver == "amdgpu" && !hasRAS && (strings.HasPrefix(c, "0x0300") || strings.HasPrefix(c, "0x0380"))
+}
+
+// amdDisplayGPURoleOn: beside an NVIDIA GPU it is not an accelerator; on a
+// node positively without NVIDIA hardware it is; otherwise undetermined.
+func amdDisplayGPURoleOn(nvidiaGPUOnBus, nvidiaAbsent bool) displayGPURole {
+	switch {
+	case nvidiaGPUOnBus:
+		return displayGPUBesideNVIDIA
+	case nvidiaAbsent:
+		return displayGPUAccelerator
+	default:
+		return displayGPUUndetermined
+	}
+}
+
+// hasRAS reports whether an amdgpu device exposes the driver's ras/ directory.
+func hasRAS(deviceDir string) bool {
+	info, err := os.Stat(filepath.Join(deviceDir, "ras"))
+	return err == nil && info.IsDir()
+}
+
+// nvidiaEvidence mirrors runners/fingerprint-probe's: onBus is an NVIDIA
+// function of class 0x0300 or 0x0302 on the bus; absent is every vendor file
+// read with none NVIDIA's and neither the nvidia nor the nvgpu module loaded.
+func nvidiaEvidence(sysfsRoot, base string, entries []os.DirEntry) (onBus, absent bool) {
+	absent = len(entries) > 0
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		vendor := strings.ToLower(readTrimmed(filepath.Join(dir, "vendor")))
+		if vendor == "" {
+			absent = false
+			continue
+		}
+		if vendor != "0x10de" {
+			continue
+		}
+		absent = false
+		class := strings.ToLower(readTrimmed(filepath.Join(dir, "class")))
+		if strings.HasPrefix(class, "0x0300") || strings.HasPrefix(class, "0x0302") {
+			onBus = true
+		}
+	}
+	modules, err := os.ReadDir(filepath.Join(sysfsRoot, "module"))
+	if err != nil || len(modules) == 0 {
+		return onBus, false
+	}
+	for _, m := range modules {
+		if m.Name() == "nvidia" || m.Name() == "nvgpu" {
+			return onBus, false
+		}
+	}
+	return onBus, absent
 }

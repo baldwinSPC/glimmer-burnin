@@ -247,7 +247,9 @@ before any container starts:
   with `cosign verify` and the container runs the verified digest, not
   whatever the tag points at a moment later. The CLI adds no dependency: it runs
   `cosign` if it is on `PATH`, and **refuses to run** if verification was asked
-  for and it is not. See [verifying-images.md](verifying-images.md).
+  for and it is not. Under cosign v3 it adds `--new-bundle-format=false`, which
+  this project's cosign v2 signatures need. See
+  [verifying-images.md](verifying-images.md).
 - **Host mounts.** A source must be a clean absolute path under `/dev`, `/sys`,
   `/opt` or `/mnt`, or a root you add with `--allow-host-path`, after symlinks
   are followed. `/`, `/etc`, `/root`, `/boot`, `/proc`, `/run`, `/var/run`,

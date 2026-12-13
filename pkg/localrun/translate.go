@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -125,6 +126,28 @@ type Mount struct {
 // devices needs the limit raised, including one this package has never heard of.
 // Keying on the declared mount is how that stays true for a third-party runner.
 var memlockTriggers = []string{"/dev/infiniband"}
+
+// nvmlReaders are the kinds that read every NVIDIA GPU on the node through NVML
+// without being allocated one.
+//
+// host-health is a passive, node-wide probe: it reserves no device, because it
+// runs beside the tests that do (and as the run-scoped fault watcher). In a
+// cluster it still reads every GPU, because its image sets
+// NVIDIA_VISIBLE_DEVICES=all and NVIDIA_DRIVER_CAPABILITIES=utility and the
+// node's NVIDIA runtime injects the devices and nvidia-smi from that. Nothing
+// in a profile asks for it, and a profile should not have to:
+// `burnin profile generate` and config/samples/node-acceptance.yaml both write
+// host-health with no resource request.
+//
+// docker and podman do not act on an image's environment; only --gpus or the
+// CDI device does. Without this, every host-health step on an NVIDIA host run
+// by `burnin run` reported "NVML could not read" and was an Error, on healthy
+// hardware. The grant is NVIDIA's only, and only where the PCI inventory lists
+// NVIDIA: host-health reads AMD parts from sysfs and needs no device node for
+// them. It does not loosen the fail-closed path. A runtime with no NVIDIA
+// toolkit refuses to start the container, and an NVML that still cannot read
+// the GPUs the bus lists leaves host-health's verdict an Error.
+var nvmlReaders = map[api.TestKind]bool{api.KindHostHealth: true}
 
 // Translate turns a planned test into a container invocation.
 //
@@ -297,6 +320,11 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 	// cluster asks for a device the same way here.
 	if len(selection.GPUVendors) == 1 {
 		spec.GPUAccess = GPUAccess(selection.GPUVendors[0])
+	}
+	// A node-wide reader of NVIDIA's management library requests no device
+	// and still reads every one, as it does in a cluster. See nvmlReaders.
+	if spec.GPUAccess == GPUNone && nvmlReaders[t.Spec.Kind] && slices.Contains(vendors, runnerimages.VendorNVIDIA) {
+		spec.GPUAccess = GPUNvidia
 	}
 
 	confine(&spec, t.Spec)
