@@ -44,6 +44,7 @@ const cudaShimSource = `// SPDX-License-Identifier: Apache-2.0
 // A host stand-in for cuda_runtime.h (runners/hostshim_test.go).
 #pragma once
 #include <math.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <atomic>
@@ -259,14 +260,28 @@ inline cudaError_t cudaMalloc(void **p, size_t n) {
   // pointer to an O_DIRECT transfer (gpudirect-storage through the stand-in
   // libcufile) needs that alignment, and calloc's 16 bytes make a block
   // filesystem answer EINVAL before the case's fault is reached.
+  //
+  // An anonymous mapping, not posix_memalign and memset: vram-pattern and
+  // its kin size their working set from cudaMemGetInfo's 8 GiB free, and a
+  // memset commits every page of it, so parallel rows exhaust the host's RAM.
+  // A fresh mapping is zero-filled on first touch, as calloc's large blocks
+  // were. Its length sits in a header page just below the returned pointer.
+  const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
   const size_t bytes = n > 0 ? n : 1;
-  if (posix_memalign(p, 4096, bytes) != 0) {
-    *p = nullptr;
-    return cudaErrorMemoryAllocation;
-  }
-  std::memset(*p, 0, bytes);
+  const size_t total = page + (bytes + page - 1) / page * page;
+  void *base = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (base == MAP_FAILED) return cudaErrorMemoryAllocation;
+  *static_cast<size_t *>(base) = total;
+  *p = static_cast<char *>(base) + page;
   return cudaSuccess;
 }
+namespace cudashim {
+inline void unmap(void *p) {
+  if (p == nullptr) return;
+  char *base = static_cast<char *>(p) - static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  munmap(base, *reinterpret_cast<size_t *>(base));
+}
+}  // namespace cudashim
 template <class T> cudaError_t cudaMalloc(T **p, size_t n) { return cudaMalloc(reinterpret_cast<void **>(p), n); }
 inline cudaError_t cudaMallocManaged(void **p, size_t n, unsigned int = 1) { return cudaMalloc(p, n); }
 template <class T> cudaError_t cudaMallocManaged(T **p, size_t n, unsigned int = 1) {
@@ -278,8 +293,8 @@ inline cudaError_t cudaHostAlloc(void **p, size_t n, unsigned int) { return cuda
 template <class T> cudaError_t cudaHostAlloc(T **p, size_t n, unsigned int) {
   return cudaMalloc(reinterpret_cast<void **>(p), n);
 }
-inline cudaError_t cudaFree(void *p) { std::free(p); return cudaSuccess; }
-inline cudaError_t cudaFreeHost(void *p) { std::free(p); return cudaSuccess; }
+inline cudaError_t cudaFree(void *p) { cudashim::unmap(p); return cudaSuccess; }
+inline cudaError_t cudaFreeHost(void *p) { cudashim::unmap(p); return cudaSuccess; }
 inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKind k) {
   if (k == cudaMemcpyDeviceToHost || k == cudaMemcpyDefault) {
     if (cudaError_t e = cudashim::complete(true)) return e;
