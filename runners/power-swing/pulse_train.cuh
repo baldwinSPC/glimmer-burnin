@@ -76,6 +76,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -531,7 +532,7 @@ inline Support fold3(const std::vector<Support> &v) {
   return kUnread;
 }
 
-inline Fold foldDevices(std::vector<Device> &devs, const Shared &s, const XidState &xid) {
+inline Fold foldDevices(std::deque<Device> &devs, const Shared &s, const XidState &xid) {
   Fold f;
   long minSteps = -1;
   long double lagSum = 0;
@@ -674,7 +675,8 @@ inline void emit(const Fold &f, const XidState &xid, double elapsedS) {
 // setupDevice resolves NVML, sizes the grid to fill every SM, allocates the
 // starts and counters, and reads the idle baselines. Returns "" or a reason
 // the run cannot proceed (Error), and sets *mig when the device is in MIG mode
-// (Skip: whole-board power cannot be attributed to one instance's load).
+// (set aside: whole-board power cannot be attributed to one instance's load).
+// A device in MIG mode returns before anything is allocated on it.
 inline std::string setupDevice(Device *d, const nvmlrt::Library &nvml, bool *mig) {
   if (cudaSetDevice(d->index) != cudaSuccess) return "cudaSetDevice failed";
   cudaDeviceProp props{};
@@ -819,15 +821,32 @@ inline int run() {
   if (irc != nvmlrt::kSuccess) return errored(std::string("nvmlInit: ") + nvml.errorString(irc));
   s.nvml = &nvml;
 
-  std::vector<Device> devs(plan.count);
+  // A device in MIG mode is set aside, not allowed to turn a board whose other
+  // devices can be pulsed into a Skip (the verdict that certifies): the rest
+  // are pulsed and judged, and the set-aside ones are counted in
+  // devices_unjudged, as the soak modes do. Only a board with EVERY device in
+  // MIG mode is a Skip. A deque, because a Device holds a mutex and so cannot
+  // move: emplace_back builds each in place and never relocates the others.
+  std::deque<Device> devs;
+  std::string migNote;
+  int unjudged = 0;
   for (int i = 0; i < plan.count; ++i) {
-    devs[i].index = i;
+    Device &d = devs.emplace_back();
+    d.index = i;
     bool mig = false;
-    const std::string why = setupDevice(&devs[i], nvml, &mig);
-    if (mig) return skipped("device " + std::to_string(i) + " is in MIG mode; a whole-board load step cannot be attributed to one instance");
+    const std::string why = setupDevice(&d, nvml, &mig);
+    if (mig) {
+      devs.pop_back();
+      ++unjudged;
+      migNote = "device " + std::to_string(i) + " is in MIG mode; a whole-board load step cannot be attributed to one instance";
+      std::fprintf(stderr, "# %s, so it is not judged by this run\n", migNote.c_str());
+      continue;
+    }
     if (!why.empty()) return errored("device " + std::to_string(i) + ": " + why);
   }
+  if (devs.empty()) return skipped("every device is in MIG mode (" + migNote + ")");
   std::printf("device_count=%d\n", plan.count);
+  std::printf("devices_unjudged=%d\n", unjudged);
 
   s.args.a = kFmaA;
   s.args.b = kFmaB;

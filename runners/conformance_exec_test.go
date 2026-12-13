@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,6 +135,23 @@ func TestRunnerConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs every Go runner; skipped under -short")
 	}
+	// A row gated to one OS is skipped everywhere else, so on its own OS it
+	// must actually run: if every such row were skipped there too (a gate
+	// that never matches, a setup that always skips), CI would pass without
+	// judging any of them. Runs after every parallel subtest has finished.
+	declared := 0
+	for _, e := range conformanceMatrix {
+		for _, c := range e.exec {
+			if c.onlyGOOS == runtime.GOOS {
+				declared++
+			}
+		}
+	}
+	t.Cleanup(func() {
+		if declared > 0 && onlyGOOSRan.Load() == 0 && !t.Failed() {
+			t.Errorf("%d conformance rows run only on %s, and none of them ran here", declared, runtime.GOOS)
+		}
+	})
 	for _, dir := range sortedMatrixKeys() {
 		entry := conformanceMatrix[dir]
 		if len(entry.exec) == 0 {
@@ -152,6 +170,9 @@ func TestRunnerConformance(t *testing.T) {
 	}
 }
 
+// onlyGOOSRan counts the OS-gated rows that got past every skip on this host.
+var onlyGOOSRan atomic.Int64
+
 func runCase(t *testing.T, kind, bin string, entry conformance, c execCase) {
 	if c.onlyGOOS != "" && runtime.GOOS != c.onlyGOOS {
 		t.Skipf("this case reads the host's own %s state; it runs on %s only", c.onlyGOOS, c.onlyGOOS)
@@ -161,6 +182,10 @@ func runCase(t *testing.T, kind, bin string, entry conformance, c execCase) {
 			t.Skipf("the runner reads %s with no override and this host has one (%s), so the case "+
 				"cannot inject its absence here; it runs on a host without that device", pattern, m[0])
 		}
+	}
+
+	if c.onlyGOOS != "" {
+		onlyGOOSRan.Add(1)
 	}
 
 	dirs := &caseDirs{dir: t.TempDir()}

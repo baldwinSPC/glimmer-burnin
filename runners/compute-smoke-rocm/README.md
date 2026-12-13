@@ -34,7 +34,8 @@ answer.** Two precisions, gated independently:
 | fp16 | `v_wmma_f32_16x16x16_f16` (gfx11) / `v_mfma_f32_16x16x16f16` (CDNA) | the older path much software still reaches for |
 
 A part can pass one and fail the other, so both must pass; a partial pass is a
-**FAIL** naming the precision that failed, never a pass with a footnote.
+**FAIL** naming the precision that failed, never a pass with a footnote. It is
+also a Fail, before anything launches, when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 The claim is worth exactly as much as the arch gate around it, which is why
 there are three separate questions and no fallback path in the image.
@@ -159,11 +160,15 @@ iteration.
 precisions per device) are the fold across devices; `m`/`n`/`k`/`tolerance`/
 `bf16_*`/`fp16_*`/`elapsedMs`/`maxAbsRef` stay device 0's, evidence exactly as
 before. A device whose scope/kernel/arch gate fails leaves the WHOLE test
-unjudged for that device (Error), and the combined verdict across devices is
-Fail > Error > Skip > Pass (device_fold.h's `combineExitCodes`) — a device is
-a PART, so a measured miscompare on one device does not erase a measured pass
-on another, but a device that was never launched cannot be soundly folded
-into a Pass. New keys: `deviceCount`, `devicesVisible`, `deviceWindowS`
+unjudged for that device (Error), and the combined verdict across the
+devices that were judged is Fail > Error > Pass (device_fold.h's
+`combineDeviceOutcomes`) — a device is a PART, so a measured miscompare on one
+device does not erase a measured pass on another, but a device that was never
+launched cannot be soundly folded into a Pass. A part with no matrix cores
+(the scope Skip) is set aside rather than allowed to turn a measured board into
+a Skip: the run is a Skip only when EVERY device has no matrix cores, and
+otherwise `devicesUnjudged` counts the set-aside parts (printed whenever the
+run is not a Skip, 0 included) and stderr names each. New keys: `deviceCount`, `devicesVisible`, `deviceWindowS`
 (always `0`), `deviceConcurrency` (always `sequential`),
 `worstDeviceIndex`/`worstDevicePciBusId` (named from `nonfiniteCount`, the
 registered Acceptance metric — `maxAbsError` is Evidence-only). When more

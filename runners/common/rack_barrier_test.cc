@@ -4,6 +4,18 @@
 // Unit tests for rack_barrier.h, compiled and run by runners/cxxtests_test.go.
 // The barrier runs for real here, over loopback, with one thread per rank.
 //
+// HERMETIC PORTS. The root under test listens on 127.0.0.1 itself, with no
+// SO_REUSEADDR, rather than through listenOn. listenOn binds the dual-stack
+// wildcard with SO_REUSEADDR (right for a pod, which owns its network
+// namespace), and on macOS that lets the kernel hand the test an ephemeral port
+// another process already holds on 127.0.0.1 — a worker dialling 127.0.0.1
+// then reaches THAT process (an HTTP server answered "400 Bad Request" in a
+// measured run) and the root times out with every rank missing. An exact
+// loopback bind without reuse cannot share its port, so every connection a
+// worker makes reaches the root under test. The same reasoning is why the late
+// root below keeps its port BOUND while it is not listening, instead of
+// releasing it and binding it again: a released port can be taken in between.
+//
 //   g++ -std=c++17 -O1 -Wall -Wextra -o /tmp/rack_barrier_test rack_barrier_test.cc && /tmp/rack_barrier_test
 #include "rack_barrier.h"
 
@@ -97,13 +109,58 @@ struct Rig {
   int port = 0;
 };
 
+// bindLoopback binds 127.0.0.1:0 exclusively; the caller decides when it
+// listens, so a root can hold its port while it is still "not up yet".
+static int bindLoopback() {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    CHECK(false, "socket: %s", std::strerror(errno));
+    return -1;
+  }
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = 0;
+  if (::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) {
+    CHECK(false, "bind 127.0.0.1:0: %s", std::strerror(errno));
+    ::close(fd);
+    return -1;
+  }
+  return fd;
+}
+
 static Rig openRoot() {
   Rig r;
-  std::string err;
-  r.listenFd = rackbarrier::listenOn(0, &err);
-  CHECK(r.listenFd >= 0, "listen: %s", err.c_str());
-  r.port = rackbarrier::boundPort(r.listenFd);
+  const int fd = bindLoopback();
+  if (fd < 0) return r;
+  if (::listen(fd, SOMAXCONN) != 0) {
+    CHECK(false, "listen: %s", std::strerror(errno));
+    ::close(fd);
+    return r;
+  }
+  r.listenFd = fd;
+  r.port = rackbarrier::boundPort(fd);
   return r;
+}
+
+// waitPending blocks until a connection is queued on the listener, so a test
+// that needs a worker to have checked in before the root starts its clock does
+// not depend on how soon the worker's thread was scheduled.
+static bool waitPending(int listenFd) {
+  pollfd p{listenFd, POLLIN, 0};
+  const int pr = ::poll(&p, 1, 30000);
+  CHECK(pr == 1, "no worker connected within 30 s (poll %d)", pr);
+  return pr == 1;
+}
+
+// listenOn itself: the runner's listener binds and reports its port.
+static void testListenOn() {
+  std::string err;
+  const int fd = rackbarrier::listenOn(0, &err);
+  CHECK(fd >= 0, "listenOn: %s", err.c_str());
+  if (fd < 0) return;
+  CHECK(rackbarrier::boundPort(fd) > 0, "listenOn bound port %d", rackbarrier::boundPort(fd));
+  ::close(fd);
 }
 
 static Config cfg(int rank, int nranks, int port, long long timeoutNs) {
@@ -150,13 +207,18 @@ static void testRendezvousAlignsSkewedClocks() {
     });
   }
   ok[0] = rackbarrier::runRoot(rig.listenFd, cfg(0, n, rig.port, 20000000000LL), rackbarrier::realtimeNs, &out[0], &errs[0]);
+  // Read before joining anything: how long the joins take is the scheduler's
+  // business, not the barrier's, and must not eat into the lead.
+  const long long released = rackbarrier::realtimeNs();
   for (auto &t : ts) t.join();
   probe.join();
 
   for (int r = 0; r < n; ++r) CHECK(ok[r], "rank %d: %s", r, errs[r].c_str());
   if (failures) return;
   CHECK(out[0].ranks == n, "root counted %d ranks", out[0].ranks);
-  CHECK(out[0].skewBoundNs >= 0 && out[0].skewBoundNs < 50000000LL, "loopback skew bound %lld ns", out[0].skewBoundNs);
+  // Half the best of eight loopback round trips: microseconds idle, and kept
+  // well clear of a loaded or sanitized host.
+  CHECK(out[0].skewBoundNs >= 0 && out[0].skewBoundNs < 200000000LL, "loopback skew bound %lld ns", out[0].skewBoundNs);
   CHECK(out[0].offsetMaxNs > 6900000000LL && out[0].offsetMaxNs < 7100000000LL, "largest offset %lld, want ~7 s",
         out[0].offsetMaxNs);
   for (int r = 1; r < n; ++r) {
@@ -168,8 +230,8 @@ static void testRendezvousAlignsSkewedClocks() {
           out[r].skewBoundNs);
     CHECK(out[r].ranks == n, "rank %d counted %d", r, out[r].ranks);
   }
-  // The start is ahead of every rank by about the lead, never behind.
-  const long long ahead = out[0].startNs - rackbarrier::realtimeNs();
+  // The start is ahead of the release by about the lead, never behind.
+  const long long ahead = out[0].startNs - released;
   CHECK(ahead > 0 && ahead <= 500000000LL, "start %lld ns ahead of now", ahead);
 }
 
@@ -181,8 +243,17 @@ static void testMissingRankTimesOut() {
   Outcome wo, ro;
   std::string werr, rerr;
   int wok = 1;
-  std::thread w([&]() { wok = rackbarrier::runWorker(cfg(1, 3, rig.port, 3000000000LL), rackbarrier::realtimeNs, &wo, &werr); });
-  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 3, rig.port, 1000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
+  // The worker's own deadline is far past the root's: it must learn of the
+  // failure from the root closing on it, not from timing out by itself.
+  std::thread w([&]() { wok = rackbarrier::runWorker(cfg(1, 3, rig.port, 30000000000LL), rackbarrier::realtimeNs, &wo, &werr); });
+  // Rank 1 must have arrived before the root's clock starts, or the root's
+  // verdict would be about thread scheduling rather than about rank 2.
+  if (!waitPending(rig.listenFd)) {
+    ::close(rig.listenFd);
+    w.join();
+    return;
+  }
+  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 3, rig.port, 2000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
   w.join();
   CHECK(!rok, "the root released a group with a rank missing");
   CHECK(rerr.find("missing rank(s) 2") != std::string::npos, "root error does not name rank 2: %s", rerr.c_str());
@@ -196,9 +267,11 @@ static void testDuplicateRankRefused() {
   if (rig.listenFd < 0) return;
   Outcome o1, o2, ro;
   std::string e1, e2, rerr;
-  std::thread a([&]() { rackbarrier::runWorker(cfg(1, 3, rig.port, 3000000000LL), rackbarrier::realtimeNs, &o1, &e1); });
-  std::thread b([&]() { rackbarrier::runWorker(cfg(1, 3, rig.port, 3000000000LL), rackbarrier::realtimeNs, &o2, &e2); });
-  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 3, rig.port, 2000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
+  // Deadlines are generous because nothing here waits them out: the root
+  // returns the moment the second rank 1 says HELLO.
+  std::thread a([&]() { rackbarrier::runWorker(cfg(1, 3, rig.port, 30000000000LL), rackbarrier::realtimeNs, &o1, &e1); });
+  std::thread b([&]() { rackbarrier::runWorker(cfg(1, 3, rig.port, 30000000000LL), rackbarrier::realtimeNs, &o2, &e2); });
+  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 3, rig.port, 30000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
   a.join();
   b.join();
   CHECK(!rok, "the root accepted two rank 1s");
@@ -211,44 +284,57 @@ static void testWrongGroupSizeRefused() {
   if (rig.listenFd < 0) return;
   Outcome wo, ro;
   std::string werr, rerr;
-  std::thread w([&]() { rackbarrier::runWorker(cfg(1, 5, rig.port, 2000000000LL), rackbarrier::realtimeNs, &wo, &werr); });
-  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 2, rig.port, 2000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
+  std::thread w([&]() { rackbarrier::runWorker(cfg(1, 5, rig.port, 30000000000LL), rackbarrier::realtimeNs, &wo, &werr); });
+  const bool rok = rackbarrier::runRoot(rig.listenFd, cfg(0, 2, rig.port, 30000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
   w.join();
   CHECK(!rok, "the root accepted a rank from a 5-rank group into a 2-rank one");
   CHECK(rerr.find("this group is 2 ranks") != std::string::npos, "root error: %s", rerr.c_str());
 }
 
 // A worker scheduled before the root is listening keeps trying.
+//
+// The root's port is bound but not listening while the worker starts, so every
+// attempt is refused, and nothing else can take the port meanwhile. The worker
+// is known to be inside runWorker before the root starts listening, so its
+// success proves it retried past a refusal.
 static void testWorkerWaitsForALateRoot() {
-  std::string err;
-  // Reserve a port, release it, and bind it again after the worker has started.
-  int tmp = rackbarrier::listenOn(0, &err);
-  if (tmp < 0) {
-    CHECK(false, "listen: %s", err.c_str());
-    return;
-  }
-  const int port = rackbarrier::boundPort(tmp);
-  ::close(tmp);
+  const int fd = bindLoopback();
+  if (fd < 0) return;
+  const int port = rackbarrier::boundPort(fd);
 
   Outcome wo, ro;
   std::string werr, rerr;
   int wok = 0;
-  std::thread w([&]() { wok = rackbarrier::runWorker(cfg(1, 2, port, 10000000000LL), rackbarrier::realtimeNs, &wo, &werr); });
+  std::atomic<long long> workerEntered{0};
+  std::thread w([&]() {
+    workerEntered = rackbarrier::monoNs();
+    wok = rackbarrier::runWorker(cfg(1, 2, port, 30000000000LL), rackbarrier::realtimeNs, &wo, &werr);
+  });
+  while (workerEntered.load() == 0) std::this_thread::yield();
   timespec ts{1, 200000000L};
   ::nanosleep(&ts, nullptr);
-  const int fd = rackbarrier::listenOn(port, &err);
-  CHECK(fd >= 0, "rebinding %d: %s", port, err.c_str());
+  const long long listening = rackbarrier::monoNs();
+  const bool up = ::listen(fd, SOMAXCONN) == 0;
+  CHECK(up, "listen on %d: %s", port, std::strerror(errno));
   bool rok = false;
-  if (fd >= 0) rok = rackbarrier::runRoot(fd, cfg(0, 2, port, 10000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
+  if (up) {
+    rok = rackbarrier::runRoot(fd, cfg(0, 2, port, 30000000000LL), rackbarrier::realtimeNs, &ro, &rerr);
+  } else {
+    ::close(fd);
+  }
   w.join();
   CHECK(rok, "root: %s", rerr.c_str());
   CHECK(wok, "worker: %s", werr.c_str());
+  // The worker cannot have been released before the root was listening.
+  CHECK(workerEntered.load() + wo.waitNs >= listening, "the worker was released %lld ns before the root listened",
+        listening - workerEntered.load() - wo.waitNs);
   CHECK(wo.waitNs >= 1000000000LL, "the worker waited only %lld ns", wo.waitNs);
 }
 
 int main() {
   testConfig();
   testEstimate();
+  testListenOn();
   testRendezvousAlignsSkewedClocks();
   testMissingRankTimesOut();
   testDuplicateRankRefused();

@@ -19,6 +19,7 @@ something discovered in production.
 | Source | Counters | Needs |
 |--------|----------|-------|
 | NVML (via injected `nvidia-smi`) | aggregate ECC totals, retired pages, row remapper, PCIe replay counter, temperature, power | NVIDIA driver + Container Toolkit (`utility` capability) |
+| amdgpu sysfs RAS (`/sys/class/drm/card*/device/ras`) | uncorrectable / correctable / deferred error counts per block, bad-page list | the amdgpu driver on the host (AMD notes under the gated metrics below) |
 | Kernel log (the node agent's socket when mounted, else `/dev/kmsg`, else a text kernel log) | Xid events, generic hardware-error lines | the node agent's socket, or a readable kernel log — see [What the pod needs](#what-the-pod-needs) |
 | sysfs PCIe AER (`/sys/bus/pci/devices/*/aer_dev_*`) | correctable / non-fatal / fatal AER counts, replay timer + rollover | nothing (sysfs is already mounted) |
 | sysfs NIC link state (`/sys/class/net`, `/sys/class/infiniband`) | link-down transitions, operstate, IB port state | `hostNetwork: true` |
@@ -26,7 +27,7 @@ something discovered in production.
 | NVMe SMART log (admin Get Log Page `02h` on `/dev/nvmeN`) | critical-warning bitmask, media errors, composite temperature, wear, spare | `CAP_SYS_ADMIN` and the device nodes — the privileged, uid 0 recipe below supplies both |
 
 Every probe is independent and optional. A node with no NVIDIA driver reports
-`nvml_status=absent` and is still judged on the other three — that is the
+`nvml_status=absent` and is still judged on the other sources — that is the
 vendor-neutral path, not an error.
 
 ## Output contract
@@ -35,6 +36,7 @@ vendor-neutral path, not an error.
 |--------|------------------|------|
 | Pass — every counter that could be read is zero | `HOST_HEALTH_OK` | 0 |
 | Fail — a fault counter is non-zero | `HOST_HEALTH_FAULT: <key>=<value> …` | 1 |
+| Fail — the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see | `HOST_HEALTH_FAULT: ExpectedHardwareAbsent: …` | 1 |
 | *(never emitted)* | — | 2 |
 | Error — nothing could be read; the node is **unjudged** | `HOST_HEALTH_ERROR: …` | 3 |
 | Error — the node is in an accelerator mode the profile did not declare; **refused, not certified** | `HOST_HEALTH_ERROR: accelerator mode not declared by the profile: …` | 3 |

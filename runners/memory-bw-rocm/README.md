@@ -235,7 +235,10 @@ survive a host→device→host round trip, or a triad result that does not match
 the host reference, are a hardware verdict about that device. A corruption
 fault on one device does not stop another device's own measurement. The other
 paths to exit 1 are a peer link under its floor (below), and the two
-whole-run memory-health checks that follow.
+whole-run memory-health checks that follow. Before anything is measured,
+it is also a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from
+its fingerprint) to carry more accelerators than this pod can see —
+`ExpectedHardwareAbsent`, decided before anything launches.
 
 **RAS and the kernel log (#953).** HIP surfaces an uncorrectable error only
 when a call happens to return it, so two more readers bracket the run:

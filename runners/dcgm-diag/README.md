@@ -79,6 +79,8 @@ the kubelet's deadline is a `SIGKILL` that publishes nothing.
 | Not applicable | `DCGM_DIAG_SKIP: <reason>` | 2 |
 | Unjudged | `DCGM_DIAG_ERROR: <reason>` | 3 |
 
+Besides a failed diagnostic, it is a Fail when the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
+
 Metrics are printed **before** the marker on every path, including the failing
 and erroring ones — a run that ends without evidence says nothing about the node
 it just condemned. Prose goes to stderr; stdout carries only `key=value` lines

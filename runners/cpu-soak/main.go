@@ -61,10 +61,9 @@ func fin(code int, format string, args ...any) int {
 
 func run() int {
 	duration := envInt("BURNIN_DURATION_SECONDS", 300)
+	// envInt answers a value that is not a positive whole number with the
+	// default (and a log line), so window is at least one second here.
 	window := envInt("CPU_SOAK_WINDOW_SECONDS", 10)
-	if window < 1 {
-		return fin(exitError, "CPU_SOAK_WINDOW_SECONDS=%d: a window must be at least one second", window)
-	}
 	// Two windows is the least a floor can be taken over: with one, the worst
 	// window IS the best, and the floor would read 100 on any part.
 	if duration < 2*window {

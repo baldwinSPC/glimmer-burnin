@@ -1,18 +1,3 @@
-// Package engine is the part of executing a burn-in test that does not depend
-// on how the runner was launched: the rules that turn one runner execution into
-// a phase, a message and structured evidence.
-//
-// Both dispatchers call it — internal/controller, which launches a pod and reads
-// its log, and pkg/localrun, which launches a container on a bare host and reads
-// its stdout. Before this package each carried its own copy of these rules,
-// held in step only by mirrored test tables (pkg/localrun/conformance_test.go),
-// and a divergence would surface as a node that passes on one path and fails
-// on the other.
-//
-// It is the first slice of #646's execution engine. The attempt/repeat/retry
-// and segment bookkeeping around these rules still lives in each dispatcher,
-// because each persists it in its own shape (a TestResult in status, a
-// journal); what is here is the decision those loops act on.
 package engine
 
 import (

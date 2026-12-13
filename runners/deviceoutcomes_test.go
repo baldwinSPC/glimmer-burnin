@@ -13,8 +13,9 @@ import (
 
 // perDeviceSkip is a device's own outcome being set to Skip: the device
 // declared that the test does not apply to IT (MIG, an integrated part, an arch
-// with no kernel).
-var perDeviceSkip = regexp.MustCompile(`exitCode\s*=\s*(kExitSkip|2)\b`)
+// with no kernel). compute-smoke-rocm records a device's outcome through a
+// helper (emitInto) rather than by assignment, so that form is matched too.
+var perDeviceSkip = regexp.MustCompile(`exitCode\s*=\s*(kExitSkip|2)\b|emitInto\(\w+,\s*kExitSkip\)`)
 
 // pendingDeviceOutcomes are runners that set a per-device Skip but still fold
 // with combineExitCodes, so one such device beside measured ones settles the
@@ -29,7 +30,7 @@ var pendingDeviceOutcomes = map[string]string{}
 // clockprobe-rocm left the list when a missing rated clock became Error
 // (#969): it has no per-device Skip left.
 var coveredDeviceOutcomes = []string{
-	"clockprobe", "compute-smoke", "gemm-sweep", "gemm-sweep-rocm",
+	"clockprobe", "compute-smoke", "compute-smoke-rocm", "gemm-sweep", "gemm-sweep-rocm",
 	"gpu-burn", "power-swing", "thermal-soak", "vram-pattern", "vram-pattern-rocm",
 }
 
@@ -113,4 +114,26 @@ func runnerSource(t *testing.T, dir string) string {
 		src.WriteString(blockComment.ReplaceAllString(lineComment.ReplaceAllString(string(b), ""), ""))
 	}
 	return src.String()
+}
+
+// power-swing's pulse mode set up every device and returned a Skip the moment
+// one was in MIG mode, so a single MIG device settled a board whose other
+// devices could have been pulsed — while its README said such a device is set
+// aside and counted, as the soak modes do. The pulse path holds its devices in
+// its own loop (not per-device exit codes), so the scan above cannot see it.
+func TestPulseModeSetsAsideAMigDevice(t *testing.T) {
+	raw, err := os.ReadFile("power-swing/pulse_train.cuh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := blockComment.ReplaceAllString(lineComment.ReplaceAllString(string(raw), ""), "")
+	if !strings.Contains(code, "setupDevice(") {
+		t.Fatal("pulse_train.cuh has no setupDevice call; the scan is not reading the pulse path it guards")
+	}
+	if regexp.MustCompile(`if \(mig\)\s*return skipped\(`).MatchString(code) {
+		t.Error("pulse mode returns a whole-run Skip on one MIG device; set it aside and count it in devices_unjudged")
+	}
+	if !strings.Contains(code, `"devices_unjudged=%d\n"`) {
+		t.Error("pulse mode does not print devices_unjudged, so a MIG device it set aside is not reported")
+	}
 }
