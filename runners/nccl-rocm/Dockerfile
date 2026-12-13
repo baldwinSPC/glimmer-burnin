@@ -31,11 +31,11 @@ FROM ${ROCM_IMAGE} AS build
 #   gfx942   Instinct MI300X/MI325X
 #   gfx950   Instinct MI350X/MI355X
 #
-# Empty means the shared list in rocm_targets (byte-identical in every -rocm
-# runner, held by runners/sharedsource_test.go).
+# Empty means the shared list in rocm_targets (one copy, in runners/common,
+# taken by every -rocm runner with COPY --from=common).
 ARG GPU_TARGETS=""
 
-COPY rocm_targets /src/
+COPY --from=common rocm_targets /src/
 
 # Assert the toolchain, and then assert THE PROPERTY THIS RUNNER DEPENDS ON:
 # that the RCCL in this image actually carries device code for every target we

@@ -50,14 +50,13 @@ seconds right after each OFF → ON transition
 
 ## Shares its engine with thermal-soak and gpu-burn
 
-`soak_core.cuh`, `nvml_dynamic.h` and `kmsg/kmsg_watch.h` are **byte-identical
-copies** across all three directories (plus their `-rocm` counterparts for the
-two that have one), because the publish workflow builds each runner with its
-own directory as the Docker build context and `COPY` cannot reach outside a
-build context.
+`soak_core.cuh`, `nvml_dynamic.h` and `kmsg/kmsg_watch.h` live once, in
+[`../common`](../common), and all three runners take them with
+`COPY --from=common` through the named build context `common=runners/common`
+(#693); `kmsg/kmsg_watch.h` is also shared with the `-rocm` counterparts.
 [`../thermal-soak/soak_contract_test.go`](../thermal-soak/soak_contract_test.go)
-fails if any copy drifts. Edit the canonical copy in `runners/thermal-soak/`
-and copy it out to the others.
+fails if any of them stops taking the shared copy. Edit the one copy in
+`runners/common`.
 
 The duty cycle itself lives in the shared engine, threaded through as an
 **additive, defaulted** `DutyCycle*` parameter: `thermal_soak.cu` and
@@ -525,8 +524,8 @@ The soak swing (the default mode) meets at the same barrier at Group scope:
 once every rank's devices are set up and idle, the duty cycle starts at the
 agreed instant and its later edges stay on that grid, so every node's OFF to ON
 ramp lands together. It reports the same `syncBarrier*` figures, plus
-`syncSteps` and `syncStepLag*` against the grid. `power-swing-rocm` carries a
-byte-identical `rack_barrier.h` and `pulse_core.h`, and does the same in both
+`syncSteps` and `syncStepLag*` against the grid. `power-swing-rocm` takes the
+same `rack_barrier.h` and `pulse_core.h` from `runners/common`, and does the same in both
 its soak swing and its pulse mode, so a mixed rack can run as one group.
 Sequential device
 concurrency is an Error at Group scope, because only one device per node would

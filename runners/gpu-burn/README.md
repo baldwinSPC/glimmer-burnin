@@ -234,8 +234,8 @@ thermal-soak: the full write-up, including the three-part pod grant
 degradation contract (`xid_source=none`, `xid_count` **omitted**, never a
 fabricated zero), is in
 [`../thermal-soak/README.md`](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it);
-the implementation is [`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h), byte-identical
-here and there. Like `eccErrors`, the `xidEvents` count never changes this
+the implementation is [`kmsg/kmsg_watch.h`](../common/kmsg/kmsg_watch.h), the
+one copy both runners take from `runners/common`. Like `eccErrors`, the `xidEvents` count never changes this
 runner's own exit code — it is a metric for a profile's `spec.thresholds` to
 gate, because a verdict baked into the binary would depend on whether an
 optional host grant was remembered. The one exception is a line the shared signature table (`kmsg/kernsig_table.h`) classes as **fatal** — hardware damage, such as a GPU fallen off the bus — naming a device this run exercised: that is exit 1 (`GPU_BURN_FAIL`), counted as `xid_fatal_count`, and it outranks an Error, because a GPU that fell off the bus also makes its own measurement fail and reporting that as "could not measure" would hide the cause. A fatal line naming a device not under test is only recorded (`xid_fatal_other_devices`), and a watch that read nothing cannot reach this verdict.
@@ -366,12 +366,10 @@ onto CC 10.x, so before it a Blackwell datacentre part had no code in this image
 at all — and silent data corruption is exactly what such a fleet wants this
 runner to look for.
 
-`soak_core.cuh` and `nvml_dynamic.h` are **byte-identical copies** of
-[`../thermal-soak`](../thermal-soak)'s, because the publish workflow builds each
-runner with its own directory as the Docker build context and `COPY` cannot reach
-outside a build context. `TestSharedSoakSourcesAreIdentical` in
-`../thermal-soak/soak_contract_test.go` fails if they drift. Edit one, copy it to
-the other.
+`soak_core.cuh` and `nvml_dynamic.h` are the same files
+[`../thermal-soak`](../thermal-soak) builds: one copy each, in
+[`../common`](../common), taken with `COPY --from=common` through the named
+build context `common=runners/common` (#693).
 
 ### Prerequisites for publishing
 

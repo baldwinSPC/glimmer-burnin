@@ -5,10 +5,9 @@
 # power spike — the signature of a power-delivery TRANSIENT a sustained soak is
 # not aimed at catching.  See power_swing_rocm.cc and ../power-swing.
 #
-# The engine lives in soak_core_rocm.h, shared BYTE-IDENTICALLY with
-# thermal-soak-rocm and gpu-burn-rocm; runners/sharedsource_test.go fails if the
-# copies drift.  It is duplicated because each runner is its own Docker build
-# context and COPY cannot reach outside it.
+# The engine lives in soak_core_rocm.h, shared with thermal-soak-rocm and
+# gpu-burn-rocm: one copy, in runners/common, taken with COPY --from=common
+# (#693).
 #
 # PLATFORM: linux/amd64 ONLY, deliberately — same reasoning as the other -rocm
 # runners.  ci.yml excludes the arm64 matrix leg and publish-runner.yml
@@ -50,7 +49,8 @@ RUN set -eu; \
     }
 
 COPY --from=common devlog.h /src/devlog.h
-COPY power_swing_rocm.cc pulse_train_rocm.h rocm_targets check_offload.sh /src/
+COPY power_swing_rocm.cc pulse_train_rocm.h /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common soak_core_rocm.h gemm_index.h pulse_core.h rack_barrier.h device_fold.h device_handles.h gfx_offload.h hang_watch.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h vram_budget.h ecc_gate.h amd_ras.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the

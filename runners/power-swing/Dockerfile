@@ -6,8 +6,8 @@
 # ramps) that a SUSTAINED soak like thermal-soak is not aimed at catching.
 #
 # It shares its entire implementation with runners/thermal-soak and
-# runners/gpu-burn (soak_core.cuh, nvml_dynamic.h are byte-identical copies;
-# see the header comments for why they are copies rather than a shared path).
+# runners/gpu-burn (soak_core.cuh and nvml_dynamic.h, one copy each in
+# runners/common, taken with COPY --from=common, #693).
 # This kind differs from thermal-soak only in its duty cycle, its stdout
 # vocabulary and in being thresholdless on everything but correctness — see
 # power_swing.cu's own header comment.
@@ -99,7 +99,7 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
 # The image must carry device code for every part in the catalog; which sm_*
 # targets a build really has is otherwise checked by nobody.  The target list
 # lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/power_swing
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.

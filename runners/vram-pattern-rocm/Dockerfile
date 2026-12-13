@@ -43,7 +43,8 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY vram_pattern_rocm.cc rocm_targets check_offload.sh /src/
+COPY vram_pattern_rocm.cc /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common vram_pattern.h vram_budget.h device_fold.h gfx_offload.h amd_health.h amd_ras.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the

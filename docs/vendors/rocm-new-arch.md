@@ -43,9 +43,9 @@ run on `gfx1100`.
 - [ ] `kernelCovers`: does this image's kernel implement that matrix path? The
   WMMA tile in `wmma_tile.h` is gfx11 builtins. A new family is out of scope for
   compute-smoke-rocm until its kernel exists. That is an honest skip, not a pass.
-- [ ] `gfx_offload.h` is byte-identical across clockprobe-rocm, gpu-burn-rocm,
-  memory-bw-rocm and thermal-soak-rocm, and `runners/sharedsource_test.go`
-  enforces that. Change all four together.
+- [ ] `gfx_offload.h` is one copy in `runners/common`, taken by clockprobe-rocm,
+  gpu-burn-rocm, memory-bw-rocm and thermal-soak-rocm with `COPY --from=common`.
+  One change reaches all four.
 
 ## 3. sysfs readers
 
