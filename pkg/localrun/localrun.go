@@ -771,10 +771,10 @@ func expectedHardwareAbsent(p Plan, spec RunSpec, phase api.RunPhase, parsed run
 	case phase == api.RunSkipped:
 		// A runner that read a device's identity before skipping reached the
 		// hardware: its Skip is an arch-scope one ("FP4 does not apply to an
-		// H100"), not "none here". Only a device count it reports, below the
-		// bus's, contradicts it.
+		// H100"), not "none here". Only a device count it reports, below what
+		// it was handed, contradicts it.
 		n, ok := devicesSeen(parsed.Metrics)
-		if !ok || n >= onBus {
+		if !ok || n >= handed {
 			return "", false
 		}
 		saw = fmt.Sprintf("the runner could reach only %d and declared the test not applicable", n)

@@ -53,8 +53,14 @@ func TestADeviceTheBusListsAndTheRunnerCannotReachIsAFail(t *testing.T) {
 		{"an arch-scope skip after reading a device stays a skip", map[string]int{"nvidia": 8}, gpuSpec,
 			exits(2, "gpu_name=NVIDIA H100 80GB HBM3\ncompute_cap=9.0\npci_bus_id=0000:18:00.0\n"+
 				"FP4_GEMM_SKIP: this part reports compute capability 9.0\n"), api.RunSkipped, false},
-		{"a skip naming a device count below the bus's fails", map[string]int{"nvidia": 8}, gpuSpec,
+		{"a skip naming a device count below the board's fails", map[string]int{"nvidia": 8}, boardSpec,
 			exits(2, "pci_bus_id=0000:18:00.0\ndevices_visible=7\nX_SKIP: out of scope\n"), api.RunFailed, true},
+		// The same arch-scope skip from a test handed one card of eight
+		// (isolateGPUs): it reached the one it was handed, so it is a skip.
+		{"an arch-scope skip from the one device a 1-GPU limit was handed stays a skip", map[string]int{"nvidia": 8}, gpuSpec,
+			exits(2, "pci_bus_id=0000:18:00.0\ndevices_visible=1\nFP4_GEMM_SKIP: out of scope\n"), api.RunSkipped, false},
+		{"a skip reaching one of the two a 2-GPU limit was handed fails", map[string]int{"nvidia": 8}, twoSpec,
+			exits(2, "pci_bus_id=0000:18:00.0\ndevices_visible=1\nX_SKIP: out of scope\n"), api.RunFailed, true},
 		{"a skip that saw zero devices fails even with identity", map[string]int{"nvidia": 8}, gpuSpec,
 			exits(2, "gpu_name=x\ndevices_visible=0\nX_SKIP: none\n"), api.RunFailed, true},
 		{"an error stays an error", map[string]int{"nvidia": 1}, gpuSpec,
