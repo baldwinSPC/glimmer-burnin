@@ -420,6 +420,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | Variable | Set by |
 |---|---|
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
+| `BURNIN_HOST_ROOT` | `spec.runner.env` |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 
 ### Metrics
@@ -1182,6 +1183,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_PEER_NODE` | the operator (reserved) |
 | `BURNIN_PERFTEST_PORT` | `spec.runner.env` |
+| `BURNIN_PROC_ROOT` | `spec.runner.env` |
 | `BURNIN_QPS` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
@@ -1401,6 +1403,8 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 |---|---|
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_HPL_MXP_OMPI_PREFIX` | `spec.runner.env` |
+| `BURNIN_HPL_MXP_SOLVER` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
@@ -1456,8 +1460,12 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 
 | Variable | Set by |
 |---|---|
+| `BURNIN_DEV_ROOT` | `spec.runner.env` |
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_HPL_MXP_BENCHMARK` | `spec.runner.env` |
+| `BURNIN_HPL_MXP_OMPI_PREFIX` | `spec.runner.env` |
+| `BURNIN_HPL_MXP_RAS_WINDOW` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
@@ -1882,11 +1890,13 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_HEALTH_PORT` | `spec.runner.env` |
 | `BURNIN_NCCL_EXPECT_TRANSPORT` | `spec.runner.env` |
 | `BURNIN_NCCL_ITERS` | `spec.runner.env` |
+| `BURNIN_NCCL_PAIR_BIN` | `spec.runner.env` |
 | `BURNIN_NCCL_SIZES` | `spec.runner.env` |
 | `BURNIN_NCCL_WARMUP_ITERS` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_PEER_NODE` | the operator (reserved) |
+| `BURNIN_PROC_ROOT` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |

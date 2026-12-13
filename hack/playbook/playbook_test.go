@@ -102,6 +102,8 @@ func TestThePlaybookNamesItsGuards(t *testing.T) {
 		read(t, "runners/devicefold_test.go"),
 		read(t, "runners/conformance_test.go"),
 		read(t, "runners/conformance_exec_test.go"),
+		read(t, "runners/conformance_registry_test.go"),
+		read(t, "runners/hostharness_test.go"),
 		read(t, "runners/conformance_sanitize_test.go"),
 		read(t, "runners/cxxincludes_test.go"),
 		read(t, "api/v1alpha1/samples_test.go"),
