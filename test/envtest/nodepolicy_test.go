@@ -20,6 +20,8 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
@@ -542,4 +544,129 @@ func TestByDefaultAnOccupiedNodeIsRefused(t *testing.T) {
 		t.Error("Refuse touched the tenant")
 	}
 	assertFullyReleased(t, run, node)
+}
+
+// TestAReleasedHoldIsNotPlacedAgainByALaterPassOfTheRun: a human's release of
+// a failure hold must stick while the run that placed it is still Failed.
+//
+// releaseCordons is level-based: a failed node of a Failed run that carries
+// neither a stamp nor a hold is "still owed its hold", and it places one. A
+// release leaves the node in exactly that state, so any later pass of the run
+// that reaches releaseCordons put the hold straight back, after the release
+// request had been consumed. Two such passes happen in practice:
+//
+//   - one working from the informer's copy of the run as terminate's status
+//     write left it (Failed, finalizer still on), before the finalizer's
+//     removal reaches the cache. This is the e2e failure on main: the
+//     operator logged "released a failure hold" and then, from the run
+//     reconciler, "held a failed node out of service" in the same second;
+//   - one retrying after the finalizer's removal itself failed.
+//
+// The stale run is not invented: it is the object terminate's own status
+// write returned, served back by Get the way a lagging cache would.
+func TestAReleasedHoldIsNotPlacedAgainByALaterPassOfTheRun(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "hold-stays-released")
+	newNode(t, node)
+	create(t,
+		customTest(ns, "gate", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Thresholds = []burninv1alpha1.Threshold{
+				{Metric: "miscompares", Comparison: burninv1alpha1.EQ, Value: "0"},
+			}
+		}),
+		profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "gate"}),
+		runFor(ns, "run", "acceptance", []string{node}, nil), // onFailure defaults to KeepCordoned
+	)
+
+	impersonated := rest.CopyConfig(cfg)
+	impersonated.Impersonate = rest.ImpersonationConfig{UserName: installShippedRBAC(t)}
+	live, err := client.NewWithWatch(impersonated, client.Options{Scheme: scheme})
+	if err != nil {
+		t.Fatalf("build impersonated client: %v", err)
+	}
+	var (
+		stale      *burninv1alpha1.BurnInRun
+		serveStale bool
+	)
+	cached := interceptor.NewClient(live, interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if err := c.Status().Update(ctx, obj, opts...); err != nil {
+				return err
+			}
+			if run, ok := obj.(*burninv1alpha1.BurnInRun); ok && stale == nil &&
+				run.Status.Phase == burninv1alpha1.RunFailed &&
+				controllerutil.ContainsFinalizer(run, burninv1alpha1.FinalizerCordonCleanup) {
+				stale = run.DeepCopy()
+			}
+			return nil
+		},
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
+			opts ...client.GetOption) error {
+			if run, ok := obj.(*burninv1alpha1.BurnInRun); ok && serveStale &&
+				key == (types.NamespacedName{Namespace: ns, Name: "run"}) {
+				stale.DeepCopyInto(run)
+				return nil
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=3\n"})
+	d.reconcilerOver(cached)
+	d.r.APIReader = live // uncached reads stay uncached, as the manager wires them
+	run := d.run("run", 60)
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("phase = %q, want Failed: %s", run.Status.Phase, summarise(run))
+	}
+	if stale == nil {
+		t.Fatal("terminate never wrote a Failed status while still holding its finalizer; the test no longer models the race")
+	}
+	if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; !ok {
+		t.Fatal("the failed node carries no failure hold")
+	}
+
+	fpNS := newNamespace(t)
+	nfp := &controller.NodeFingerprintReconciler{Client: admin, Scheme: scheme, APIReader: admin, Namespace: fpNS}
+	stampNode(t, node, map[string]string{burninv1alpha1.AnnotationReleaseHoldKey(): "now"}, getNode(t, node).Spec.Unschedulable)
+	if _, err := nfp.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: node}}); err != nil {
+		t.Fatalf("node reconcile: %v", err)
+	}
+	assertReleased := func(when string) {
+		t.Helper()
+		n := getNode(t, node)
+		if raw, ok := n.Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; ok {
+			t.Fatalf("%s: the node is held again (%s) and its release request is gone — "+
+				"the human's release was silently undone", when, raw)
+		}
+		if n.Spec.Unschedulable {
+			t.Fatalf("%s: the released node is cordoned again", when)
+		}
+	}
+	assertReleased("after the release")
+
+	// 1. A pass from a stale view of the run. Its own finalizer write is
+	// rejected as stale; what matters is what it did to the node first.
+	serveStale = true
+	if _, err := d.reconcile("run"); err != nil && !apierrors.IsConflict(err) {
+		t.Fatalf("stale-view reconcile: %v", err)
+	}
+	serveStale = false
+	assertReleased("after a pass from a stale view of the run")
+
+	// 2. A retried cleanup: the finalizer really is still on, as when its
+	// removal failed after the release had already happened.
+	current := getRun(t, ns, "run")
+	controllerutil.AddFinalizer(current, burninv1alpha1.FinalizerCordonCleanup)
+	if err := admin.Update(context.Background(), current); err != nil {
+		t.Fatalf("restore finalizer: %v", err)
+	}
+	if _, err := d.reconcile("run"); err != nil {
+		t.Fatalf("retried cleanup: %v%s", err, forbiddenHint(err))
+	}
+	assertReleased("after a retried cleanup")
+	if controllerutil.ContainsFinalizer(getRun(t, ns, "run"), burninv1alpha1.FinalizerCordonCleanup) {
+		t.Error("the retried cleanup did not converge: the finalizer is still on")
+	}
 }
