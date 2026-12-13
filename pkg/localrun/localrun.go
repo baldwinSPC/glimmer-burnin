@@ -26,18 +26,21 @@
 //
 // # The rule that governs the whole file
 //
-// The decision table below MUST match internal/controller's completeAttempt and
-// attemptOutcome. Not approximately — exactly, because the promise of the design
-// is that two dispatchers reach the same verdict from the same evidence, and a
-// divergence would show up as a node that passes on one path and fails on the
-// other. conformance_test.go encodes the table as data and names the controller
-// code each row mirrors. Extracting a shared state machine both consume is the
-// right long-term answer and is deliberately deferred; the table is the cheap
-// thing that catches the drift now.
+// The decisions MUST match internal/controller's. Not approximately — exactly,
+// because the promise of the design is that two dispatchers reach the same
+// verdict from the same evidence, and a divergence would show up as a node that
+// passes on one path and fails on the other. So they are not made here: the
+// attempt verdict is engine.Outcome, the attempt loop engine.Loop, and the
+// sequence around them (launch, wait, harvest, record, clean up) engine.Driver,
+// which runTest runs over a containerLauncher (launcher.go) and the operator
+// over a podLauncher (#646). What stays here is this dispatcher's I/O and the
+// evidence rules only bare metal has. conformance_test.go still encodes the
+// table as data and names the controller code each row mirrors.
 package localrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -45,7 +48,6 @@ import (
 	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
-	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -534,10 +536,11 @@ func soakChecked(t PlannedTest) (PlannedTest, error) {
 
 // runTest executes one test to a verdict, applying the repeat and retry rules.
 //
-// The rules themselves are pkg/engine's Loop, which completeAttempt applies
-// too; what is here is this dispatcher's I/O around them — launching the
-// container, harvesting its stdout, journalling the open test — and the
-// evidence each step settles with.
+// The rules themselves are pkg/engine's Loop, and the sequence around them is
+// engine.Driver, which the operator steps over its pods; what this dispatcher
+// supplies is its containerLauncher (launcher.go) — launching the container,
+// harvesting its stdout, journalling the open test — and the evidence each step
+// settles with.
 //
 // seed is the test's result as an earlier session recorded it, and lost the
 // attempt that session had running when it ended; both nil for a fresh test.
@@ -599,266 +602,14 @@ func runTest(
 		}
 	}
 
-	// record makes an open test's progress durable before the next attempt.
-	record := func() error {
-		if o.Journal == nil {
-			return nil
-		}
-		if err := o.Journal.AttemptRecorded(copyResult(res)); err != nil {
-			return fmt.Errorf("journal: %w", err)
-		}
-		return nil
+	l := &containerLauncher{
+		p: p, t: t, rt: rt, h: h, now: now, runStarted: runStarted, o: o,
+		res: &res, lost: lost, segmented: segmented,
 	}
-
-	for attempt := int32(len(res.Attempts)) + 1; ; attempt++ {
-		var (
-			parsed   runner.Result
-			phase    api.RunPhase
-			message  string
-			ev       evidence
-			exitCode int
-			started  time.Time
-			ended    *time.Time
-		)
-
-		if lost != nil {
-			// The attempt an earlier session had running when it ended. It
-			// measured nothing anyone saw, so it is an Error — and the cause
-			// leads, so it is charged as the interruption it was.
-			phase, message, exitCode, started = api.RunError, HostInterruptedCause+": the session running this attempt ended", -1, lost.StartedAt
-			if o.Resume != nil && o.Resume.Cause != "" {
-				message = o.Resume.Cause
-			}
-			lost = nil
-		} else {
-			if err := ctx.Err(); err != nil {
-				res.Phase = api.RunError
-				res.Message = "run cancelled before this test reached a verdict"
-				res.FinishedAt = now()
-				return res, err
-			}
-
-			spec, err := Translate(p, t)
-			if err != nil {
-				// A test that cannot be turned into a container invocation is a
-				// configuration Error, not a hardware verdict — the same phase
-				// the operator gives an unresolvable image.
-				res.Phase = api.RunError
-				res.Message = err.Error()
-				res.FinishedAt = now()
-				return res, nil
-			}
-			spec.Env["BURNIN_ATTEMPT"] = fmt.Sprint(attempt)
-			var segment int32
-			if segmented {
-				// ONE WINDOW, sized and deadlined as the operator sizes a segment's
-				// pod (executionDurationSeconds).
-				seg := res.Segments.SegmentSeconds
-				spec.Env["BURNIN_DURATION_SECONDS"] = fmt.Sprint(seg)
-				spec.Timeout = time.Duration(seg+deadlineGraceSeconds) * time.Second
-				segment = res.Segments.Completed + 1
-			}
-
-			if pl, ok := rt.(Puller); ok {
-				// Fetched before the attempt is in flight, so a resume's
-				// create window bounds only create and start (#1011).
-				spec = pl.Pull(ctx, spec)
-			}
-			started = now()
-			if o.Journal != nil {
-				spec.Name = NewContainerName()
-				if err := o.Journal.AttemptStarting(InFlight{
-					Test: t.Name, Attempt: attempt, Segment: segment, Container: spec.Name, StartedAt: started,
-				}); err != nil {
-					return res, fmt.Errorf("journal: %w", err)
-				}
-			}
-			closeWindow := o.NodeTelemetry.window(t.Name, attempt)
-			exec, err := runOnce(ctx, rt, spec, t, attempt, started, runStarted, p, h, now)
-			nodeAgg := closeWindow()
-			if o.Journal != nil && ctx.Err() != nil {
-				// STOPPED, not finished: the journal still holds this attempt
-				// as in flight, and a resume charges it as the interruption it
-				// is rather than this session guessing at a verdict.
-				return res, ctx.Err()
-			}
-			verdictExit := exec.ExitCode
-			if err != nil {
-				// The runtime itself failed. Recorded as an Error attempt so the
-				// retry budget applies, rather than aborting the whole run: a
-				// transient docker hiccup is exactly what retries are for. The
-				// verdict never reads its exit as a runner's, even when the
-				// runtime used the runner contract's 1 for its own failure
-				// (#607); the streams and that exit stay as the record.
-				verdictExit = -1
-				if exec.ExitCode == 0 {
-					exec.ExitCode = -1
-				}
-				if strings.TrimSpace(exec.Stderr) == "" {
-					exec.Stderr = err.Error()
-				}
-			} else {
-				// The runtime ran the container, whatever its verdict. A runtime
-				// that could not run it at all ran no image, so names none.
-				res.RunnerImages = addSorted(res.RunnerImages, spec.Image)
-			}
-
-			// Compared with the pinned manifest before anything reads the result,
-			// exactly as the operator does in harvestPod. A collision error needs
-			// no handling here: the colliding name is withheld, so its gate fails
-			// closed and names the metric.
-			h.execution(t.Name, attempt, exec)
-			parsed, _ = plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, verdictExit))
-			measured := len(parsed.Metrics) > 0
-			parsed = mergeNodeTelemetry(parsed, nodeAgg)
-			h.attempt(t.Name, attempt, parsed)
-
-			phase, message, ev = outcome(t, parsed, segmented)
-			msg, absent := expectedHardwareAbsent(p, spec, phase, parsed, message)
-			if absent {
-				phase, message = api.RunFailed, msg
-			}
-			var diagnostic string
-			switch {
-			case exec.HeartbeatLost:
-				// The watchdog's account leads, as the operator's does: it is the
-				// cause, and whatever the runner last printed is not.
-				phase, message = api.RunError, strings.TrimSpace(firstLine(exec.Stderr)+bracket(parsed.Message))
-			case err != nil:
-				// The runtime's own account of why nothing ran.
-				diagnostic = err.Error()
-			case exec.Stderr == "" || absent:
-			case phase == api.RunError && !measured:
-				diagnostic = stderrExcerpt(exec)
-			case phase == api.RunError && parsed.Message == "":
-				// Nothing on stdout explained an Error. The runtime's own words
-				// are the only account of what happened, and dropping them
-				// leaves a verdict nobody can act on.
-				diagnostic = stderrLine(exec)
-			case phase == api.RunFailed && !measured:
-				// A runner that failed without measuring anything explains
-				// itself, if anywhere, at the end of its stderr.
-				diagnostic = lastStderrLines(exec.Stderr)
-			}
-			if diagnostic != "" {
-				message = strings.TrimSpace(message + " [" + diagnostic + "]")
-			}
-			exitCode = exec.ExitCode
-			e := now()
-			ended = &e
-		}
-
-		trigger := triggerFor(res, attempt, segmented)
-		finished := started
-		if ended != nil {
-			finished = *ended
-		}
-		res.Attempts = append(res.Attempts, Attempt{
-			Attempt:    attempt,
-			Trigger:    trigger,
-			Phase:      phase,
-			ExitCode:   exitCode,
-			StartedAt:  started,
-			FinishedAt: finished,
-			Metrics:    parsed.Metrics,
-			Message:    message,
-		})
-		if segmented {
-			recordContinuity(res.Segments, started, ended)
-		}
-		if len(parsed.Metrics) > 0 {
-			res.Metrics = parsed.Metrics
-		}
-
-		settleWith := func(final api.RunPhase, msg string, metrics map[string]string, ev evidence) TestResult {
-			res.Phase = final
-			res.FinishedAt = now()
-			res.Message = msg
-			res.Metrics = metrics
-			// Assigned unconditionally and from the SAME evidence as Metrics,
-			// so a retry that passes cannot keep its predecessor's evidence.
-			res.Violations = ev.violations
-			res.NotEvaluated = ev.notEvaluated
-			res.Applied = ev.applied
-			res.Unmeasurable = ev.unmeasurable
-			return res
-		}
-		// What the attempt means for the test is pkg/engine's decision, shared
-		// with completeAttempt. What stays here is the evidence each step
-		// settles with, and making an open test's progress durable.
-		var proven []verdict.Violation
-		if phase != api.RunPassed && phase != api.RunFailed && phase != api.RunSkipped {
-			// Faults the runner counted before the attempt errored break a
-			// gate no retry could retract.
-			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
-		}
-		step := loopOf(res, p, o, segmented).Next(engine.Executed{
-			Attempt:     attempt,
-			Phase:       phase,
-			Message:     message,
-			Proven:      proven,
-			Interrupted: InterruptionCause(message) != "",
-		}, engine.LocalRules)
-		applyLoop(&res, step)
-		if step.Charged {
-			res.Segments.Continuity.LastInterruption = message
-		}
-
-		switch step.Reason {
-		case engine.SegmentCompleted:
-			// foldSegment, then segmentVerdict: the aggregate is the soak,
-			// and the gates are applied to it once, after the last window.
-			s := res.Segments
-			s.Aggregated = contract.FoldMetrics(t.Spec.Kind, s.Aggregated, parsed.Metrics)
-			res.Unmeasurable = contract.FoldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, s.Aggregated)
-			if len(s.Aggregated) > 0 {
-				res.Metrics = s.Aggregated
-			}
-			if step.SoakComplete {
-				final, msg, aggEv := gateAggregate(t, s.Aggregated, res.Unmeasurable, parsed.Message)
-				concluded := step.Loop.Conclude(final, engine.SoakSummary(s.Completed, s.SegmentSeconds, msg))
-				applyLoop(&res, concluded)
-				return settleWith(concluded.Final, concluded.Message, s.Aggregated, aggEv), nil
-			}
-			res.Message = step.Message
-			if err := record(); err != nil {
-				return res, err
-			}
-			continue
-
-		case engine.RepeatPassed:
-			res.Message = step.Message
-
-		case engine.FaultsProven:
-			ev = evidence{violations: step.Violations, unmeasurable: ev.unmeasurable}
-			return settleWith(step.Final, step.Message, parsed.Metrics, ev), nil
-
-		case engine.SegmentInterrupted, engine.ErrorRetry:
-			// An errored attempt measured nothing, so it consumes neither a
-			// repeat nor a segment.
-			res.Message = step.Message
-			if err := record(); err != nil {
-				return res, err
-			}
-			continue
-
-		case engine.SoakKeptOnError:
-			// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
-			// segments measured stays the result's evidence.
-			return settleWith(step.Final, step.Message, res.Segments.Aggregated,
-				evidence{unmeasurable: res.Unmeasurable}), nil
-
-		default:
-			// RepeatsDone, AttemptFailed, AttemptSkipped, Errored: settled with
-			// this attempt's own evidence. A Failed attempt settles with the
-			// retry budget UNSPENT, at whatever hour it happened; a Skipped one
-			// will not start applying by being repeated.
-			return settleWith(step.Final, step.Message, parsed.Metrics, ev), nil
-		}
-		if err := record(); err != nil {
-			return res, err
-		}
+	if err := (engine.Driver{Ledger: l, Launcher: l, Rules: engine.LocalRules}).Run(ctx); err != nil && !errors.Is(err, errRefused) {
+		return res, err
 	}
+	return res, nil
 }
 
 // runOnce executes one attempt, publishing checkpoints along the way when the

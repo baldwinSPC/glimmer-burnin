@@ -252,12 +252,9 @@ func (r *BurnInRunReconciler) drainUnit(
 }
 
 // drainBeforeLoad is drainUnit at an execution unit's launch site, shared by
-// Node, Pair and Group scope. proceed=false means the caller returns the state
-// and effect given instead of creating its pod.
-//
-// The unit's nodes are marked busy whatever happens, because they are cordoned
-// and the run is acting on them: releasing them at the end of this pass would
-// hand a half-drained node back to the scheduler.
+// Pair and Group scope. proceed=false means the caller returns the state and
+// effect given instead of creating its pod. A refused drain closes the attempt
+// here; Node scope's launcher closes it itself, through drainOrRefuse.
 func (r *BurnInRunReconciler) drainBeforeLoad(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -268,27 +265,46 @@ func (r *BurnInRunReconciler) drainBeforeLoad(
 	busy map[string]bool,
 	cordoned bool,
 ) (proceed bool, state advanceState, effect advanceEffect, err error) {
+	proceed, state, effect, refusal, err := r.drainOrRefuse(ctx, run, nodes, busy, cordoned)
+	if refusal != "" {
+		r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
+			runner.Result{Verdict: runner.VerdictError, Message: refusal})
+	}
+	return proceed, state, effect, err
+}
+
+// drainOrRefuse is drainUnit at an execution unit's launch site. A non-empty
+// refusal is the Error the attempt closes with (state advanceHarvested).
+//
+// The unit's nodes are marked busy whatever happens, because they are cordoned
+// and the run is acting on them: releasing them at the end of this pass would
+// hand a half-drained node back to the scheduler.
+func (r *BurnInRunReconciler) drainOrRefuse(
+	ctx context.Context,
+	run *burninv1alpha1.BurnInRun,
+	nodes []string,
+	busy map[string]bool,
+	cordoned bool,
+) (proceed bool, state advanceState, effect advanceEffect, refusal string, err error) {
 	refusal, ready, dirty, err := r.drainUnit(ctx, run, nodes)
 	effect = advanceEffect{dirty: cordoned || dirty}
 	if err != nil {
-		return false, advancePending, effect, err
+		return false, advancePending, effect, "", err
 	}
 	if ready {
-		return true, advanceRunning, effect, nil
+		return true, advanceRunning, effect, "", nil
 	}
 	for _, n := range nodes {
 		busy[n] = true
 	}
 	if refusal != "" {
-		r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
-			runner.Result{Verdict: runner.VerdictError, Message: refusal})
 		effect.dirty = true
-		return false, advanceHarvested, effect, nil
+		return false, advanceHarvested, effect, refusal, nil
 	}
 	// Still draining. The rendezvous backstop is the tight one, and a drain is
 	// the same kind of wait: dead time on a node the run already holds.
 	effect.rendezvous = true
-	return false, advanceRunning, effect, nil
+	return false, advanceRunning, effect, "", nil
 }
 
 // evict asks the Eviction API to remove one pod.
