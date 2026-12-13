@@ -43,6 +43,8 @@ spec:
           args:
             - --socket=/run/glimmer-burnin/agent.sock
             - --state-dir=/var/lib/glimmer-burnin/agent
+            # The host's /dev, for the NVMe SMART log (GET /v1/nvme/smart).
+            - --nvme-dev-root=/host/dev
             - --socket-gid={{ .Values.nodeAgent.socketGroup }}
           securityContext:
             privileged: true
@@ -63,6 +65,9 @@ spec:
               mountPath: /run/glimmer-burnin
             - name: state
               mountPath: /var/lib/glimmer-burnin
+            - name: dev
+              mountPath: /host/dev
+              readOnly: true
       volumes:
         - name: kmsg
           hostPath:
@@ -76,4 +81,8 @@ spec:
           hostPath:
             path: /var/lib/glimmer-burnin
             type: DirectoryOrCreate
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
 {{- end }}

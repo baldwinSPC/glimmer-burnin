@@ -24,6 +24,14 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Added
 
+- The node agent serves each NVMe controller's SMART log
+  (`GET /v1/nvme/smart`), and host-health reads it through the agent's
+  socket when the socket is mounted, so it needs no `CAP_SYS_ADMIN` or
+  privileged pod for the NVMe keys (#647). As with the kernel log, an agent
+  that cannot serve the log makes the run an Error, never a fallback. The
+  shipped DaemonSet and chart mount the host's `/dev` read-only for it, and
+  the systemd unit adds `CAP_SYS_ADMIN` to its bounding set.
+
 - A configurable label domain (#601, #643): `--label-domain` on the operator,
   `labelDomain` in the chart and `BURNIN_LABEL_DOMAIN` for the CLI set the
   domain of every label, annotation and taint key: `burnin.<domain>/...` for
