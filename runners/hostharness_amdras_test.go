@@ -94,17 +94,19 @@ func amdSysfsUnreadable(bdf, name string) func(*testing.T, *caseDirs) {
 	return amdSysfsFile(bdf, name, "Query currently inaccessible\n")
 }
 
-// amdSysfsWriteAfter rewrites one file of the device at bdf d into the run:
-// a counter that moves while the load runs.
-func amdSysfsWriteAfter(d time.Duration, bdf, name, body string) func(*caseDirs, *os.Process) {
-	return func(c *caseDirs, _ *os.Process) {
-		time.Sleep(d)
+// amdSysfsWriteAfter rewrites one file of the device at bdf once the runner
+// has issued n copies (afterCopies): a counter that moves while the load runs,
+// after the runner's baseline rather than a sleep from process start that a
+// loaded host can outrun. A runner that reads a baseline under its first copy
+// needs n = 2, one that reads it before any copy n = 1.
+func amdSysfsWriteAfter(n int, bdf, name, body string) func(*caseDirs, *os.Process) {
+	return afterCopies(n, 30*time.Second, func(c *caseDirs) {
 		p := filepath.Join(amdSysfsDevice(c, bdf), name)
 		tmp := p + ".tmp"
 		if os.WriteFile(tmp, []byte(body), 0o600) == nil {
 			_ = os.Rename(tmp, p)
 		}
-	}
+	})
 }
 
 func amdRel(c *caseDirs, abs string) string {
@@ -125,17 +127,16 @@ func amdSymlink(t *testing.T, target, at string) {
 	}
 }
 
-// amdFatalKmsgAfter appends, d into the run, the record amdgpu logs when a
+// amdFatalKmsgAfter appends, once the runner has issued its first copy, the record amdgpu logs when a
 // ring times out on the device at bdf: a fatal kernel-log event on a device
 // under test (kmsg/kernsig_table.h), which fails the run. A case whose own
 // fault is one the runner deliberately leaves to a gate (an unread counter is
 // omitted, not failed) carries it as well, so the run cannot settle Pass.
-func amdFatalKmsgAfter(d time.Duration, bdf string) func(*caseDirs, *os.Process) {
-	return func(c *caseDirs, _ *os.Process) {
-		time.Sleep(d)
+func amdFatalKmsgAfter(bdf string) func(*caseDirs, *os.Process) {
+	return afterCopies(1, 30*time.Second, func(c *caseDirs) {
 		appendLine(filepath.Join(c.dir, "kmsg"),
 			"3,900,9000000,-;amdgpu "+bdf+": amdgpu: ring gfx_0.0.0 timeout, signaled seq=10, emitted seq=12")
-	}
+	})
 }
 
 // amdDuring runs several mid-window actions side by side.

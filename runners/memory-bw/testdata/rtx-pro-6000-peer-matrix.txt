@@ -1,0 +1,40 @@
+---- device_to_device_memcpy_read_ce ----
+nvbandwidth Version: v0.10.0
+Built from Git version: v0.10.0
+
+CUDA Runtime Version: 13.0 (13000)
+CUDA Driver Version (API): 13.2 (13020)
+Driver Version: 595.112.07
+
+Running device_to_device_memcpy_read_ce.
+memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1         2         3
+ 0       N/A     54.15     53.67     53.55
+ 1     53.57       N/A     53.86     54.10
+ 2     53.85     53.67       N/A     53.83
+ 3     53.88     54.05     53.93       N/A
+
+SUM device_to_device_memcpy_read_ce 646.10
+COEFFICIENT_OF_VARIATION device_to_device_memcpy_read_ce 0.01
+
+NOTE: The reported results may not reflect the full capabilities of the platform.
+Performance can vary with software drivers, hardware clocks, and system topology.
+
+---- device_to_device_memcpy_write_ce ----
+nvbandwidth Version: v0.10.0
+Built from Git version: v0.10.0
+
+CUDA Runtime Version: 13.0 (13000)
+CUDA Driver Version (API): 13.2 (13020)
+Driver Version: 595.112.07
+
+Running device_to_device_memcpy_write_ce.
+memcpy CE GPU(row) <- GPU(column) bandwidth (GB/s)
+           0         1         2         3
+ 0       N/A     53.60     53.74     53.70
+ 1     53.63       N/A     53.67     53.47
+ 2     54.08     53.98       N/A     53.60
+ 3     53.71     53.43     53.70       N/A
+
+SUM device_to_device_memcpy_write_ce 644.31
+COEFFICIENT_OF_VARIATION device_to_device_memcpy_write_ce 0.01

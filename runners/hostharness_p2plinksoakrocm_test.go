@@ -4,8 +4,6 @@
 package runners
 
 import (
-	"time"
-
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -39,7 +37,7 @@ func init() {
 		hostCase{
 			id: caseFaultMidWindow, name: "an uncorrectable XGMI link error during the soak", setup: sys,
 			env:      with(),
-			during:   amdSysfsWriteAfter(1500*time.Millisecond, busB, "ras/xgmi_wafl_err_count", "ue: 1\nce: 0\n"),
+			during:   amdSysfsWriteAfter(1, busB, "ras/xgmi_wafl_err_count", "ue: 1\nce: 0\n"),
 			want:     errorOrFail,
 			positive: []string{"p2p_link_uncorrected_errors"},
 		},
@@ -47,13 +45,13 @@ func init() {
 			id: caseCounterUnreadable, name: "one device's XGMI counter unreadable",
 			setup: amdSetups(sys, amdSysfsUnreadable(busB, "ras/xgmi_wafl_err_count")),
 			env:   with(), want: errorOrFail, absent: linkKeys,
-			during: amdFatalKmsgAfter(1500*time.Millisecond, busA),
+			during: amdFatalKmsgAfter(busA),
 		},
 		hostCase{
 			id: caseCounterUnreadable, name: "an XGMI counter cut short mid-line",
 			setup: amdSetups(sys, amdSysfsFile(busA, "ras/xgmi_wafl_err_count", "ue: ")),
 			env:   with(), want: errorOrFail, absent: linkKeys,
-			during: amdFatalKmsgAfter(1500*time.Millisecond, busA),
+			during: amdFatalKmsgAfter(busA),
 		},
 	)
 	registerHostRunner(hostRunner{

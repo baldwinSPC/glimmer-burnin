@@ -670,3 +670,113 @@ func TestAReleasedHoldIsNotPlacedAgainByALaterPassOfTheRun(t *testing.T) {
 		t.Error("the retried cleanup did not converge: the finalizer is still on")
 	}
 }
+
+// failedRunHoldsNode creates a run that fails on node and drives it to Failed.
+func failedRunHoldsNode(t *testing.T, d *driver, ns, name, node string) *burninv1alpha1.BurnInRun {
+	t.Helper()
+	create(t, runFor(ns, name, "acceptance", []string{node}, nil))
+	run := d.run(name, 60)
+	if run.Status.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("run %s phase = %q, want Failed: %s", name, run.Status.Phase, summarise(run))
+	}
+	return run
+}
+
+// releaseHoldOf asks for the failure hold on node to be cleared and runs the
+// node reconciler, as a human's `burnin release` does.
+func releaseHoldOf(t *testing.T, nfp *controller.NodeFingerprintReconciler, node string) {
+	t.Helper()
+	stampNode(t, node, map[string]string{burninv1alpha1.AnnotationReleaseHoldKey(): "now"}, getNode(t, node).Spec.Unschedulable)
+	if _, err := nfp.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: node}}); err != nil {
+		t.Fatalf("node reconcile: %v", err)
+	}
+	if raw, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; ok {
+		t.Fatalf("the hold was not released: %s", raw)
+	}
+}
+
+func holdProfile(ns string) []client.Object {
+	return []client.Object{
+		customTest(ns, "gate", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec.Thresholds = []burninv1alpha1.Threshold{
+				{Metric: "miscompares", Comparison: burninv1alpha1.EQ, Value: "0"},
+			}
+		}),
+		profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "gate"}),
+	}
+}
+
+// TestAReleaseRecordForOneRunDoesNotKeepAnotherRunsHoldOff: the release record
+// names the run whose hold was released and nothing else. A different run that
+// fails on the same node is held as usual.
+func TestAReleaseRecordForOneRunDoesNotKeepAnotherRunsHoldOff(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "other-run-held")
+	newNode(t, node)
+	create(t, holdProfile(ns)...)
+	stampNode(t, node, map[string]string{burninv1alpha1.AnnotationHoldReleasedKey(): "other-ns/first/uid-of-the-first-run"}, false)
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=3\n"})
+	d.reconcilerOver(admin)
+	failedRunHoldsNode(t, d, ns, "second", node)
+
+	if _, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; !ok {
+		t.Fatal("a second, different run failed on the node and it was not held: " +
+			"another run's release record kept this run's hold off")
+	}
+}
+
+// TestTwoReleasesOnOneNodeKeepBothRunsFromHoldingItAgain: run A's hold is
+// released, then run B fails on the same node and its hold is released too. A
+// later pass of A must still not hold the node. A record that kept only the
+// last release (B) lost A's, and the stale pass of A held the node again.
+func TestTwoReleasesOnOneNodeKeepBothRunsFromHoldingItAgain(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "two-releases")
+	newNode(t, node)
+	create(t, holdProfile(ns)...)
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "miscompares=3\n"})
+	d.reconcilerOver(admin)
+	fpNS := newNamespace(t)
+	nfp := &controller.NodeFingerprintReconciler{Client: admin, Scheme: scheme, APIReader: admin, Namespace: fpNS}
+
+	a := failedRunHoldsNode(t, d, ns, "a", node)
+	releaseHoldOf(t, nfp, node)
+	b := failedRunHoldsNode(t, d, ns, "b", node)
+	releaseHoldOf(t, nfp, node)
+
+	record := getNode(t, node).Annotations[burninv1alpha1.AnnotationHoldReleasedKey()]
+	for _, run := range []*burninv1alpha1.BurnInRun{a, b} {
+		if want := ns + "/" + run.Name + "/" + string(run.UID); !strings.Contains(record, want) {
+			t.Fatalf("release record %q does not name %s", record, want)
+		}
+	}
+
+	// A stale pass of A: its finalizer is on again, as when the removal failed.
+	current := getRun(t, ns, "a")
+	controllerutil.AddFinalizer(current, burninv1alpha1.FinalizerCordonCleanup)
+	if err := admin.Update(context.Background(), current); err != nil {
+		t.Fatalf("restore finalizer: %v", err)
+	}
+	if _, err := d.reconcile("a"); err != nil {
+		t.Fatalf("retried cleanup of a: %v%s", err, forbiddenHint(err))
+	}
+	if raw, ok := getNode(t, node).Annotations[burninv1alpha1.AnnotationFailureHoldKey()]; ok {
+		t.Fatalf("a later pass of run a held the node again (%s): the second release overwrote a's record", raw)
+	}
+
+	// An entry for a run that is gone is pruned by the node reconciler; the
+	// entries of runs that exist are kept.
+	stampNode(t, node, map[string]string{
+		burninv1alpha1.AnnotationHoldReleasedKey(): "gone/run/uid-0," + record,
+	}, false)
+	if _, err := nfp.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: node}}); err != nil {
+		t.Fatalf("node reconcile: %v", err)
+	}
+	if got := getNode(t, node).Annotations[burninv1alpha1.AnnotationHoldReleasedKey()]; got != record {
+		t.Fatalf("release record after pruning = %q, want %q", got, record)
+	}
+}

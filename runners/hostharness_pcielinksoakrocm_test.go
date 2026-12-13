@@ -3,10 +3,6 @@
 
 package runners
 
-import (
-	"time"
-)
-
 // pcie-link-soak-rocm on the host harness: the link speed, width and AER
 // totals it samples come from the amdgpu sysfs tree (pcie_link.h), at both
 // ends of the device's link.
@@ -20,13 +16,13 @@ func init() {
 	cases = append(cases,
 		hostCase{
 			id: caseFaultMidWindow, name: "the link trains down to x8 during the soak", setup: sys, env: one,
-			during:   amdSysfsWriteAfter(1500*time.Millisecond, bus, "current_link_width", "8\n"),
+			during:   amdSysfsWriteAfter(2, bus, "current_link_width", "8\n"),
 			want:     errorOrFail,
 			positive: []string{"pcie_link_degraded_samples"},
 		},
 		hostCase{
 			id: caseFaultMidWindow, name: "an uncorrectable AER error during the soak", setup: sys, env: one,
-			during: amdSysfsWriteAfter(1500*time.Millisecond, bus, "aer_dev_fatal",
+			during: amdSysfsWriteAfter(2, bus, "aer_dev_fatal",
 				"Undefined 0\nTOTAL_ERR_FATAL 1\n"),
 			want:     errorOrFail,
 			positive: []string{"pcie_aer_uncorrectable"},
@@ -36,13 +32,13 @@ func init() {
 			setup: amdSetups(sys, amdSysfsUnreadable(bus, "aer_dev_correctable"),
 				amdSysfsUnreadable(bus, "aer_dev_nonfatal"), amdSysfsUnreadable(bus, "aer_dev_fatal")),
 			env: one, want: errorOrFail, absent: aer,
-			during: amdFatalKmsgAfter(1500*time.Millisecond, bus),
+			during: amdFatalKmsgAfter(bus),
 		},
 		hostCase{
 			id: caseCounterUnreadable, name: "an AER file cut off before its first count", setup: amdSetups(sys,
 				amdSysfsFile(bus, "aer_dev_correctable", "RxErr ")),
 			env: one, want: errorOrFail, absent: []string{"pcie_aer_correctable", "pcie_aer_correctable_per_hour"},
-			during: amdFatalKmsgAfter(1500*time.Millisecond, bus),
+			during: amdFatalKmsgAfter(bus),
 		},
 	)
 	registerHostRunner(hostRunner{
