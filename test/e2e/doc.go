@@ -33,6 +33,8 @@
 //	docker build -t glimmer-burnin:e2e .
 //	kind load docker-image glimmer-burnin:e2e
 //	kubectl apply -f config/crd -f config/rbac -f config/manager
+//	kubectl -n glimmer-burnin-system get deploy/burnin-controller-manager -o yaml \
+//	  | sed 's#--hostpath-probe-image=[^"[:space:]]*#--hostpath-probe-image=glimmer-burnin:e2e#g' | kubectl replace -f -
 //	kubectl -n glimmer-burnin-system set image deploy/burnin-controller-manager manager=glimmer-burnin:e2e
 //	make test-e2e
 //

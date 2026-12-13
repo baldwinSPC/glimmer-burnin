@@ -128,6 +128,94 @@ func TestTheChartAndTheManifestsAgreeOnTheImage(t *testing.T) {
 	}
 }
 
+// imageArgs returns every manager arg of the form --<name>-image=<ref> in doc,
+// keyed by flag name.
+func imageArgs(doc string) map[string]string {
+	args := map[string]string{}
+	for _, line := range strings.Split(doc, "\n") {
+		s := strings.TrimSpace(line)
+		if !strings.HasPrefix(s, "- --") {
+			continue
+		}
+		name, ref, ok := strings.Cut(strings.TrimPrefix(s, "- --"), "=")
+		if ok && strings.HasSuffix(name, "-image") {
+			args[name] = ref
+		}
+	}
+	return args
+}
+
+// managerImageProblems reports every way the manager's image-valued args in
+// doc differ from its container image: each such arg must name the image line
+// exactly (the one release bump has to move them together), the probe flag must
+// be among them, and none may be an unverified-on-hardware tag.
+func managerImageProblems(doc, imageLine string) []string {
+	var problems []string
+	image := ""
+	for _, line := range strings.Split(doc, "\n") {
+		if s := strings.TrimSpace(line); strings.HasPrefix(s, imageLine) {
+			image = strings.TrimSpace(strings.TrimPrefix(s, "image:"))
+			break
+		}
+	}
+	if image == "" {
+		return []string{"no manager " + imageLine + " line; this guard is not reading what it thinks it is"}
+	}
+	args := imageArgs(doc)
+	if _, ok := args["hostpath-probe-image"]; !ok {
+		problems = append(problems, "the manager has no --hostpath-probe-image arg, so no disk run's "+
+			"hostPath scratch directory is checked before its runner starts")
+	}
+	if strings.Contains(image, "unverified") {
+		problems = append(problems, image+" is an unverified-on-hardware tag; the shipped manager never pins one")
+	}
+	for name, ref := range args {
+		if ref != image {
+			problems = append(problems, "--"+name+"="+ref+" but the manager's image is "+image+
+				". The probe runs /burnin from the operator's own image; a release bump must move both")
+		}
+		if strings.Contains(ref, "unverified") {
+			problems = append(problems, "--"+name+"="+ref+" is an unverified-on-hardware tag; the shipped manager never pins one")
+		}
+	}
+	return problems
+}
+
+// The hostPath probe runs from the manager's own image, in both install paths.
+// The image: line is what a release bump edits; the flag is easy to miss, and a
+// missed one runs the previous release's /burnin as the probe (or a tag nothing
+// publishes) with no test failing anywhere else.
+func TestTheHostPathProbeImageIsTheManagersOwn(t *testing.T) {
+	const pinned = "image: ghcr.io/baldwinspc/glimmer-burnin:"
+	for _, p := range managerImageProblems(read(t, "config/manager/manager.yaml"), pinned) {
+		t.Error("config/manager/manager.yaml: " + p)
+	}
+	const include = `image: {{ include "glimmer-burnin.image" . }}`
+	for _, p := range managerImageProblems(read(t, "deploy/charts/glimmer-burnin/templates/deployment.yaml"), include) {
+		t.Error("deploy/charts/glimmer-burnin/templates/deployment.yaml: " + p)
+	}
+
+	// The guard itself: a bump that moves image: and misses the flag fails, and
+	// so does an unverified tag.
+	good := "        - name: manager\n          image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.0\n" +
+		"          args:\n            - --leader-elect\n" +
+		"            - --hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:v0.11.0\n"
+	if p := managerImageProblems(good, pinned); len(p) != 0 {
+		t.Errorf("a manifest whose flag matches its image was refused: %v", p)
+	}
+	for name, doc := range map[string]string{
+		"bump missed the flag": strings.Replace(good, "image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.0",
+			"image: ghcr.io/baldwinspc/glimmer-burnin:v0.12.0", 1),
+		"flag dropped": strings.Replace(good,
+			"            - --hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:v0.11.0\n", "", 1),
+		"unverified tag": strings.ReplaceAll(good, ":v0.11.0", ":v0.11.0-unverified"),
+	} {
+		if len(managerImageProblems(doc, pinned)) == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // The chart version is the release tag without its "v", and appVersion is the
 // tag. publish-chart.yml refuses to publish otherwise; this fails a PR earlier.
 func TestChartVersionIsAppVersionWithoutTheV(t *testing.T) {
