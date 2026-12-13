@@ -42,7 +42,7 @@ type Loop struct {
 	Interruptions    int32
 	MaxInterruptions int32
 	// Measured is whether the soak had measured this hardware at all before
-	// the attempt being decided. Read only under Rules.DevicesLostOnSkip.
+	// the attempt being decided (SoakMeasured). Read only for a Skip.
 	Measured bool
 	// Aggregated is whether the soak's aggregate holds any measurement, which
 	// an Error at the end must not throw away.
@@ -90,7 +90,7 @@ const (
 	// the test start applying.
 	AttemptSkipped Reason = "AttemptSkipped"
 	// DevicesLost: a soak window skipped after the soak had measured; settle
-	// Failed with the aggregate's evidence.
+	// Failed with the aggregate's evidence. Both dispatchers apply it (#1058).
 	DevicesLost Reason = "DevicesLost"
 	// FaultsProven: an Error after faults no retry could retract; settle
 	// Failed with Step.Violations.
@@ -141,22 +141,35 @@ type Rules struct {
 	// uses explicit argument indexes: %[1]d the segment being re-run, %[2]s
 	// the attempt's message, %[3]d interruptions so far, %[4]d the budget.
 	SegmentInterrupted string
-	// DevicesLostOnSkip fails a soak whose window skipped after the soak had
-	// measured (Loop.Measured): the devices were there and went away under
-	// load. The bare-metal dispatcher does not track Measured across a resume
-	// and settles such a skip Skipped.
-	DevicesLostOnSkip bool
 }
 
 // OperatorRules is what internal/controller applies.
 var OperatorRules = Rules{
 	SegmentInterrupted: "segment %[1]d interrupted (%[2]s); resuming (%[3]d of %[4]d interruption(s) allowed)",
-	DevicesLostOnSkip:  true,
 }
 
 // LocalRules is what pkg/localrun applies.
 var LocalRules = Rules{
 	SegmentInterrupted: "segment %[1]d interrupted (%[2]s); running it again",
+}
+
+// SoakMeasured reports whether a segmented soak had measured this hardware at
+// all before the attempt being decided: a completed segment, or any metric an
+// earlier attempt reported — folded into the aggregate, kept apart as an
+// errored segment's fault counts, or carried by an errored attempt's record.
+// prior are those metric sets; the deciding attempt's own must not be among
+// them, because it is the one being judged. Each dispatcher passes what it
+// keeps, so the rule that a Skip after this is a lost device is one rule.
+func SoakMeasured(segmentsCompleted int32, prior ...map[string]string) bool {
+	if segmentsCompleted > 0 {
+		return true
+	}
+	for _, m := range prior {
+		if len(m) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // DevicesLostMessage explains a Skip that arrived after the soak had measured.
@@ -198,7 +211,9 @@ func (l Loop) Next(e Executed, r Rules) Step {
 		// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE. On segment one
 		// a skip means the test does not apply; on segment forty, after the
 		// devices were there and measured, it means they went away under load.
-		if r.DevicesLostOnSkip && l.Segmented() && l.Measured {
+		// Fail-closed on both paths: a Skipped verdict on a node that was
+		// only partly measured would read as "nothing wrong".
+		if l.Segmented() && l.Measured {
 			return Step{Reason: DevicesLost, Loop: l, Final: api.RunFailed,
 				Message: fmt.Sprintf(DevicesLostMessage, l.SegmentsCompleted+1, l.SegmentsRequired,
 					strings.TrimSpace(e.Message), l.SegmentsCompleted)}
