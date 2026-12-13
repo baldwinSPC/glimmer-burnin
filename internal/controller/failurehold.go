@@ -3,8 +3,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -186,24 +190,108 @@ func releaseFailureHold(ctx context.Context, node *corev1.Node) bool {
 	// later pass of it (a retry after a conflict, or one working from a cached
 	// copy of the run that still shows its finalizer) finds a failed node with
 	// no hold and holds it again, and the human's release is lost.
-	node.Annotations[burninv1alpha1.AnnotationHoldReleasedKey()] = rec.Run
+	recordHoldReleased(node.Annotations, rec.Run)
 	logger.Info("released a failure hold", "node", node.Name, "heldBy", rec.Run,
 		"restoredUnschedulable", node.Spec.Unschedulable)
 	return true
 }
 
+// maxHoldReleased bounds the release record. A node is released by a human, a
+// handful of times in its life; the cap only stops a pathological history from
+// growing an annotation without limit. When it is hit the OLDEST entry goes.
+const maxHoldReleased = 16
+
+// heldReleasedRuns reads AnnotationHoldReleasedKey(): run ids, oldest first,
+// separated by commas (namespaces, names and UIDs cannot contain one). A value
+// written by an earlier version, a single run id, is a list of one.
+func heldReleasedRuns(annotations map[string]string) []string {
+	raw := annotations[burninv1alpha1.AnnotationHoldReleasedKey()]
+	if raw == "" {
+		return nil
+	}
+	var runs []string
+	for _, id := range strings.Split(raw, ",") {
+		if id != "" {
+			runs = append(runs, id)
+		}
+	}
+	return runs
+}
+
+// setHoldReleased writes the record, or removes the annotation when it is empty.
+func setHoldReleased(annotations map[string]string, runs []string) {
+	if len(runs) == 0 {
+		delete(annotations, burninv1alpha1.AnnotationHoldReleasedKey())
+		return
+	}
+	annotations[burninv1alpha1.AnnotationHoldReleasedKey()] = strings.Join(runs, ",")
+}
+
+// recordHoldReleased adds `run` as the newest entry (moving it if already
+// present) and drops the oldest entries beyond maxHoldReleased.
+func recordHoldReleased(annotations map[string]string, run string) {
+	runs := slices.DeleteFunc(heldReleasedRuns(annotations), func(id string) bool { return id == run })
+	runs = append(runs, run)
+	if len(runs) > maxHoldReleased {
+		runs = runs[len(runs)-maxHoldReleased:]
+	}
+	setHoldReleased(annotations, runs)
+}
+
 // holdReleasedFor reports whether a human has already released the failure hold
 // the run `owner` placed on a node. That run never holds the node again: the
-// release was a human's decision about that run's verdict.
+// release was a human's decision about that run's verdict. The record names
+// every such run still relevant, so a later release of another run's hold does
+// not make the node forget this one.
 func holdReleasedFor(annotations map[string]string, owner string) bool {
-	return annotations[burninv1alpha1.AnnotationHoldReleasedKey()] == owner
+	return slices.Contains(heldReleasedRuns(annotations), owner)
+}
+
+// pruneHoldReleased drops the entries whose run no longer exists: nothing can
+// pass through a run that is gone, so its entry protects nothing. It reports
+// whether the record changed.
+//
+// It keys on the run's EXISTENCE, not on its finalizer. A run whose finalizer
+// has just been removed can still be reconciled from a cache that has not seen
+// the removal; that is the very pass the record exists to stop. A run that was
+// deleted and recreated under the same name has a different UID and is gone
+// for this purpose. An id this operator cannot parse is kept.
+func pruneHoldReleased(ctx context.Context, reader client.Reader, annotations map[string]string) (bool, error) {
+	runs := heldReleasedRuns(annotations)
+	kept := make([]string, 0, len(runs))
+	for _, id := range runs {
+		owner, ok := parseCordonOwner(id)
+		if !ok {
+			kept = append(kept, id)
+			continue
+		}
+		var run burninv1alpha1.BurnInRun
+		err := reader.Get(ctx, types.NamespacedName{Namespace: owner.namespace, Name: owner.name}, &run)
+		switch {
+		case apierrors.IsNotFound(err), err == nil && string(run.UID) != owner.uid:
+			continue
+		case err != nil:
+			return false, err
+		}
+		kept = append(kept, id)
+	}
+	if len(kept) == len(runs) {
+		return false, nil
+	}
+	setHoldReleased(annotations, kept)
+	return true, nil
 }
 
 // releaseHold is the NodeFingerprint reconciler's hook: the node side of the
 // operator watches Nodes, so it is where a release request is noticed even in
 // a cluster with no BurnInRun left to reconcile.
 func (r *NodeFingerprintReconciler) releaseHold(ctx context.Context, node *corev1.Node) error {
-	if !releaseFailureHold(ctx, node) {
+	changed := releaseFailureHold(ctx, node)
+	pruned, err := pruneHoldReleased(ctx, r.uncached(), node.Annotations)
+	if err != nil {
+		return err
+	}
+	if !changed && !pruned {
 		return nil
 	}
 	return client.IgnoreNotFound(r.Update(ctx, node))
