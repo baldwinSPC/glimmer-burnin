@@ -678,6 +678,25 @@ func TestChartCheckFailsWhenTheTreeDisagreesWithTheTag(t *testing.T) {
 	if err := run(dir, "v99.0.0"); err == nil {
 		t.Error("a tag the chart and manifest do not carry was accepted")
 	}
+	// A manifest whose image: line names the tag but whose
+	// --hostpath-probe-image arg still names another is refused: the check
+	// reads every reference, not the first.
+	mf := filepath.Join(dir, "config/manager/manager.yaml")
+	b, err := os.ReadFile(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arg := "--hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:" + tag
+	if !strings.Contains(string(b), arg) {
+		t.Fatalf("config/manager/manager.yaml has no %s; this test is not exercising the probe flag", arg)
+	}
+	stale := strings.Replace(string(b), arg, "--hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:v0.0.1", 1)
+	if err := os.WriteFile(mf, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(dir, tag); err == nil {
+		t.Error("a manifest whose --hostpath-probe-image names another tag than its image: line was accepted")
+	}
 }
 
 // The chart is only published once its pieces are all gated: helm is

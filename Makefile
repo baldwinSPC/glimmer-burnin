@@ -126,6 +126,8 @@ e2e-deploy: ## Apply config/ and point the Deployment at a locally built image.
 	kubectl apply -f config/crd -f config/rbac -f config/manager
 	docker build -t $(E2E_IMG) .
 	kind load docker-image $(E2E_IMG) --name $(KIND_CLUSTER)
+	kubectl -n glimmer-burnin-system get deployment/burnin-controller-manager -o yaml \
+	  | sed "s#--hostpath-probe-image=[^\"[:space:]]*#--hostpath-probe-image=$(E2E_IMG)#g" | kubectl replace -f -
 	kubectl -n glimmer-burnin-system set image deployment/burnin-controller-manager manager=$(E2E_IMG)
 	kubectl -n glimmer-burnin-system rollout status deployment/burnin-controller-manager --timeout=5m
 

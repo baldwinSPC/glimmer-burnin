@@ -278,8 +278,9 @@ before any container starts:
   the uid and the `chown` or group that fixes it, and no container starts. Where
   the identity or the directory's grant cannot be read (a `USER` given as a
   name, a rootless runtime, a POSIX ACL, or under `--dry-run` an image not yet
-  pulled), the CLI warns and the test runs (#1134). The operator does not make
-  this check yet (#1137).
+  pulled), the CLI warns and the test runs (#1134). The operator makes the same
+  check in a cluster with an init step in the runner pod, as the runner's uid
+  (#1137).
 
 ---
 

@@ -505,7 +505,12 @@ jobs:
         run: |
           set -euo pipefail
           # config/manager pins a published tag this cluster cannot pull; point
-          # it at the image just built from this commit.
+          # it at the image just built from this commit. --hostpath-probe-image
+          # names the same image and `set image` does not touch args, so it is
+          # moved too: the published tag's /burnin may predate the probe.
+          kubectl -n glimmer-burnin-system get deployment/burnin-controller-manager -o yaml \
+            | sed "s#--hostpath-probe-image=[^\"[:space:]]*#--hostpath-probe-image=$E2E_IMG#g" \
+            | kubectl replace -f -
           kubectl -n glimmer-burnin-system set image \
             deployment/burnin-controller-manager manager="$E2E_IMG"
           kubectl -n glimmer-burnin-system rollout status \

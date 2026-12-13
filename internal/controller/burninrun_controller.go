@@ -59,6 +59,12 @@ type BurnInRunReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
+	// HostPathProbeImage runs the init step that checks a runner's writable
+	// hostPath scratch directory is writable by the runner's uid (#1137, see
+	// hostpathprobe.go). It must carry /burnin: the operator's own image does.
+	// Empty adds no probe, and the runner's own "could not write" Error stands.
+	HostPathProbeImage string
+
 	// APIReader reads straight from the apiserver, bypassing the informer
 	// cache. The manager wires it from mgr.GetAPIReader(); nil falls back to
 	// the cached client, which is what a test that does not care gets.
@@ -1394,6 +1400,15 @@ func collisionMessage(pod *corev1.Pod, planned string) string {
 // was unreadable. The callers apply it once, to the unit.
 func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod *corev1.Pod) (runner.Result, error) {
 	exitCode, _, reason, detail := podOutcome(pod)
+	if probed, failed := hostPathProbeFailure(pod); failed {
+		// The runner never started: no log to read, no metric to report, and
+		// no node* window, the sidecar having started after the probe.
+		return runner.Result{
+			Verdict:  runner.VerdictError,
+			ExitCode: exitCode,
+			Message:  hostPathNotWritableMessage(&t.Spec, probed),
+		}, nil
+	}
 	stdout, logErr := r.fetchLogs(ctx, pod)
 	parsed := runner.Parse(string(t.Spec.Kind), stdout, exitCode)
 	parsed = mergeNodeAgentWindow(ctx, pod, parsed)             // see nodeagent.go
@@ -1757,6 +1772,9 @@ func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed,
 		Message:     message,
 		Proven:      proven,
 		Interrupted: interruptionCause(message) != "",
+		// A runner pod that cannot write its scratch directory fails the same
+		// way on every retry; see hostpathprobe.go.
+		Permanent: phase == burninv1alpha1.RunError && strings.Contains(message, hostPathNotWritable),
 	}, nil
 }
 
