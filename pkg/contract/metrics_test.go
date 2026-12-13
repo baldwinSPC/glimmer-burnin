@@ -505,6 +505,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pulsePowerOffW":            {UnitWatts, ThresholdUseEvidence},
 		"pulsePowerDeltaW":          {UnitWatts, ThresholdUseEvidence},
 		"pulsePowerDeltaMinDeviceW": {UnitWatts, ThresholdUseEvidence},
+		"pulsePowerStepW":           {UnitWatts, ThresholdUseAcceptance},
 		"pulseMinClockPct":          {UnitPercent, ThresholdUseEvidence},
 		"pulseLostDevices":          {UnitNone, ThresholdUseAcceptance},
 		"pulseCudaErrors":           {UnitNone, ThresholdUseEvidence},

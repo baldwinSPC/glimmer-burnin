@@ -211,3 +211,109 @@ func TestASpreadWithNoPerDeviceValueIsNotPrinted(t *testing.T) {
 		t.Error("the folded figure itself is printed")
 	}
 }
+
+// TestEveryGeneratedMemoryStressTestJudgesHostECC holds every memory-stress
+// test `burnin profile generate` writes to the gates the hand-written
+// config/samples/node-acceptance.yaml carries, its DIMM ECC gate included
+// (#1148).
+//
+// Before this, a generated memory-stress test gated memoryErrors alone. On a
+// host with no EDAC memory controller (edacStatus absent) it passed, and the
+// verdict never said that DIMM ECC was not judged, while the sample failed
+// closed on the same host: one host, two verdicts on its memory, depending on
+// where the profile came from. dimmUncorrectedDelta is omitted on such a host,
+// so a RequiredIfMeasurable gate on it reads NotReported and fails; that is
+// the point, and a non-ECC site drops it explicitly with --no-host-ecc.
+func TestEveryGeneratedMemoryStressTestJudgesHostECC(t *testing.T) {
+	sample := sampleThresholds(t, "node-acceptance.yaml", "host-memory-stress")
+	hasECC := false
+	for _, th := range sample {
+		if th.Metric == verdict.HostECCMetric && th.Comparison == contract.EQ && th.Value == "0" {
+			hasECC = true
+		}
+	}
+	if !hasECC {
+		t.Fatalf("the sample's host-memory-stress no longer gates %s Equal 0; this test compares against it", verdict.HostECCMetric)
+	}
+
+	paths, err := filepath.Glob(filepath.Join(repoRoot, "cmd", "burnin", "testdata", "profiles", "*.yaml"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no generated profile goldens: %v", err)
+	}
+	found := 0
+	for _, p := range paths {
+		raw, err := os.ReadFile(p) // #nosec G304 -- a fixed glob under the repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, doc := range strings.Split(string(raw), "\n---\n") {
+			var prof burninv1alpha1.BurnInProfile
+			if err := yaml.UnmarshalStrict([]byte(doc), &prof); err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
+			for _, pt := range prof.Spec.Tests {
+				if pt.Inline == nil || pt.Inline.Kind != contract.KindMemoryStress {
+					continue
+				}
+				found++
+				if got, want := gateSet(pt.Inline.Thresholds), gateSet(sample); !equalSets(got, want) {
+					t.Errorf("%s (%s): generated memory-stress gates\n  %v\nwant the sample's\n  %v",
+						filepath.Base(p), prof.Name, got, want)
+				}
+			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no generated profile carries a memory-stress test; nothing was checked")
+	}
+	// The library function the generator calls, for any other caller of it.
+	if got, want := gateSet(verdict.BaselineFreeGates(contract.KindMemoryStress)), gateSet(sample); !equalSets(got, want) {
+		t.Errorf("verdict.BaselineFreeGates(memory-stress) = %v, want the sample's %v", got, want)
+	}
+}
+
+// sampleThresholds is the thresholds of the BurnInTest named name in
+// config/samples/file.
+func sampleThresholds(t *testing.T, file, name string) []contract.Threshold {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "config", "samples", file)) // #nosec G304 -- a fixed path under the repository
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var bt burninv1alpha1.BurnInTest
+		if err := yaml.Unmarshal([]byte(doc), &bt); err != nil || bt.Kind != "BurnInTest" || bt.Name != name {
+			continue
+		}
+		return bt.Spec.Thresholds
+	}
+	t.Fatalf("config/samples/%s has no BurnInTest %q", file, name)
+	return nil
+}
+
+// gateSet renders thresholds as sorted "metric comparison value applicability"
+// strings, with an empty applicability spelled Required.
+func gateSet(ths []contract.Threshold) []string {
+	var out []string
+	for _, th := range ths {
+		app := string(th.Applicability)
+		if app == "" {
+			app = string(contract.Required)
+		}
+		out = append(out, strings.Join([]string{th.Metric, string(th.Comparison), th.Value, app}, " "))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func equalSets(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

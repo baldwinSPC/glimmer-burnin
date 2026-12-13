@@ -65,8 +65,18 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
-    # No power or clock threshold. pulsePowerDeltaW is NVML's averaged view
-    # and a lower bound on the step; it is evidence, not a gate.
+    # The step itself has to have been seen, or the run has not shown the
+    # node survived one. pulsePowerDeltaW is NVML's ~1 s average and reads
+    # the same in both phases of a 20 ms swing (delta 0), so it stays
+    # evidence. pulsePowerStepW is the smallest single-device step in NVML's
+    # INSTANTANEOUS power, and n/a where a driver has no such field; Required,
+    # so a swing nobody could measure fails (unmeasurable) instead of
+    # passing. 50 W is a loose judgement, not a measurement: a device taking a
+    # full-SM FMA step moves far more than that. Pin your own from a run, or
+    # drop the gate deliberately on a part whose driver cannot report it.
+    - metric: pulsePowerStepW
+      comparison: GreaterThanOrEqual
+      value: "50"
   resources:
     limits:
       # A whole board: the point is every GPU stepping together. Set this to

@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 867 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -5800,6 +5800,14 @@ Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md
 the node's peak on-phase power as its own devices report it: each device's highest on-phase sample, summed over devices (NVML board power, or amdgpu hwmon). Across a Group the sum over ranks, which is what the shelf's peak is compared with. The same averaging caveat as pulsePowerOnW. Omitted unless every device reported a sample
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Sum
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `pulsePowerStepW`
+
+the smallest single-device on-minus-off power step, read from NVML's instantaneous power field (NVML_FI_DEV_POWER_INSTANT) at the same sample points as pulsePowerOnW. Unlike pulsePowerDeltaW it is not the driver's ~1 s average, which reads the same in both phases of a millisecond swing. n/a where any device's driver has no instantaneous power field: the step is then unmeasurable, never the averaged figure, so a Required gate fails rather than passing a swing nobody saw
+
+**Unit** `W` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
 
 Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 

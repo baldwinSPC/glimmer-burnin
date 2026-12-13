@@ -238,7 +238,7 @@ func TestTheCommandLineIsDeterministicAndCorrectPerRuntime(t *testing.T) {
 	docker := (&CLIRuntime{Binary: "docker", GPUFlagStyle: GPUFlagDockerNative}).args(spec, "burnin-test")
 	joined := strings.Join(docker, " ")
 	for _, want := range []string{
-		"run --rm", "--network host", "--ulimit memlock=-1:-1",
+		"run --name burnin-test", "--network host", "--ulimit memlock=-1:-1",
 		"--gpus all", "--device /dev/kmsg",
 		"-e A=1 -e B=2", // sorted, so the command is stable and readable
 	} {

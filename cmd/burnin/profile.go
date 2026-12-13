@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -24,7 +25,7 @@ import (
 const profileUsage = `burnin profile — generate a profile for a named platform
 
 USAGE
-  burnin profile generate --platform NAME [--profile acceptance|extended|soak] [--gpus N] [--guide]
+  burnin profile generate --platform NAME [--profile acceptance|extended|soak] [--gpus N] [--no-host-ecc] [--guide]
   burnin profile platforms
 
   Renders BurnInProfile objects (inline tests) from the hardware catalog:
@@ -38,12 +39,28 @@ USAGE
   --guide writes the platform's markdown quick-start instead (docs/platforms/).
   --gpus overrides the device count for a platform whose catalog entry does not
   state one (workstation cards default to 1).
+  --no-host-ecc drops the host-memory test's DIMM ECC gate (dimmUncorrectedDelta)
+  for hosts with no ECC memory or no EDAC driver, where it fails closed by
+  design. The profile records that it was dropped in the annotation
+  burnin.<domain>/host-ecc.
 `
 
 // Annotations every generated profile carries, naming where it came from.
 func annPlatform() string { return identity.Key("platform") }
 func annCatalog() string  { return identity.Key("catalog-part") }
 func annDevices() string  { return identity.Key("device-count-source") }
+func annHostECC() string  { return identity.Key("host-ecc") }
+
+// hostECCNotJudged is annHostECC's value on a profile generated with
+// --no-host-ecc: the verdict then says nothing about DIMM ECC, and the profile
+// says so where a reader of the result can find it.
+const hostECCNotJudged = "not judged: generated with --no-host-ecc, so memory-stress does not gate " + verdict.HostECCMetric
+
+// genOptions are generator choices that change what a profile judges.
+type genOptions struct {
+	// noHostECC drops memory-stress's DIMM ECC gate (#1148).
+	noHostECC bool
+}
 
 // platform names a catalog part and the device count the generator assumes when
 // the catalog does not state one.
@@ -104,19 +121,22 @@ func runProfileGenerate(args []string, w io.Writer) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, profileUsage) }
 	var name, which string
 	var gpus int
-	var guide bool
+	var guide, noHostECC bool
 	fs.StringVar(&name, "platform", "", "platform name")
 	fs.StringVar(&which, "profile", "", "acceptance, extended or soak (default: all)")
 	fs.BoolVar(&guide, "guide", false, "write the platform's quick-start guide (markdown) instead of the profiles")
 	fs.IntVar(&gpus, "gpus", 0, "device count override")
+	fs.BoolVar(&noHostECC, "no-host-ecc", false, "drop the host-memory DIMM ECC gate, for hosts with no ECC/EDAC")
 	if err := fs.Parse(args); err != nil {
 		return &exitErr{code: 2}
 	}
-	gen := generateProfiles
+	var out []byte
+	var err error
 	if guide {
-		gen = generateGuide
+		out, err = generateGuide(name, which, gpus)
+	} else {
+		out, err = generateProfilesWith(name, which, gpus, genOptions{noHostECC: noHostECC})
 	}
-	out, err := gen(name, which, gpus)
 	if err != nil {
 		return err
 	}
@@ -129,6 +149,11 @@ var profileKinds = []string{"acceptance", "extended", "soak"}
 // generateProfiles renders the requested profiles for a platform as a
 // multi-document YAML stream. It is pure, so a golden test can pin its output.
 func generateProfiles(name, which string, gpusOverride int) ([]byte, error) {
+	return generateProfilesWith(name, which, gpusOverride, genOptions{})
+}
+
+// generateProfilesWith is generateProfiles with the generator's options.
+func generateProfilesWith(name, which string, gpusOverride int, opts genOptions) ([]byte, error) {
 	r, err := resolvePlatform(name, which, gpusOverride)
 	if err != nil {
 		return nil, err
@@ -138,7 +163,7 @@ func generateProfiles(name, which string, gpusOverride int) ([]byte, error) {
 		if which != "" && which != pk {
 			continue
 		}
-		prof := buildProfile(name, pk, r.entry, r.count, r.countSrc, r.res)
+		prof := buildProfile(name, pk, r.entry, r.count, r.countSrc, r.res, opts)
 		b, err := yaml.Marshal(prof)
 		if err != nil {
 			return nil, err
@@ -244,10 +269,15 @@ var profilePlans = map[string][]testPlan{
 	},
 }
 
-func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSrc string, res corev1.ResourceName) *burninv1alpha1.BurnInProfile {
+func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSrc string, res corev1.ResourceName, opts genOptions) *burninv1alpha1.BurnInProfile {
 	var tests []burninv1alpha1.ProfileTest
+	droppedECC := false
 	for _, tp := range profilePlans[pk] {
 		th := verdict.BaselineFreeGates(tp.kind)
+		if opts.noHostECC && tp.kind == contract.KindMemoryStress {
+			th = slices.DeleteFunc(th, func(t contract.Threshold) bool { return t.Metric == verdict.HostECCMetric })
+			droppedECC = true
+		}
 		if tp.devices {
 			th = append(th, contract.Threshold{Metric: "deviceCount", Comparison: contract.EQ, Value: fmt.Sprint(count)})
 		}
@@ -266,18 +296,19 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 		}
 		tests = append(tests, burninv1alpha1.ProfileTest{Inline: &spec})
 	}
+	ann := map[string]string{
+		annProvenance(): "generated",
+		annPlatform():   platformName,
+		annCatalog():    fmt.Sprintf("%s (%s)", e.Model, e.Key),
+		annDevices():    countSrc,
+	}
+	if droppedECC {
+		ann[annHostECC()] = hostECCNotJudged
+	}
 	return &burninv1alpha1.BurnInProfile{
-		TypeMeta: metav1.TypeMeta{APIVersion: burninv1alpha1.GroupVersion.String(), Kind: "BurnInProfile"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: platformName + "-" + pk,
-			Annotations: map[string]string{
-				annProvenance(): "generated",
-				annPlatform():   platformName,
-				annCatalog():    fmt.Sprintf("%s (%s)", e.Model, e.Key),
-				annDevices():    countSrc,
-			},
-		},
-		Spec: burninv1alpha1.BurnInProfileSpec{Tests: tests},
+		TypeMeta:   metav1.TypeMeta{APIVersion: burninv1alpha1.GroupVersion.String(), Kind: "BurnInProfile"},
+		ObjectMeta: metav1.ObjectMeta{Name: platformName + "-" + pk, Annotations: ann},
+		Spec:       burninv1alpha1.BurnInProfileSpec{Tests: tests},
 	}
 }
 
@@ -323,7 +354,7 @@ func generateGuide(name, _ string, gpusOverride int) ([]byte, error) {
 	fmt.Fprintf(&b, "4. For a longer look run `%s-extended` (about 90 minutes) or `%s-soak` (4 hours).\n\n", name, name)
 	b.WriteString("## What the acceptance profile checks\n\n")
 	b.WriteString("| kind | seconds | gate | applicability |\n|---|---|---|---|\n")
-	prof := buildProfile(name, "acceptance", e, r.count, r.countSrc, r.res)
+	prof := buildProfile(name, "acceptance", e, r.count, r.countSrc, r.res, genOptions{})
 	for _, pt := range prof.Spec.Tests {
 		for _, th := range pt.Inline.Thresholds {
 			app := string(th.Applicability)
@@ -335,5 +366,7 @@ func generateGuide(name, _ string, gpusOverride int) ([]byte, error) {
 	}
 	b.WriteString("\n`RequiredIfMeasurable` gates are skipped, and reported as not evaluated, where the driver does not expose the figure. ")
 	b.WriteString("`extended` adds a thermal soak and a host-memory stress run; host memory is sized by the runner itself (70 percent of what is available), because the catalog describes device memory.\n")
+	b.WriteString("Its DIMM ECC gate (`" + verdict.HostECCMetric + "`) fails closed on a host with no EDAC memory controller, which includes any host without ECC memory: such a host has not shown that its DIMMs are healthy. ")
+	b.WriteString("For those hosts, generate with `--no-host-ecc`, which drops the gate and records that in the profile's annotations.\n")
 	return b.Bytes(), nil
 }

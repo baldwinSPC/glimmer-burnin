@@ -3,6 +3,7 @@ package localrun
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -169,5 +170,93 @@ func TestASlowPullFinishesBeforeTheAttemptIsInFlight(t *testing.T) {
 		if a.StartedAt.Before(rt.pulledAt[i]) {
 			t.Errorf("attempt %d recorded as started at %s, before its pull finished at %s", i+1, a.StartedAt, rt.pulledAt[i])
 		}
+	}
+}
+
+// fakeExited is a runtime holding containers, running or exited, with their
+// run and session-lock labels.
+type fakeExited struct {
+	exited  []ExitedContainer
+	running map[string]bool
+	removed []string
+	listErr error
+}
+
+func (f *fakeExited) ListExited(context.Context) ([]ExitedContainer, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return slices.Clone(f.exited), nil
+}
+
+func (f *fakeExited) RemoveExited(_ context.Context, name string) error {
+	if f.running[name] {
+		return errors.New("container is running")
+	}
+	f.removed = append(f.removed, name)
+	return nil
+}
+
+// #1147: exited containers whose session's lock is free are removed; those of
+// a live session, those whose liveness cannot be told, and those with no lock
+// label are left; each lock is probed once.
+func TestSweepExitedRemovesOnlyContainersOfSessionsThatAreGone(t *testing.T) {
+	f := &fakeExited{exited: []ExitedContainer{
+		{Name: "dead-1", RunID: "r1", SessionLock: "/results/dead"},
+		{Name: "dead-2", RunID: "r1", SessionLock: "/results/dead"},
+		{Name: "live-1", RunID: "r2", SessionLock: "/results/live"},
+		{Name: "unknown-1", RunID: "r3", SessionLock: "/results/gone"},
+		{Name: "unlabelled", RunID: "r4"},
+	}}
+	probes := map[string]int{}
+	live := func(lock string) (bool, error) {
+		probes[lock]++
+		switch lock {
+		case "/results/live":
+			return true, nil
+		case "/results/gone":
+			return false, errors.New("no such file or directory")
+		}
+		return false, nil
+	}
+	s := SweepExited(context.Background(), f, live, SweepLimit)
+	if !slices.Equal(f.removed, []string{"dead-1", "dead-2"}) {
+		t.Errorf("removed %q, want only the containers of the session that is gone", f.removed)
+	}
+	if len(s.Removed) != 2 || !strings.Contains(s.Removed[0], "dead-1 (run r1)") {
+		t.Errorf("Removed = %q, want each removal named with its run", s.Removed)
+	}
+	if len(s.Errors) != 1 || !strings.Contains(s.Errors[0], "/results/gone") || s.More {
+		t.Errorf("Errors = %q More = %v, want the failed probe alone", s.Errors, s.More)
+	}
+	for lock, n := range probes {
+		if n != 1 {
+			t.Errorf("%s probed %d times, want once", lock, n)
+		}
+	}
+	if probes[""] != 0 {
+		t.Error("a container with no lock label was probed")
+	}
+}
+
+// The sweep is bounded: past the limit it stops and says more remain. A
+// container the runtime refuses to remove (running again) is left and named.
+func TestSweepExitedIsBoundedAndLeavesWhatTheRuntimeRefuses(t *testing.T) {
+	f := &fakeExited{running: map[string]bool{"restarted": true}}
+	f.exited = append(f.exited, ExitedContainer{Name: "restarted", RunID: "r", SessionLock: "/l"})
+	for i := 0; i < 5; i++ {
+		f.exited = append(f.exited, ExitedContainer{Name: "c" + string(rune('0'+i)), RunID: "r", SessionLock: "/l"})
+	}
+	s := SweepExited(context.Background(), f, func(string) (bool, error) { return false, nil }, 3)
+	if len(f.removed) != 3 || !s.More {
+		t.Errorf("removed %q More=%v, want three and more remaining", f.removed, s.More)
+	}
+	if len(s.Errors) != 1 || !strings.Contains(s.Errors[0], "running") {
+		t.Errorf("Errors = %q, want the refused removal", s.Errors)
+	}
+
+	f = &fakeExited{listErr: errors.New("daemon down")}
+	if s := SweepExited(context.Background(), f, nil, 3); len(s.Errors) != 1 || len(s.Removed) != 0 {
+		t.Errorf("sweep with a failed listing = %+v, want only its error", s)
 	}
 }

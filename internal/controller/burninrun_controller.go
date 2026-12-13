@@ -1423,6 +1423,10 @@ func (r *BurnInRunReconciler) harvestPod(ctx context.Context, t plannedTest, pod
 		// by a broken CDI hook was indistinguishable from a typo in
 		// spec.runner.image.
 		account := fmt.Sprintf("runner terminated abnormally (exit %d, reason %q)", exitCode, reason)
+		if lead := signalAccount(pod, exitCode); lead != "" {
+			// What killed it leads, in the words `burnin run` uses (#1147).
+			account = lead + ": " + account
+		}
 		if d := strings.TrimSpace(detail); d != "" {
 			account += ": " + clampPodDetail(d)
 		}
@@ -3192,7 +3196,41 @@ const maxPodDetail = 512
 // pod with no terminated runner container at all. In those cases the runner did
 // not report an outcome, whatever it may have printed first.
 func runnerChoseExitCode(exitCode int) bool {
-	return exitCode >= 0 && exitCode <= 3
+	return runner.ContractExitCode(exitCode)
+}
+
+// signalAccount says which signal ended the runner container, and whether the
+// kubelet saw an OOM kill, when its exit code is 128+N; "" otherwise. The
+// runner container's own terminated reason is read rather than podOutcome's,
+// which a pod-level reason outranks: an eviction does not unsay an OOM kill.
+func signalAccount(pod *corev1.Pod, exitCode int) string {
+	if _, ok := runner.SignalFromExit(exitCode); !ok {
+		return ""
+	}
+	state := runner.OOMUnknown
+	for _, cs := range pod.Status.ContainerStatuses {
+		if cs.Name != "runner" || cs.State.Terminated == nil {
+			continue
+		}
+		switch cs.State.Terminated.Reason {
+		case "":
+		case "OOMKilled":
+			state = runner.OOMKilled
+		default:
+			state = runner.OOMNotKilled
+		}
+	}
+	limit := ""
+	for _, c := range pod.Spec.Containers {
+		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; c.Name == "runner" && ok && !q.IsZero() {
+			limit = q.String()
+		}
+	}
+	account := runner.ExitAccount(exitCode)
+	if oom := runner.OOMAccount(exitCode, state, limit); oom != "" {
+		account += "; " + oom
+	}
+	return account
 }
 
 func clampPodDetail(s string) string {
