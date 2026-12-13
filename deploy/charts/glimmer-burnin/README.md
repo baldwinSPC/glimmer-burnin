@@ -47,11 +47,18 @@ please do not add one.
 CRDs live in `crds/`, which is Helm's convention and carries Helm's caveat:
 **Helm installs them on first install and never upgrades or deletes them.**
 
-That is stated rather than worked around. To upgrade the CRDs:
+That is stated rather than worked around. To upgrade the CRDs to the version you
+are installing, apply the `crds/` directory of that release. From a checkout of
+the release tag:
 
 ```sh
-kubectl apply -f https://raw.githubusercontent.com/baldwinSPC/glimmer-burnin/v0.6.0/config/crd/
+git checkout v0.10.6
+kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
+
+Use the version of the release you are running. Server-side, because the CRDs are
+too large to be a comfortable fit for client-side apply's annotation, and
+`--force-conflicts` so the apply takes fields over from an earlier client-side one.
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing
