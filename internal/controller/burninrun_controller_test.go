@@ -106,8 +106,8 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 }
 
 // newReconciler builds a reconciler over the harness's client. Calling it again
-// mid-test is a manager restart: the reconciler holds no state of its own, so
-// everything the new instance knows it has to re-derive from the cluster.
+// mid-test is a manager restart: the reconciler holds no durable state of its
+// own, so everything the new instance knows it has to re-derive from the cluster.
 func (h *harness) newReconciler() *BurnInRunReconciler {
 	return &BurnInRunReconciler{
 		Client: h.c,

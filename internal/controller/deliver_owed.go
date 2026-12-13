@@ -50,19 +50,30 @@ func (r *BurnInRunReconciler) deliverOwed(
 	reason contract.Reason,
 	key string,
 ) bool {
-	if r.Outbox == nil || len(sinks) == 0 {
-		return r.deliver(ctx, run, sinks, reason, key, false, time.Time{}).ok
+	if len(sinks) == 0 {
+		return true
+	}
+	i := pendingDeliveryIndex(run, reason, key)
+	var seq int64
+	if i >= 0 {
+		seq = run.Status.PendingDeliveries[i].Sequence
+	} else {
+		// Owed from now: the caller's status write persists the sequence,
+		// with the entry below when it is still owed after this Submit.
+		seq = r.nextDeliverySequence(run)
+	}
+	if r.Outbox == nil {
+		return r.deliver(ctx, run, sinks, reason, key, false, time.Time{}, seq).ok
 	}
 	since := r.now()
-	i := pendingDeliveryIndex(run, reason, key)
 	if i >= 0 {
 		since = run.Status.PendingDeliveries[i].Since.Time
 	}
-	out := r.deliver(ctx, run, sinks, reason, key, true, since)
+	out := r.deliver(ctx, run, sinks, reason, key, true, since, seq)
 	switch {
 	case !out.ok && !out.final():
 		if i < 0 {
-			r.owe(ctx, run, reason, key, since)
+			r.owe(ctx, run, reason, key, since, seq)
 		}
 	case i >= 0:
 		r.settleOwed(ctx, run, i, out)
@@ -73,7 +84,7 @@ func (r *BurnInRunReconciler) deliverOwed(
 
 // owe appends one entry to status.pendingDeliveries, evicting the oldest
 // TestCompleted when the list is full.
-func (r *BurnInRunReconciler) owe(ctx context.Context, run *burninv1alpha1.BurnInRun, reason contract.Reason, key string, since time.Time) {
+func (r *BurnInRunReconciler) owe(ctx context.Context, run *burninv1alpha1.BurnInRun, reason contract.Reason, key string, since time.Time, seq int64) {
 	pending := run.Status.PendingDeliveries
 	if len(pending) >= maxPendingDeliveries {
 		evict := 0
@@ -93,9 +104,10 @@ func (r *BurnInRunReconciler) owe(ctx context.Context, run *burninv1alpha1.BurnI
 		pending = append(pending[:evict:evict], pending[evict+1:]...)
 	}
 	run.Status.PendingDeliveries = append(pending, burninv1alpha1.PendingDelivery{
-		Reason: string(reason),
-		Key:    key,
-		Since:  metav1.NewTime(since),
+		Reason:   string(reason),
+		Key:      key,
+		Since:    metav1.NewTime(since),
+		Sequence: seq,
 	})
 }
 
@@ -138,7 +150,7 @@ func (r *BurnInRunReconciler) replayPendingDeliveries(ctx context.Context, run *
 		reason := contract.Reason(pd.Reason)
 		out, known := r.peekOwed(run, p.Sinks, reason, pd.Key)
 		if !known {
-			out = r.deliver(ctx, run, p.Sinks, reason, pd.Key, true, pd.Since.Time)
+			out = r.deliver(ctx, run, p.Sinks, reason, pd.Key, true, pd.Since.Time, pd.Sequence)
 		}
 		if !out.ok && !out.final() {
 			i++

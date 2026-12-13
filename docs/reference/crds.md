@@ -576,6 +576,8 @@ BurnInRunSpec is one execution of a BurnInProfile against a target.
 | `admittedCeilings` | [AdmittedCeilings](#v1alpha1admittedceilings) |  | AdmittedCeilings are the BurnInPolicy ceilings this run was admitted under, held for its whole life. Absent when no policy was in force. |
 | `sinkStatus` | `map[string]string` |  | SinkStatus records the last export attempt per sink. |
 | `pendingDeliveries` | `[]`[PendingDelivery](#v1alpha1pendingdelivery) |  | PendingDeliveries are the Running and TestCompleted envelopes not yet settled at every sink. Recorded in the same write as the result they announce, so an operator restart re-sends them; cleared once they settle or the run reaches a verdict, whose envelope carries them. |
+| `deliverySequence` | `int64` |  | DeliverySequence is the highest envelope sequence this run has assigned. Every envelope carries a per-run sequence, assigned once when the delivery becomes owed and never reused, so a receiver can order envelopes the outbox's parallel workers delivered out of order. The terminal envelope's sequence is the last one assigned, so it is this value once the run is terminal. Absent on a run that has assigned none. |
+| `checkpointDelivery` | [CheckpointDelivery](#v1alpha1checkpointdelivery) |  | CheckpointDelivery is the envelope sequence assigned to the run's latest checkpoint, so a retry or a replay after an operator restart carries the same one. Absent until the run's first checkpoint. |
 | `observedGeneration` | `int64` |  |  |
 | `conditions` | `[]metav1.Condition` |  | Conditions are keyed by type, which the controller already guarantees (it only ever sets them through meta.SetStatusCondition).<br><br>**MaxItems:** `32` |
 | `stages` | `[]`[StageResult](#v1alpha1stageresult) |  | Stages are the folded verdicts of the profile's mixed-load stages, one per (stage, node), recorded once every member has settled on the node. Absent for a profile without stages. |
@@ -719,6 +721,15 @@ SYSLOG is the only value by decision (#302), not by omission; see RunnerSpec.Cap
 CapabilitySYSLOG does NOT make /dev/kmsg readable in-cluster by itself — see its own doc comment.
 
 Underlying type: `string`. **One of:** `SYSLOG`
+
+### v1alpha1.CheckpointDelivery
+
+CheckpointDelivery pairs a checkpoint with the envelope sequence it was assigned.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `checkpoint` | `int64` | yes | Checkpoint is the checkpoint's own number, the envelope's checkpointSequence. |
+| `sequence` | `int64` | yes | Sequence is the envelope sequence assigned to it. |
 
 ### contract.Comparison
 
@@ -1156,6 +1167,7 @@ PendingDelivery is one envelope a run still owes its sinks.
 | `reason` | `string` | yes | Reason is the envelope's reason. |
 | `key` | `string` | yes | Key is the event key the envelope's deliveryId is derived from. |
 | `since` | `metav1.Time` | yes | Since is when it became owed; the delivery max age counts from it. |
+| `sequence` | `int64` |  | Sequence is the envelope sequence assigned when it became owed, so a replay carries the same one. Absent on an entry an older operator wrote. |
 
 ### v1alpha1.PreflightCheck
 
