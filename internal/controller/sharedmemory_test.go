@@ -150,6 +150,39 @@ func TestNonPositiveSharedMemorySizeIsRefusedAtPlanTime(t *testing.T) {
 	h.assertNoStrandedCordons()
 }
 
+// A memory limit below the /dev/shm it must hold would OOM the pod mid-run, so
+// it is refused at plan time with both values named, and no pod is created.
+func TestMemoryLimitBelowSharedMemoryIsRefusedAtPlanTime(t *testing.T) {
+	bt := &burninv1alpha1.BurnInTest{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "nccl-node"},
+		Spec: burninv1alpha1.BurnInTestSpec{
+			Kind:   burninv1alpha1.KindNCCL,
+			Scope:  burninv1alpha1.ScopeNode,
+			Runner: &burninv1alpha1.RunnerSpec{Image: "example.invalid/nccl:v1"},
+			Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+				corev1.ResourceMemory: resource.MustParse("6Gi")}},
+		},
+	}
+	h := newHarness(t, gb10Node("n1"), bt,
+		profile("acceptance", nil, false, testRef("nccl-node")),
+		newRun("run1", "acceptance", "n1"))
+	h.reconcileUntilSettled("run1")
+	if pods := h.allPods("run1"); len(pods) != 0 {
+		t.Fatalf("%d pods created for a refused plan", len(pods))
+	}
+	run := h.run("run1")
+	if run.Status.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error", run.Status.Phase)
+	}
+	msg := run.Status.Results[0].Message
+	for _, want := range []string{"6Gi", "8Gi", "memory limit"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message = %q, want it to name %s", msg, want)
+		}
+	}
+	h.assertNoStrandedCordons()
+}
+
 // Through the reconciler, not podForTest alone: the pods the operator actually
 // creates for a Node-scope nccl and hpl-mxp test, and for every rank of a
 // Group-scope nccl test, carry the /dev/shm emptyDir.

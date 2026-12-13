@@ -40,8 +40,10 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -425,6 +427,59 @@ func RefuseInvalidSharedMemorySize(tests []Test) error {
 	return fmt.Errorf(
 		"%d test(s) set spec.runner.sharedMemorySize to a size that is not positive, so the run is refused "+
 			"before any node is touched — leave it unset for the kind's default: %s",
+		len(bad), strings.Join(bad, "; "))
+}
+
+// RefuseMemoryLimitBelowSharedMemory rejects a test whose memory limit cannot
+// hold its /dev/shm. In a cluster the shared-memory volume is a Memory emptyDir,
+// and its pages count against the pod's memory limit, so a limit below what the
+// runner writes there gets the pod OOM-killed with nothing in the plan to say
+// why. The floor is the effective sharedMemorySize (runnerimages.SharedMemorySize)
+// plus runnerimages.SharedMemoryRunnerHeadroom for the runner itself.
+//
+// Only a limit the test sets is checked: spec.resources.limits.memory and, for a
+// per-vendor entry that replaces spec.resources, that entry's limit. A namespace
+// LimitRange is not read here — the operator would need an extra list RBAC rule
+// and a call per plan to see it — so a cap that only a LimitRange imposes still
+// surfaces as an OOM; see the sharedMemorySize field's documentation.
+// `burnin run` applies no memory limit, so only the operator calls this.
+func RefuseMemoryLimitBelowSharedMemory(tests []Test) error {
+	var bad []string
+	for _, t := range tests {
+		shm := runnerimages.SharedMemorySize(&t.Spec)
+		if shm <= 0 {
+			continue
+		}
+		floor := shm + runnerimages.SharedMemoryRunnerHeadroom
+		check := func(where string, r *corev1.ResourceRequirements) {
+			if r == nil {
+				return
+			}
+			lim, ok := r.Limits[corev1.ResourceMemory]
+			if !ok || lim.Value() >= floor {
+				return
+			}
+			bad = append(bad, fmt.Sprintf(
+				"test %q: %s memory limit %s is below sharedMemorySize %s plus %s runner headroom (%s)",
+				t.Name, where, lim.String(), resource.NewQuantity(shm, resource.BinarySI).String(),
+				resource.NewQuantity(runnerimages.SharedMemoryRunnerHeadroom, resource.BinarySI).String(),
+				resource.NewQuantity(floor, resource.BinarySI).String()))
+		}
+		check("spec.resources", &t.Spec.Resources)
+		if t.Spec.Runner != nil {
+			for i := range t.Spec.Runner.ImagesByVendor {
+				v := &t.Spec.Runner.ImagesByVendor[i]
+				check(fmt.Sprintf("imagesByVendor[%s].resources", v.Vendor), v.Resources)
+			}
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"%d test(s) cap memory below their /dev/shm, so the run is refused before any node is touched — "+
+			"the shared-memory volume counts against the pod's memory limit and the pod would be OOM-killed "+
+			"mid-run; raise the limit or lower spec.runner.sharedMemorySize: %s",
 		len(bad), strings.Join(bad, "; "))
 }
 
