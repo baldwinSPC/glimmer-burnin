@@ -44,6 +44,9 @@ func TestBaselineFreeGatesCoverEverySpread(t *testing.T) {
 		if cpuSpreads[s] {
 			continue
 		}
+		if s == "fmaThroughputSpreadPct" {
+			continue // no published clockprobe image prints it yet; see spreadGateKinds
+		}
 		if !seen[s] {
 			t.Errorf("spread %s has no default gate on any kind", s)
 		}
