@@ -89,6 +89,13 @@ type CLIRuntime struct {
 	// SIGKILLed before it could stop them. Empty starts them unlabelled; each
 	// is still named, and stopped by that name.
 	RunID string
+	// SessionLock is the path of the lock the session starting these
+	// containers holds while it lives: a run's results directory, or a lock
+	// file of its own. Every container carries it as LabelSessionLockKey(), so
+	// a later session can tell an exited container a live session will still
+	// inspect and remove from one whose session is gone (SweepExited). Empty
+	// starts them without it, and a sweep never removes them.
+	SessionLock string
 	// Logf receives one line for each container stopped because its run's
 	// context ended, saying whether the stop was confirmed. Nil discards them.
 	Logf func(format string, args ...any)
@@ -101,6 +108,10 @@ type CLIRuntime struct {
 // LabelRunKey is the label naming the run a container belongs to: the key the
 // operator puts on a run's pods, so one query finds a run on either path.
 func LabelRunKey() string { return identity.Key("run") }
+
+// LabelSessionLockKey is the label holding the path of the lock the session
+// that started a container holds while it lives.
+func LabelSessionLockKey() string { return identity.Key("session-lock") }
 
 // LabelRun is LabelRunKey() under the default label domain.
 //
@@ -223,6 +234,10 @@ func (r *CLIRuntime) Run(ctx context.Context, spec RunSpec) (Execution, error) {
 	return r.RunStreaming(ctx, spec, nil)
 }
 
+// clientExited, when set, runs as soon as the runtime's client has exited, so
+// a test can end the run's context at exactly that point.
+var clientExited func()
+
 // RunStreaming executes one container, reporting stdout as it arrives.
 //
 // ONE implementation, with the streaming as the general case and Run passing a
@@ -278,6 +293,9 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	cmd.Stdin = nil
 
 	err := cmd.Run()
+	if clientExited != nil {
+		clientExited()
+	}
 	out := Execution{Stdout: stdout.String(), Stderr: withoutShimBanner(stderr.String())}
 
 	// When the context ends, CommandContext SIGKILLs the runtime's CLIENT. The
@@ -286,22 +304,27 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	// handler drops a signal from outside its namespace. So the container is
 	// stopped here, by the name it was started under (#584). A process that
 	// never started has no container to stop.
+	//
+	// Otherwise the container exited by itself. It is started without --rm so
+	// that its state can still be read here (#1147): a SIGKILL is an OOM kill
+	// or an outside kill, and only the runtime knows which. Then it is removed,
+	// as --rm would have. ONE decision, reading the context once: a runner
+	// that exits 0 as the context ends returns no error with the context done,
+	// and two tests of ctx.Err() could each skip it and leave the container.
 	stopped, stopConfirmed := "", true
-	if err != nil && ctx.Err() != nil && cmd.Process != nil {
-		stopped, stopConfirmed = r.stop(name)
-		if r.Logf != nil {
-			r.Logf("%s", stopped)
+	if cmd.Process != nil {
+		if err != nil && ctx.Err() != nil {
+			stopped, stopConfirmed = r.stop(name)
+			if r.Logf != nil {
+				r.Logf("%s", stopped)
+			}
+		} else {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && ee.ExitCode() == 128+runner.SIGKILL {
+				out.OOM = r.oomKilled(name)
+			}
+			r.remove(name)
 		}
-	}
-	if ctx.Err() == nil && cmd.Process != nil {
-		// The container is started without --rm so that its state can still be
-		// read here (#1147): a SIGKILL is an OOM kill or an outside kill, and
-		// only the runtime knows which. Then it is removed, as --rm would have.
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 128+runner.SIGKILL {
-			out.OOM = r.oomKilled(name)
-		}
-		r.remove(name)
 	}
 
 	switch {
@@ -540,6 +563,9 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	args := []string{"run", "--name", name}
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRunKey()+"="+r.RunID)
+	}
+	if r.SessionLock != "" {
+		args = append(args, "--label", LabelSessionLockKey()+"="+r.SessionLock)
 	}
 	switch {
 	case spec.pulled:

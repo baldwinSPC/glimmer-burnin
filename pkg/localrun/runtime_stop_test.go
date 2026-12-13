@@ -397,3 +397,74 @@ func TestOnlyASIGKILLIsInspected(t *testing.T) {
 		t.Errorf("calls %q; want the exited container removed", calls)
 	}
 }
+
+// A runner that exits 0 as its run's context ends (a deadline, a lost
+// heartbeat or ^C landing just after the exit) returns no error with the
+// context done. The container was not stopped, so it is removed as any other
+// exited container is; before, neither branch ran and it was left behind.
+func TestAContainerThatExitsAsTheContextEndsIsStillRemoved(t *testing.T) {
+	s := newStubRuntime(t, 2, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clientExited = cancel
+	t.Cleanup(func() { clientExited = nil })
+
+	out, err := s.rt.Run(ctx, RunSpec{Image: "stub:1", Timeout: time.Minute})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the context did not end as the client exited; the test exercised nothing")
+	}
+	name := s.started(t)
+	if out.ExitCode != 0 {
+		t.Errorf("ExitCode=%d, want the runner's own 0", out.ExitCode)
+	}
+	if calls := s.calls(t); calls[len(calls)-1] != "rm "+name {
+		t.Errorf("calls %q; want the exited container removed last", calls)
+	}
+	if got := s.stopCalls(t); len(got) != 0 {
+		t.Errorf("a container that had already exited was stopped: %q", got)
+	}
+	if m, _ := filepath.Glob(filepath.Join(s.state, "exited.*")); len(m) != 0 {
+		t.Errorf("exited containers left behind: %q", m)
+	}
+}
+
+// ListExited finds only exited containers carrying a run label, with that
+// label and the session lock, and RemoveExited refuses a running container.
+func TestListExitedAndRemoveExitedAgainstTheStub(t *testing.T) {
+	s := newStubRuntime(t, 1, false)
+	s.rt.RunID = "run-1"
+	s.rt.SessionLock = "/results/a"
+	// One exits by itself; its removal is dropped so it stays, as a
+	// SIGKILLed session's would.
+	labels := LabelRunKey() + "=run-1\n" + LabelSessionLockKey() + "=/results/a\n"
+	if err := os.WriteFile(filepath.Join(s.state, "exited.burnin-left"), []byte(labels), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.state, "exited.unlabelled"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.state, "running.burnin-live"), []byte(labels), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := s.rt.ListExited(context.Background())
+	want := []ExitedContainer{{Name: "burnin-left", RunID: "run-1", SessionLock: "/results/a"}}
+	if err != nil || !slices.Equal(list, want) {
+		t.Errorf("ListExited = %+v, %v; want %+v", list, err, want)
+	}
+	if err := s.rt.RemoveExited(context.Background(), "burnin-live"); err == nil {
+		t.Error("RemoveExited removed a running container")
+	}
+	if err := s.rt.RemoveExited(context.Background(), "burnin-left"); err != nil {
+		t.Errorf("RemoveExited: %v", err)
+	}
+	if got := s.running(t); !slices.Equal(got, []string{"burnin-live"}) {
+		t.Errorf("running = %q, want the running container untouched", got)
+	}
+	if list, err := s.rt.ListExited(context.Background()); err != nil || len(list) != 0 {
+		t.Errorf("ListExited after the removal = %+v, %v; want nothing", list, err)
+	}
+}

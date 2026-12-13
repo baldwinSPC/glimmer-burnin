@@ -95,7 +95,10 @@ spec:
     # The step has to have been seen (see power-pulse.yaml). Folded as the
     # minimum across ranks, so one tray that did not visibly step holds the
     # rack back. Only the CUDA image measures it so far; power-swing-rocm
-    # declares it n/a, so an AMD rank fails this gate as unmeasurable.
+    # declares it n/a, so an AMD rank fails this gate as unmeasurable. 50 W is
+    # a loose judgement, not a measurement: pin your own from a run, or, for
+    # an AMD rack, drop the gate deliberately, knowing the step then goes
+    # unjudged.
     - metric: pulsePowerStepW
       comparison: GreaterThanOrEqual
       value: "50"
