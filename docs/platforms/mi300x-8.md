@@ -30,3 +30,4 @@ after the first fleet runs, pin your own with `burnin baseline`.
 | `gpu-burn` | 600 | `deviceCount Equal 8` | Required |
 
 `RequiredIfMeasurable` gates are skipped, and reported as not evaluated, where the driver does not expose the figure. `extended` adds a thermal soak and a host-memory stress run; host memory is sized by the runner itself (70 percent of what is available), because the catalog describes device memory.
+Its DIMM ECC gate (`dimmUncorrectedDelta`) fails closed on a host with no EDAC memory controller, which includes any host without ECC memory: such a host has not shown that its DIMMs are healthy. For those hosts, generate with `--no-host-ecc`, which drops the gate and records that in the profile's annotations.

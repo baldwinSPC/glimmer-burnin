@@ -3111,6 +3111,13 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseEvidence,
 		Combination:  CombineMin,
 	},
+	"pulsePowerStepW": {
+		Name: "pulsePowerStepW", Unit: UnitWatts,
+		Description:  "the smallest single-device on-minus-off power step, read from NVML's instantaneous power field (NVML_FI_DEV_POWER_INSTANT) at the same sample points as pulsePowerOnW. Unlike pulsePowerDeltaW it is not the driver's ~1 s average, which reads the same in both phases of a millisecond swing. n/a where any device's driver has no instantaneous power field: the step is then unmeasurable, never the averaged figure, so a Required gate fails rather than passing a swing nobody saw",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+		Combination:  CombineMin,
+	},
 	"pulseMinClockPct": {
 		Name: "pulseMinClockPct", Unit: UnitPercent,
 		Description:  "the lowest SM clock sampled during an on-phase on any device, as a percentage of rated boost",

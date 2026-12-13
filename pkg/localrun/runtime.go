@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // ContainerRuntime runs one container to completion.
@@ -65,6 +66,10 @@ type Execution struct {
 	// HeartbeatLost says the container was stopped because its heartbeat stood
 	// still (see heartbeatWatch); Stderr then leads with the cause.
 	HeartbeatLost bool
+	// OOM is what the runtime said about an out-of-memory kill, read only for
+	// an exit of 137 (SIGKILL); OOMUnknown otherwise, and from any runtime that
+	// cannot say.
+	OOM runner.OOMState
 }
 
 // CLIRuntime drives docker, podman or nerdctl through os/exec.
@@ -84,6 +89,13 @@ type CLIRuntime struct {
 	// SIGKILLed before it could stop them. Empty starts them unlabelled; each
 	// is still named, and stopped by that name.
 	RunID string
+	// SessionLock is the path of the lock the session starting these
+	// containers holds while it lives: a run's results directory, or a lock
+	// file of its own. Every container carries it as LabelSessionLockKey(), so
+	// a later session can tell an exited container a live session will still
+	// inspect and remove from one whose session is gone (SweepExited). Empty
+	// starts them without it, and a sweep never removes them.
+	SessionLock string
 	// Logf receives one line for each container stopped because its run's
 	// context ended, saying whether the stop was confirmed. Nil discards them.
 	Logf func(format string, args ...any)
@@ -96,6 +108,10 @@ type CLIRuntime struct {
 // LabelRunKey is the label naming the run a container belongs to: the key the
 // operator puts on a run's pods, so one query finds a run on either path.
 func LabelRunKey() string { return identity.Key("run") }
+
+// LabelSessionLockKey is the label holding the path of the lock the session
+// that started a container holds while it lives.
+func LabelSessionLockKey() string { return identity.Key("session-lock") }
 
 // LabelRun is LabelRunKey() under the default label domain.
 //
@@ -218,6 +234,10 @@ func (r *CLIRuntime) Run(ctx context.Context, spec RunSpec) (Execution, error) {
 	return r.RunStreaming(ctx, spec, nil)
 }
 
+// clientExited, when set, runs as soon as the runtime's client has exited, so
+// a test can end the run's context at exactly that point.
+var clientExited func()
+
 // RunStreaming executes one container, reporting stdout as it arrives.
 //
 // ONE implementation, with the streaming as the general case and Run passing a
@@ -273,6 +293,9 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	cmd.Stdin = nil
 
 	err := cmd.Run()
+	if clientExited != nil {
+		clientExited()
+	}
 	out := Execution{Stdout: stdout.String(), Stderr: withoutShimBanner(stderr.String())}
 
 	// When the context ends, CommandContext SIGKILLs the runtime's CLIENT. The
@@ -281,11 +304,26 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 	// handler drops a signal from outside its namespace. So the container is
 	// stopped here, by the name it was started under (#584). A process that
 	// never started has no container to stop.
+	//
+	// Otherwise the container exited by itself. It is started without --rm so
+	// that its state can still be read here (#1147): a SIGKILL is an OOM kill
+	// or an outside kill, and only the runtime knows which. Then it is removed,
+	// as --rm would have. ONE decision, reading the context once: a runner
+	// that exits 0 as the context ends returns no error with the context done,
+	// and two tests of ctx.Err() could each skip it and leave the container.
 	stopped, stopConfirmed := "", true
-	if err != nil && ctx.Err() != nil && cmd.Process != nil {
-		stopped, stopConfirmed = r.stop(name)
-		if r.Logf != nil {
-			r.Logf("%s", stopped)
+	if cmd.Process != nil {
+		if err != nil && ctx.Err() != nil {
+			stopped, stopConfirmed = r.stop(name)
+			if r.Logf != nil {
+				r.Logf("%s", stopped)
+			}
+		} else {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) && ee.ExitCode() == 128+runner.SIGKILL {
+				out.OOM = r.oomKilled(name)
+			}
+			r.remove(name)
 		}
 	}
 
@@ -436,9 +474,9 @@ func (r *CLIRuntime) StopContainer(name string) (report string, confirmed bool) 
 // that established. confirmed is false when neither call could establish that
 // the container is no longer running.
 //
-// kill ends the load, and --rm removes the container once it exits. rm --force
-// covers what --rm never removes: a container whose client died between create
-// and start. docker's rm --force exits 0 for a container that is already gone.
+// kill ends the load, and rm --force removes the container, whether it is
+// still being killed or its client died between create and start. docker's rm
+// --force exits 0 for a container that is already gone.
 func (r *CLIRuntime) stop(name string) (report string, confirmed bool) {
 	// A fresh context: the run's own is done, and a command that inherited it
 	// would never start.
@@ -476,6 +514,36 @@ func failure(out []byte, err error) string {
 	return err.Error()
 }
 
+// oomKilled asks the runtime whether an exited container was OOM-killed: docker
+// and podman both report State.OOMKilled. Any failure to ask is OOMUnknown,
+// never "not killed".
+func (r *CLIRuntime) oomKilled(name string) runner.OOMState {
+	ctx, cancel := context.WithTimeout(context.Background(), StopTimeout)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, r.Binary, "inspect", "--format", "{{.State.OOMKilled}}", name).Output()
+	if err != nil {
+		return runner.OOMUnknown
+	}
+	switch strings.TrimSpace(withoutShimBanner(string(b))) {
+	case "true":
+		return runner.OOMKilled
+	case "false":
+		return runner.OOMNotKilled
+	}
+	return runner.OOMUnknown
+}
+
+// remove deletes a container that exited by itself, which --rm used to do. A
+// failure costs a stopped container, never a verdict, so it is only logged.
+func (r *CLIRuntime) remove(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), StopTimeout)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, r.Binary, "rm", name).CombinedOutput()
+	if err != nil && !noSuchContainer(b) && r.Logf != nil {
+		r.Logf("could not remove exited container %s: %s", name, failure(b, err))
+	}
+}
+
 // isExitError extracts an exit code from a command failure.
 func isExitError(err error, out *Execution) bool {
 	var ee *exec.ExitError
@@ -491,9 +559,13 @@ func isExitError(err error, out *Execution) bool {
 // Ordering is deterministic so a test can assert on it and a user can read a
 // logged command without hunting.
 func (r *CLIRuntime) args(spec RunSpec, name string) []string {
-	args := []string{"run", "--rm", "--name", name}
+	// No --rm: RunStreaming reads the exited container's state, then removes it.
+	args := []string{"run", "--name", name}
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRunKey()+"="+r.RunID)
+	}
+	if r.SessionLock != "" {
+		args = append(args, "--label", LabelSessionLockKey()+"="+r.SessionLock)
 	}
 	switch {
 	case spec.pulled:

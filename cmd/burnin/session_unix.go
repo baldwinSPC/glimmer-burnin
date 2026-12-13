@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 )
@@ -31,6 +32,39 @@ func lockDir(dir string) (unlock func(), err error) {
 	// long as it is open, and a collected *os.File would close it.
 	var once sync.Once
 	return func() { once.Do(func() { _ = d.Close() }) }, nil
+}
+
+// sessionLive reports whether a burnin session holds the lock lockDir takes on
+// path. It takes the lock itself to find out and releases it at once, so a
+// session that starts on path in that instant is refused as if another were
+// running, and can be started again.
+//
+// The path is a container label, so it is opened only if it is a directory or
+// a regular file, not a symlink, and without blocking: a FIFO or a device
+// named there is never opened.
+func sessionLive(path string) (bool, error) {
+	if !filepath.IsAbs(path) {
+		return false, fmt.Errorf("%q is not an absolute path", path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is neither a directory nor a regular file", path)
+	}
+	d, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = d.Close() }()
+	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return true, nil
+		}
+		return false, fmt.Errorf("locking %s: %w", path, err)
+	}
+	return false, nil
 }
 
 // newSession detaches a child from this terminal and its process group.

@@ -19,6 +19,39 @@ const PeerSpreadCeilingPct = "10"
 // spread ceiling it is a loose judgement, not a measurement.
 const ThermalMarginFloorC = "5"
 
+// HostECCMetric is memory-stress's DIMM ECC gate: the worst single DIMM's
+// uncorrected-error growth over the run, read from EDAC.
+const HostECCMetric = "dimmUncorrectedDelta"
+
+// MemoryStressGates is the baseline-free gate set for memory-stress, the same
+// one the hand-written sample carries, so a host gets one verdict on its memory
+// whichever profile judged it (#1148).
+//
+//   - memoryErrors and miscompares Equal 0, Required: what stressapptest saw.
+//     A run that did not report a count has not shown the memory is clean.
+//   - memoryAvailableCoveredPct >= 50, Required, and memoryNodeMinCoveredPct >=
+//     50, RequiredIfMeasurable (n/a on a single-node host): a pass is worth
+//     only what was tested, and a run over 1 percent of memory proves nothing.
+//   - dimmUncorrectedDelta Equal 0, RequiredIfMeasurable. stressapptest sees
+//     only data that came back wrong, and on an ECC host the memory controller
+//     corrects it first, so the DIMMs are judged from EDAC. The metric is n/a
+//     where the EDAC driver publishes no per-DIMM counters, which skips the
+//     gate; on a host with no EDAC memory controller at all it is OMITTED,
+//     because an empty EDAC directory cannot tell non-ECC RAM from a driver
+//     that is not loaded, so the gate fails closed there: such a host has not
+//     shown that its DIMMs are healthy. A site with non-ECC hosts drops this
+//     gate explicitly (`burnin profile generate --no-host-ecc`), never by
+//     default.
+func MemoryStressGates() []contract.Threshold {
+	return []contract.Threshold{
+		{Metric: "memoryErrors", Comparison: contract.EQ, Value: "0"},
+		{Metric: "miscompares", Comparison: contract.EQ, Value: "0"},
+		{Metric: "memoryAvailableCoveredPct", Comparison: contract.GTE, Value: "50"},
+		{Metric: "memoryNodeMinCoveredPct", Comparison: contract.GTE, Value: "50", Applicability: contract.RequiredIfMeasurable},
+		{Metric: HostECCMetric, Comparison: contract.EQ, Value: "0", Applicability: contract.RequiredIfMeasurable},
+	}
+}
+
 // spreadGateKinds says which built-in kinds print which spread. It is the set
 // of runners that actually emit the metric — a gate on a metric no runner of the
 // kind prints fails closed on every node, so this is an allow-list and not a
@@ -55,6 +88,9 @@ var spreadGateKinds = map[contract.TestKind][]string{
 //   - Fault counters: xidEvents Equal 0 for host-health, whose runner exists to
 //     read it. The default applicability is kept, so a node whose kernel log
 //     could not be read FAILS rather than being certified by an absent zero.
+//   - Host memory (memory-stress): MemoryStressGates, the same gates
+//     config/samples/node-acceptance.yaml's host-memory-stress carries,
+//     including its fail-closed DIMM ECC gate.
 //   - Device-reported limits (host-health): temperature margin to the device's
 //     own slowdown threshold, PCIe link width equal to the device maximum, and
 //     enforced power limit at least the device default. All RequiredIfMeasurable.
@@ -83,9 +119,7 @@ func BaselineFreeGates(kind contract.TestKind) []contract.Threshold {
 		})
 	}
 	if kind == contract.KindMemoryStress {
-		// Host-memory hardware incidents. Required: a run that did not report
-		// the count has not shown the memory is clean.
-		out = append(out, contract.Threshold{Metric: "memoryErrors", Comparison: contract.EQ, Value: "0"})
+		out = append(out, MemoryStressGates()...)
 	}
 	if kind == contract.KindHostHealth {
 		out = append(out,
