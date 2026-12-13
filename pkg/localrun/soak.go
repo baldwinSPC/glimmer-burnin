@@ -121,6 +121,9 @@ type Resume struct {
 	// StageInFlight are the attempts of a mixed-load stage's members that were
 	// running together when the session ended, or nil. See StageJournal.
 	StageInFlight []InFlight
+	// CheckpointSequence is the last checkpoint sequence an earlier session
+	// emitted; this session's checkpoints are numbered above it.
+	CheckpointSequence int
 	// Cause is the lost attempt's message, led by HostInterruptedCause.
 	Cause string
 	// From names the session being continued, for Continuity.ResumedFrom.
