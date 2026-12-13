@@ -178,7 +178,7 @@ RUN set -eu; \
 # (all-major resolves to a cubin per major architecture, which covers the minor
 # versions between them).  An explicit CUDA_ARCH narrows the requirement to that
 # target; all/all-major/native keep the catalog.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN set -eu; \
     case "${CUDA_ARCH:-}" in \
       ""|all|all-major|native) want="" ;; \

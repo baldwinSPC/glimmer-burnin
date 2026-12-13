@@ -1253,7 +1253,9 @@ the invariants; the playbook is the procedure, and it does not restate them.
   'refs/tags/<ref>' 'refs/tags/<ref>^{}'`, taking the peeled `^{}` value for an
   annotated tag (DCGM's are annotated) — that is what a shallow clone leaves at
   HEAD. `runners/pins_test.go` fails a `_REF` with no asserted `_SHA`.
-- **Shared C++ sources live once, in `runners/common/` (#693).** Each runner is
+- **Shared C++ sources and build scripts live once, in `runners/common/`
+  (#693).** The scripts are `assert-cuda-arch.sh`, `check_offload.sh`,
+  `rocm_targets` and `assert-no-copyleft.sh`. Each runner is
   still built from its own directory; `ci.yml`'s runner-images job and
   `publish-runner.yml` also pass the BuildKit named context
   `common=runners/common`, and a Dockerfile takes a shared header with
@@ -1267,8 +1269,10 @@ the invariants; the playbook is the procedure, and it does not restate them.
   `runners/common`. `hack/checkpins` compares a pin's build inputs by content,
   keyed by the path the build sees, so the move itself left no pin stale.
 - **Sources still duplicated across runners are guarded, not merely copied.**
-  The Go sources (each image builds a throwaway module from its own directory)
-  and the build scripts are not yet in `runners/common`. Two contract tests make
+  The Go sources are not in `runners/common`: each runner is a `main` package
+  of the root module and each image builds a throwaway module from its own
+  directory, so a shared Go file has to be a copy (or a stamp, see
+  `hack/runnerlib`) until that build idiom changes. Two contract tests make
   drift impossible to land silently: `runners/thermal-soak/soak_contract_test.go`
   names the soak engine's shared files, and
   `runners/ib-write-bw/fabric_contract_test.go` the fabric trio.
@@ -1320,8 +1324,8 @@ the invariants; the playbook is the procedure, and it does not restate them.
   parameter obvious in the Dockerfile, the README and the workflow input rather
   than papering over it with a default that silently measures nothing.
 - **Every CUDA runner image asserts its architecture coverage at build time.**
-  `assert-cuda-arch.sh` (byte-identical in each CUDA runner directory, enforced
-  by `runners/cudaarch_test.go`) runs `cuobjdump` on the finished binary and
+  `assert-cuda-arch.sh` (one copy in `runners/common`, taken by each CUDA
+  runner, enforced by `runners/cudaarch_test.go`) runs `cuobjdump` on the finished binary and
   fails the build when a catalog part (sm_89, 90, 100, 103, 120, 121; minor
   version compatibility and PTX counted) has no device code. The list lives in
   that script alone. `compute-smoke`, `gemm-sweep` and `nccl` pass the narrower

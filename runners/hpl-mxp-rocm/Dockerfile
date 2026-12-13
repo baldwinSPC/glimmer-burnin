@@ -54,8 +54,8 @@ ARG ROCHPLMXP_REF=main
 ARG ROCHPLMXP_SHA=a22a9870941366c29a980fe73eadfa8b46fe86ea
 
 # The offload targets this image carries device code for.  Empty means the
-# shared list in rocm_targets (byte-identical in every -rocm runner, held by
-# runners/sharedsource_test.go):
+# shared list in rocm_targets (one copy, in runners/common, taken by every
+# -rocm runner with COPY --from=common):
 #
 #   gfx1151  Strix Halo / Ryzen AI Max
 #   gfx1100  RDNA3 dGPU (7900 class)
@@ -212,10 +212,10 @@ RUN set -eu; \
       [ -f "$h" ] || { echo "ERROR: $h is absent from this base image." >&2; exit 1; }; \
     done
 
-COPY rocm_targets check_offload.sh /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 
 # The amdgpu RAS window the wrapper keeps around the solve: ras_window.cc over
-# the shared amd_ras.h (byte-identical in every -rocm runner). Host-only C++17
+# the shared amd_ras.h (runners/common, as in every -rocm runner). Host-only C++17
 # with no HIP, so the distro g++ from mpi-build compiles it; it needs only
 # libc and libstdc++, which the ubuntu runtime stage already carries (its ldd
 # check below says so).
@@ -373,7 +373,8 @@ ARG GPU_TARGETS
 # Standard library only, made a build-time fact by GOPROXY=off.
 ENV CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=mod
 WORKDIR /src
-COPY *.go rocm_targets ./
+COPY *.go ./
+COPY --from=common rocm_targets ./
 # The test files import pkg/contract and pkg/runner, outside this build
 # context; they are stripped here and run by CI from the repository root.
 RUN rm -f ./*_test.go && go mod init glimmer-burnin-hpl-mxp-rocm

@@ -102,7 +102,7 @@ RUN set -e; \
 # pciutils (GPL-2.0-or-later) and make this image unpublishable; this fails the
 # build instead.  DO NOT resolve a failure here by installing pciutils-dev — read
 # the script's header first.
-COPY assert-no-copyleft.sh /assert-no-copyleft.sh
+COPY --from=common assert-no-copyleft.sh /assert-no-copyleft.sh
 RUN sh /assert-no-copyleft.sh /src
 
 RUN ./autogen.sh \

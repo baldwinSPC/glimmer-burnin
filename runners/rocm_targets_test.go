@@ -12,10 +12,10 @@ import (
 	"testing"
 )
 
-// The -rocm runners share one ROCm release and one offload-target list. Each
-// directory is its own Docker build context, so the list (rocm_targets) and the
-// build-time code-object check (check_offload.sh) are byte-identical copies,
-// which sharedsource_test.go holds. This file holds the rest: that every image
+// The -rocm runners share one ROCm release and one offload-target list. The
+// list (rocm_targets) and the build-time code-object check (check_offload.sh)
+// live once, in runners/common, and each -rocm Dockerfile takes them with
+// COPY --from=common (#693). This file holds the rest: that every image
 // actually reads them, and that the check does what its name says.
 
 func rocmDirs(t *testing.T) []string {
@@ -34,7 +34,7 @@ func rocmDirs(t *testing.T) []string {
 
 func readRocmTargets(t *testing.T, dir string) []string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, "rocm_targets"))
+	b, err := readRunnerSource(t, dir, "rocm_targets")
 	if err != nil {
 		t.Fatalf("%s: every -rocm runner carries the shared rocm_targets list: %v", dir, err)
 	}
@@ -91,8 +91,8 @@ func TestRocmDockerfilesShareOneReleaseAndOneList(t *testing.T) {
 			wants = wants[:1]
 		}
 		for _, want := range wants {
-			if !strings.Contains(df, "COPY ") || !strings.Contains(df, want) {
-				t.Errorf("%s: Dockerfile never copies %s into the build", d, want)
+			if !commonFiles(d)[want] {
+				t.Errorf("%s: Dockerfile never copies %s into the build (COPY --from=common)", d, want)
 			}
 		}
 		if hostCodeOnlyROCm[d] == "" && !strings.Contains(df, "sh check_offload.sh ") {
@@ -117,7 +117,7 @@ func fakeTool(t *testing.T, dir, name, body string) {
 
 func runCheckOffload(t *testing.T, path string, args ...string) (string, error) {
 	t.Helper()
-	script, err := filepath.Abs("clockprobe-rocm/check_offload.sh")
+	script, err := filepath.Abs(filepath.Join(commonDir, "check_offload.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

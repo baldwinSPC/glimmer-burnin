@@ -52,7 +52,8 @@ FROM ${ROCM_IMAGE} AS build
 # rocm_targets list like every other -rocm runner; GPU_TARGETS overrides it.
 ARG GPU_TARGETS=""
 
-COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h rocm_targets check_offload.sh /src/
+COPY compute_smoke_rocm.cc gfx_gate.h wmma_tile.h /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common tile_layout.h device_fold.h amd_health.h amd_ras.h /src/
 
 # BURNIN_BUILT_TARGETS bakes the offload list into the binary so it can answer

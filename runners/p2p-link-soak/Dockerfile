@@ -3,10 +3,9 @@
 # for the whole duration budget, verify every word that crosses, and judge each
 # directed link.  See README.md for what a pass claims.
 #
-# The engine (p2p_soak.h) is byte-identical with runners/p2p-link-soak-rocm;
-# device_fold.h, nvml_dynamic.h and kmsg/ are byte-identical copies of the soak
-# family's.  runners/sharedsource_test.go and
-# runners/thermal-soak/soak_contract_test.go fail if any copy drifts.
+# The engine (p2p_soak.h) is shared with runners/p2p-link-soak-rocm, and
+# device_fold.h, nvml_dynamic.h and kmsg/ with the soak family: one copy each, in
+# runners/common, taken with COPY --from=common (#693).
 #
 # Licensing summary for this image:
 #   - our source        Apache-2.0   (p2p_link_soak.cu and every header here)
@@ -56,7 +55,7 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
 # The image must carry device code for every part in the catalog; which sm_*
 # targets a build really has is otherwise checked by nobody.  The target list
 # lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/p2p_link_soak
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
