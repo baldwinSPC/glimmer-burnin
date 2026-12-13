@@ -1267,7 +1267,9 @@ int main() {
     std::printf("load_iters_per_launch=%d\n", d0.loadItersPerLaunch);
     std::printf("warmup_s=%ld\n", d0.warmupSeconds);
     std::printf("sample_window_s=%ld\n", d0.sampleWindowSeconds);
-    if (d0.ratedKnown) {
+    // Achieved clocks exist only where the window completed with samples: a
+    // load that faulted, or a window with none, measured no clock.
+    if (d0.ratedKnown && d0.values.count("sustained_clock_pct") > 0) {
       std::printf("sm_clock_mhz=%.0f\n", d0.smClockMHz);
       std::printf("max_sm_clock_pct=%.2f\n", d0.maxSmClockPct);
     }
