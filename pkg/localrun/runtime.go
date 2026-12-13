@@ -533,6 +533,10 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 	for _, c := range spec.CapAdd {
 		args = append(args, "--cap-add", c)
 	}
+	if spec.ShmSize > 0 {
+		// In bytes: docker, podman and nerdctl all read a bare number so.
+		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmSize, 10))
+	}
 	if spec.UnlimitedMemlock {
 		// There is no PodSpec field for this at all, which is why the fabric
 		// runners document a node-level containerd change in-cluster. Here it

@@ -404,6 +404,30 @@ func RefuseCapabilitiesWithoutRunAsUserZero(tests []Test) error {
 		len(bad), strings.Join(bad, "; "))
 }
 
+// RefuseInvalidSharedMemorySize rejects a spec.runner.sharedMemorySize that is
+// not positive. The CRD schema admits any quantity, "-1Gi" and "0" included;
+// a pod cannot be given a negative sizeLimit and `--shm-size 0` means the
+// runtime's own 64 MB, which is the very /dev/shm the field exists to replace.
+// Shared by both dispatchers, so a profile one refuses the other refuses too.
+func RefuseInvalidSharedMemorySize(tests []Test) error {
+	var bad []string
+	for _, t := range tests {
+		if t.Spec.Runner == nil || t.Spec.Runner.SharedMemorySize == nil {
+			continue
+		}
+		if q := t.Spec.Runner.SharedMemorySize; q.Sign() <= 0 {
+			bad = append(bad, fmt.Sprintf("test %q (%s)", t.Name, q.String()))
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"%d test(s) set spec.runner.sharedMemorySize to a size that is not positive, so the run is refused "+
+			"before any node is touched — leave it unset for the kind's default: %s",
+		len(bad), strings.Join(bad, "; "))
+}
+
 // dcgmLevelBudgets4 and dcgmLevelBudgets8 are the minimum durations, indexed by
 // DCGM run level (index 0 unused), for a 4-GPU and an 8-GPU node. They are
 // NVIDIA's published figures: the DCGM Diagnostics user guide's run-level table

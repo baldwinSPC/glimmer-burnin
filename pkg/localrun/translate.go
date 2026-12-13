@@ -80,6 +80,10 @@ type RunSpec struct {
 	// unlike Kubernetes — where there is no PodSpec field for it at all — a
 	// container runtime can simply be told.
 	UnlimitedMemlock bool
+	// ShmSize is the size of the container's /dev/shm in bytes, the
+	// `--shm-size` form of the operator's memory-backed emptyDir there; 0
+	// keeps the runtime's own 64 MB. From runnerimages.SharedMemorySize.
+	ShmSize int64
 	// Timeout kills the container. Mirrors activeDeadlineSeconds: the test's
 	// duration plus a grace period, so a runner that hangs cannot hang the run.
 	Timeout time.Duration
@@ -300,6 +304,7 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 	}
 
 	confine(&spec, t.Spec)
+	spec.ShmSize = shmSize(spec.Mounts, t.Spec)
 
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
 	sort.Strings(spec.Devices)
@@ -333,6 +338,18 @@ func confine(spec *RunSpec, test api.BurnInTestSpec) {
 		}
 		spec.Tmpfs = []string{runnerimages.ScratchPath}
 	}
+}
+
+// shmSize is the /dev/shm a test's container gets, from the table the operator
+// reads too (podsecurity.go's sharedMemoryVolume). A test that mounts its own
+// /dev/shm keeps it, as the operator keeps a declared mount there.
+func shmSize(mounts []Mount, test api.BurnInTestSpec) int64 {
+	for _, m := range mounts {
+		if m.Target == runnerimages.SharedMemoryPath {
+			return 0
+		}
+	}
+	return runnerimages.SharedMemorySize(&test)
 }
 
 // Downward-API field paths this dispatcher can answer for itself.

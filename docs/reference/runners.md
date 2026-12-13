@@ -1363,7 +1363,7 @@ Repeats an in-house HPL-MxP mixed-precision dense solve over every accelerator o
 | Kind | `hpl-mxp` |
 | Image | published as `ghcr.io/<owner>/glimmer-burnin-hpl-mxp`; no default image yet, so a profile must set `spec.runner.image` |
 | Duration | holds a load for `BURNIN_DURATION_SECONDS` |
-| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware |
+| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware; `/dev/shm` of 8 GiB unless `spec.runner.sharedMemorySize` says otherwise |
 | Skip markers | none: every exit 2 is an Error |
 
 ### Verdicts it decides itself
@@ -1421,7 +1421,7 @@ AMD port of hpl-mxp: repeats rocHPL-MxP over every accelerator of every node in 
 | Kind | `hpl-mxp` — the `amd` image of this kind, selected with `spec.runner.imagesByVendor` |
 | Image | published as `ghcr.io/<owner>/glimmer-burnin-hpl-mxp-rocm`; no default, so a profile names it in `spec.runner.imagesByVendor` |
 | Duration | holds a load for `BURNIN_DURATION_SECONDS` |
-| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware |
+| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware; `/dev/shm` of 8 GiB unless `spec.runner.sharedMemorySize` says otherwise |
 | Skip markers | none: every exit 2 is an Error |
 
 ### Verdicts it decides itself
@@ -1838,7 +1838,7 @@ Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one 
 | Kind | `nccl` |
 | Image | default `ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.9.1@sha256:80bd16bdd31c4122db18107d993d5270681e0f712fcb622a70a53c3d6a14c178` |
 | Duration | runs for `BURNIN_DURATION_SECONDS` |
-| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware |
+| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware; `/dev/shm` of 8 GiB unless `spec.runner.sharedMemorySize` says otherwise |
 | Skip markers | `NCCL_SKIP`, `NCCL_PAIR_SKIP` (any of the kind's markers) |
 
 ### Verdicts it decides itself
@@ -1916,7 +1916,7 @@ Runs an RCCL all-reduce across two nodes or a group over a requested socket or R
 | Kind | `nccl` — the `amd` image of this kind, selected with `spec.runner.imagesByVendor` |
 | Image | published as `ghcr.io/<owner>/glimmer-burnin-nccl-rocm`; no default, so a profile names it in `spec.runner.imagesByVendor` |
 | Duration | runs for `BURNIN_DURATION_SECONDS` |
-| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware |
+| Confinement | non-root (uid 65532); writable root filesystem: loads a vendor GPU runtime or tool that may write outside /tmp; not yet run read-only on hardware; `/dev/shm` of 8 GiB unless `spec.runner.sharedMemorySize` says otherwise |
 | Skip markers | `NCCL_SKIP`, `NCCL_PAIR_SKIP` (any of the kind's markers) |
 
 ### Verdicts it decides itself
