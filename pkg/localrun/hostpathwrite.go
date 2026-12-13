@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // A WRITABLE HOST PATH THE RUNNER CANNOT WRITE (#1134).
@@ -275,8 +277,6 @@ func writeRefusal(p writablePath, d dirStat, id runnerIdentity) string {
 	if id.gid != nil {
 		owner += ":" + strconv.FormatUint(uint64(*id.gid), 10)
 	}
-	return fmt.Sprintf("%s (%s) is %d:%d %04o; the runner runs as %s and cannot write it, so no container is started for it. "+
-		"Give it to the runner: sudo chown %s %s; or grant a group: sudo chgrp <gid> %s && sudo chmod g+rwx %s, "+
-		"and add <gid> to spec.runner.supplementalGroups",
-		p.host, p.env, d.uid, d.gid, d.perm, id, owner, p.host, p.host, p.host)
+	return fmt.Sprintf("%s (%s) is %d:%d %04o; the runner runs as %s and cannot write it, so no container is started for it. %s",
+		p.host, p.env, d.uid, d.gid, d.perm, id, runner.WriteFixHint(owner, p.host))
 }

@@ -31,9 +31,17 @@ spec:
         # spec.runner.supplementalGroups (sudo chown 65532:65532 /mnt/scratch,
         # or chgrp and chmod g+rwx it to a group you add there). A root:root
         # 0755 directory from `sudo mkdir` makes the runner Error after its
-        # pod starts. `burnin run` refuses that before launch (#1134); the
-        # operator does not check it yet (#1137), and fsGroup cannot fix it,
-        # since Kubernetes does not apply fsGroup to hostPath volumes.
+        # pod starts. `burnin run` refuses that before launch (#1134). In a
+        # cluster the operator adds an init step to the pod, hostpath-probe,
+        # that runs as that same uid (and supplementalGroups), creates and
+        # removes one file here, and on failure fails the attempt as an Error
+        # naming the uid:gid, this directory and the fix, with no measurement
+        # and no retry (#1137). It runs from the operator's own image
+        # (--hostpath-probe-image, set in the shipped manifests and the chart);
+        # with none set the runner's own "could not write" Error stands.
+        # Neither ever changes the directory's owner or mode, and fsGroup
+        # cannot fix it, since Kubernetes does not apply fsGroup to hostPath
+        # volumes.
         type: Directory
     env:
       - name: DISK_SOAK_PATH
