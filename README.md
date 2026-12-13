@@ -235,6 +235,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/reference/`](docs/reference/README.md) | generated from the code: every CRD field at both versions, every registered metric, and every runner |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
 | [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
+| [`docs/importing-run-summaries.md`](docs/importing-run-summaries.md) | for another system reading results: validate against the JSON Schema, not the Go packages |
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
 | [`docs/soaks.md`](docs/soaks.md) | running a soak, and the capacity it costs |
@@ -535,4 +536,4 @@ ordered checklist, and which guard test catches each mistake.
 
 ## License
 
-[Apache-2.0](./LICENSE). See [NOTICE](./NOTICE). Contributions: [CONTRIBUTING.md](./CONTRIBUTING.md).
+[Apache-2.0](./LICENSE). See [NOTICE](./NOTICE). Contributions: [CONTRIBUTING.md](./CONTRIBUTING.md). How decisions are made: [GOVERNANCE.md](./GOVERNANCE.md).

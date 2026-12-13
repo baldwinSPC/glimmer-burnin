@@ -40,3 +40,19 @@ func TestSchemaShape(t *testing.T) {
 		t.Error("schema must not forbid additional properties: the envelope is additive within a version\n" + s)
 	}
 }
+
+// Importers are told to validate against the committed schema rather than
+// import Go packages. The doc that says so must name the path the schema is
+// actually written to, or that advice points at nothing.
+func TestImporterDocNamesTheSchemaPath(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "importing-run-summaries.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(doc, []byte(OutPath)) {
+		t.Errorf("docs/importing-run-summaries.md does not name %s", OutPath)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", OutPath)); err != nil {
+		t.Errorf("%s: %v", OutPath, err)
+	}
+}
