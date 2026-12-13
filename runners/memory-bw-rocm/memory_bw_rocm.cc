@@ -1004,11 +1004,13 @@ static int runMain() {
 	// declaration a single device made before this conversion — "the runner
 	// looked and found nothing to report" — rather than an omission, which is
 	// what preserves this runner's meaning on the single-device path this
-	// conversion must leave unchanged.
+	// conversion must leave unchanged. A path SOME device timed and another
+	// did not is neither: the fold has no node figure for it (device_fold.h),
+	// and it is omitted so a gate on it fails closed.
 	for (const Case &c : kCopyCases) {
 		if (auto it = folded.values.find(c.minKey); it != folded.values.end()) {
 			std::printf("%s=%.2f\n", c.minKey, it->second);
-		} else if (anyMeasured) {
+		} else if (anyMeasured && folded.unreported.count(c.minKey) == 0) {
 			std::printf("%s=n/a\n", c.minKey);
 		}
 	}
@@ -1043,7 +1045,7 @@ static int runMain() {
 	// on its own.
 	if (auto it = folded.values.find("memory_bandwidth_gbs"); it != folded.values.end()) {
 		std::printf("memory_bandwidth_gbs=%.2f\n", it->second);
-	} else if (anyMeasured) {
+	} else if (anyMeasured && folded.unreported.count("memory_bandwidth_gbs") == 0) {
 		std::printf("memory_bandwidth_gbs=n/a\n");
 	}
 
