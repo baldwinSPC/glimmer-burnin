@@ -6,10 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -20,6 +18,10 @@ const resumeUsage = `burnin resume — continue a run after a reboot, a crash or
 
 USAGE
   burnin resume [--detach] [--log FILE] DIR
+
+  --detach starts the resumed session as "burnin run --detach" does: in a
+  systemd unit where systemd is PID 1, else in a session of its own.
+  "burnin status DIR" says whether a run is running or its session has died.
 
   DIR is a results directory a journalled "burnin run" wrote (one given
   --results-dir, without --role or --rank). The run continues where its last
@@ -87,6 +89,11 @@ func runResume(args []string) error {
 		return exitWith(exitError, err)
 	}
 	if *detach && os.Getenv(detachedEnv) == "" {
+		// The background copy would refuse a directory a live session holds,
+		// after the launcher had gone; refuse it here, where someone sees it.
+		if st, err := statusOf(dir); err == nil && st.State == runRunning {
+			return exitWith(exitError, fmt.Errorf("another burnin session is running %s: %s", dir, st.Line))
+		}
 		return startDetached(append([]string{"resume"}, withoutDetach(args)...), dir, *logPath)
 	}
 
@@ -95,6 +102,16 @@ func runResume(args []string) error {
 		return exitWith(exitError, err)
 	}
 	defer res.j.unlock()
+	if n := len(res.j.st.Sessions); n > 0 && res.j.st.Sessions[n-1].End == "" {
+		// This process holds the lock the last session held until it went,
+		// however it went: the session is dead whatever its pid says now.
+		last := res.j.st.Sessions[n-1]
+		why := sessionGone(last)
+		if why == "" {
+			why = "it no longer holds the directory's lock"
+		}
+		fmt.Fprintf(os.Stderr, "burnin: %s; resuming it\n", diedAccount(res.j, last, why))
+	}
 	fmt.Fprintf(os.Stderr, "burnin: resuming %s as session %d: %s\n", dir, len(res.j.st.Sessions)+1, res.cause)
 	for _, c := range res.note.HostChanges {
 		warn("the host changed since the soak started, and the soak continues: %s", c)
@@ -203,93 +220,6 @@ func runIdentityOf(node, uid string, fp map[string]string) *RunIdentity {
 
 // stopReason names what stopped a session, for the journal.
 func stopReason() string { return "by SIGINT or SIGTERM" }
-
-// ─── Detaching ───────────────────────────────────────────────────────────────
-
-// detachedEnv marks the background copy of a detached run, so it does not
-// detach again.
-const detachedEnv = "BURNIN_DETACHED"
-
-// detachCommand builds the background process; a variable for tests.
-var detachCommand = func(args []string) (*exec.Cmd, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	return exec.Command(exe, args...), nil
-}
-
-// detachWait is how long the foreground waits to see the background run take
-// hold before reporting it started.
-var detachWait = 10 * time.Second
-
-// startDetached runs args as a burnin process in a session of its own — no
-// controlling terminal, stdin from /dev/null, output to a log — so a dropped
-// SSH connection cannot reach it. It returns once the background run has
-// opened its session in the journal (or has run for a few seconds, for a run
-// that keeps none), and fails when the background run exits first.
-func startDetached(args []string, resultsDir, logPath string) error {
-	if logPath == "" {
-		logPath = filepath.Clean(resultsDir) + ".log"
-	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return exitWith(exitError, fmt.Errorf("opening the log: %w", err))
-	}
-	defer func() { _ = logf.Close() }()
-	devnull, err := os.Open(os.DevNull)
-	if err != nil {
-		return exitWith(exitError, err)
-	}
-	defer func() { _ = devnull.Close() }()
-
-	cmd, err := detachCommand(args)
-	if err != nil {
-		return exitWith(exitError, err)
-	}
-	cmd.Env = append(cmd.Environ(), detachedEnv+"=1")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, logf, logf
-	cmd.SysProcAttr = newSession()
-	if err := cmd.Start(); err != nil {
-		return exitWith(exitError, fmt.Errorf("starting the background run: %w", err))
-	}
-	pid := cmd.Process.Pid
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-
-	var once sync.Once
-	ready := make(chan struct{})
-	go func() {
-		for deadline := time.Now().Add(detachWait); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if j, err := loadJournal(resultsDir, time.Now); err == nil {
-				for _, s := range j.st.Sessions {
-					if s.PID == pid && s.End == "" {
-						once.Do(func() { close(ready) })
-						return
-					}
-				}
-			}
-		}
-		once.Do(func() { close(ready) })
-	}()
-
-	select {
-	case err := <-exited:
-		code := exitError
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() > 0 {
-			code = ee.ExitCode()
-		}
-		return exitWith(code, fmt.Errorf("the background run exited before it got going; its output is in %s", logPath))
-	case <-ready:
-	}
-	fmt.Printf("burnin: running in the background as pid %d\n", pid)
-	fmt.Printf("  output:   %s\n", logPath)
-	fmt.Printf("  results:  %s\n", resultsDir)
-	fmt.Printf("  stop it:  kill %d   (the run stops its container and can be resumed)\n", pid)
-	fmt.Printf("  after a reboot or a crash:  burnin resume %s\n", resultsDir)
-	return nil
-}
 
 // withoutDetach is args with --detach and --log removed, for the copy that
 // runs in the background and for the journal.
