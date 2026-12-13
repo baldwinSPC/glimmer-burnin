@@ -68,15 +68,45 @@ func isEvidence(name string) bool {
 	return ok && m.ThresholdUse == contract.ThresholdUseEvidence
 }
 
-// reachedTheDevice matches output showing the run got as far as asking for a
-// device. An Error from a missing variable or a bad flag would also be an
-// Error with no measurand, and would prove nothing about the no-device path.
-// Upper-case identifiers with an underscore (GPU_BURN_ERROR, BURNIN_*) are
-// removed first: a marker or a variable's name says nothing about a device.
+// reachedTheDevice matches a no-device REASON: the text a runner gives after
+// its *_SKIP or *_ERROR marker. An Error from a missing variable or a bad flag
+// is also an Error with no measurand, and proves nothing about the no-device
+// path, so the reason itself must be about a device. Only the marker's reason
+// is read — never key=value lines (built_cuda_arch would say "cuda" on every
+// CUDA run, whatever stopped it) and never stderr. Upper-case identifiers with
+// an underscore (BURNIN_*, GDS_PATH) are removed from the reason first: a
+// variable's name says nothing about a device.
 var (
 	reachedTheDevice = regexp.MustCompile(`(?i)accelerator|device|driver|cuda|\bhip|rocm|gpu`)
 	upperIdentifier  = regexp.MustCompile(`\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b`)
+	verdictMarker    = regexp.MustCompile(`(?m)^[A-Z][A-Z0-9_]*_(SKIP|ERROR)\b:?[ \t]*(.*)$`)
 )
+
+// noDeviceReasons returns the reasons stdout gives after the marker that
+// matches the exit code: *_SKIP for exit 2, *_ERROR otherwise.
+func noDeviceReasons(stdout string, code int) []string {
+	want := "ERROR"
+	if code == 2 {
+		want = "SKIP"
+	}
+	var reasons []string
+	for _, m := range verdictMarker.FindAllStringSubmatch(stdout, -1) {
+		if m[1] == want {
+			reasons = append(reasons, m[2])
+		}
+	}
+	return reasons
+}
+
+// reasonIsNoDevice reports whether any marker reason is about a device.
+func reasonIsNoDevice(stdout string, code int) bool {
+	for _, r := range noDeviceReasons(stdout, code) {
+		if reachedTheDevice.MatchString(upperIdentifier.ReplaceAllString(r, "")) {
+			return true
+		}
+	}
+	return false
+}
 
 // gpuImageRunner is the Go-side answer to "does the image stage apply":
 // a runner with no Go sources whose Dockerfile builds on the CUDA or ROCm
@@ -147,7 +177,7 @@ func TestImageStageNoDevice(t *testing.T) {
 // parses gemm-sweep-rocm's stdout as gemm-sweep, with gemm-sweep's aliases and
 // skip markers, so judging it under the directory name would judge a parse
 // that never happens.
-func judgeImageStage(t *testing.T, dir, stdout, stderr string, code int, entry conformance) []string {
+func judgeImageStage(t *testing.T, dir, stdout, _ string, code int, entry conformance) []string {
 	t.Helper()
 	tk, _ := kindForDir(dir)
 	kind := string(tk)
@@ -160,9 +190,10 @@ func judgeImageStage(t *testing.T, dir, stdout, stderr string, code int, entry c
 	case 2:
 		want = runner.VerdictSkip
 	}
-	if !reachedTheDevice.MatchString(upperIdentifier.ReplaceAllString(stdout+"\n"+stderr, "")) {
-		problems = append(problems, "nothing in the output mentions a device, driver or runtime, so the run "+
-			"stopped before the no-device decision and proves nothing about it")
+	if !reasonIsNoDevice(stdout, code) {
+		problems = append(problems, "no *_SKIP or *_ERROR reason matching the exit code names a device, driver "+
+			"or runtime, so the run stopped before the no-device decision (a configuration error, say) and "+
+			"proves nothing about it")
 	}
 
 	printed, err := ekPrintedKeys(dir)
@@ -278,6 +309,43 @@ func TestImageStageEnvCoversRequiredVariables(t *testing.T) {
 	if required == 0 {
 		t.Fatal("found no required-variable refusal in any image-stage runner; the pattern no longer matches " +
 			"how runners refuse, so this test checks nothing")
+	}
+}
+
+// TestImageStageJudgeRejectsAConfigError is the fail-open case the stage
+// once had: gemm-sweep exited Error on a missing variable, and passed because
+// its built_cuda_arch key (and stderr) said "cuda". The judge must read only
+// the marker's reason.
+func TestImageStageJudgeRejectsAConfigError(t *testing.T) {
+	entry := conformanceMatrix["gemm-sweep"]
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		code                 int
+		ok                   bool
+	}{
+		{"missing variable, cuda only in a key", "built_cuda_arch=sm_120a\n" +
+			"GEMM_SWEEP_ERROR: BURNIN_VARIANT_PRECISION is not set. gemm-sweep runs ONE precision per execution\n",
+			"libcuda.so.1: cannot open shared object file\n", 3, false},
+		{"another config error after keys", "built_cuda_arch=sm_120a\ngemm_precision=bf16\n" +
+			"GEMM_SWEEP_ERROR: BURNIN_WINDOW_SECONDS must be positive\n", "", 3, false},
+		{"a skip reason on an Error exit", "GEMM_SWEEP_SKIP: no accelerator visible to this container\n" +
+			"GEMM_SWEEP_ERROR: bad flag\n", "", 3, false},
+		{"no marker at all", "built_cuda_arch=sm_120a\nno usable CUDA device\n", "", 3, false},
+		{"no driver", "built_cuda_arch=sm_120a\ngemm_precision=bf16\nwindow_seconds=60\n" +
+			"GEMM_SWEEP_ERROR: no usable CUDA device (cudaGetDeviceCount): CUDA driver version is insufficient " +
+			"for CUDA runtime version\n", "", 3, true},
+		{"no device, skipped", "gemm_precision=bf16\nGEMM_SWEEP_SKIP: no accelerator visible to this container\n",
+			"", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := judgeImageStage(t, "gemm-sweep", tc.stdout, tc.stderr, tc.code, entry)
+			if tc.ok && len(problems) > 0 {
+				t.Errorf("judge rejected a conforming no-device run: %v", problems)
+			}
+			if !tc.ok && len(problems) == 0 {
+				t.Error("judge accepted a run that never reached the no-device decision")
+			}
+		})
 	}
 }
 
