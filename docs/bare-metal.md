@@ -97,9 +97,10 @@ in the run's artifact ConfigMap.
 
 **A sealed result can be sanitised for sharing.** `burnin sanitize
 --results-dir IN --out OUT` writes a copy for an RMA desk, a vendor or another
-site. Node names, UUIDs, MACs, RDMA GUIDs, serials and hostnames become
-pseudonyms, IP addresses move into the documentation ranges, and secrets and
-environment dumps are masked. Every measurement is kept exactly as written.
+site. Node names, UUIDs, MACs, RDMA GUIDs, serials, per-GPU UUID digests and
+hostnames become pseudonyms, IP addresses move into the documentation ranges, and secrets and
+environment dumps are masked. Every measurement is kept exactly as written, and
+so is every registered metric and node-telemetry field name.
 Pseudonyms are stable within one copy and unlinkable across copies, because
 the salt is drawn fresh each time and never written down. It fails closed:
 every output file is re-scanned, and on any finding nothing is written. The

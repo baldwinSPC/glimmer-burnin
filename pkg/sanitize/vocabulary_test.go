@@ -184,3 +184,104 @@ func itoa(i int) string {
 	b, _ := json.Marshal(i)
 	return string(b)
 }
+
+// node-telemetry.jsonl's field names are dotted ("amdras.athubCe"), which row
+// 18 read as hostnames: every name in a sanitised record became host-<hex>.
+func TestTelemetryFieldNamesAreNeverRedacted(t *testing.T) {
+	s := mustNew(t, Options{Hosts: []string{"gpu"}}) // an inventory name inside a field name
+	jsonl := `{"schema":"node-telemetry","fields":[{"name":"amdras.athubCe","kind":"counter"},{"name":"gpu.powerW"},{"name":"cpu.packageTempC"}]}` + "\n" +
+		`{"seq":1,"v":{"amdras.athubCe[device=0000:c1:00.0]":0,"gpu.powerW[device=0000:c1:00.0]":412.5,"cpu.packageTempC[package=0]":61}}` + "\n"
+	out, err := s.Text(jsonl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != jsonl {
+		t.Errorf("telemetry field names were rewritten:\n%s", out)
+	}
+	if r := s.Redactions(); len(r) != 0 {
+		t.Errorf("redactions over telemetry field names: %+v", r)
+	}
+	got, err := s.JSON([]byte(`{"v":{"amdras.athubCe[device=0000:c1:00.0]":0},"field":"amdras.umcUe"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), `"amdras.athubCe[device=0000:c1:00.0]"`) || !strings.Contains(string(got), `"amdras.umcUe"`) {
+		t.Errorf("telemetry names rewritten in JSON:\n%s", got)
+	}
+	if res, _ := s.ResidualJSON(got); len(res) != 0 {
+		t.Errorf("residual refused telemetry names: %v", res)
+	}
+	if res := s.Residual(out); len(res) != 0 {
+		t.Errorf("residual refused telemetry names: %v", res)
+	}
+
+	// Only a registered name, standing alone, is kept: a hostname that
+	// contains one, or an unregistered dotted name, is still a hostname.
+	for _, in := range []string{"cpu.packageTempC.example.net", "build.example.net", "x-amdras.athubCe", "amdras.notAField"} {
+		s := mustNew(t, Options{})
+		out, err := s.Text("peer " + in + "\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, in) || !strings.Contains(out, "host-") {
+			t.Errorf("%q kept: %q", in, out)
+		}
+	}
+}
+
+// gpuUuidDigests is a stable per-card digest that no content rule recognises,
+// so it reached shared results verbatim and linked them to physical GPUs.
+func TestGPUUUIDDigestsArePseudonymisedPerDevice(t *testing.T) {
+	const a, b, c = "2accc315dc920987", "9f1e0b7c33aa4d21", "51d0c0ffee5e1234"
+	s := mustNew(t, Options{})
+	env, err := s.JSON([]byte(`{"metrics":{"gpuUuidDigests":"` + a + `,` + b + `","gpuCount":"2"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := s.JSON([]byte(`{"settled":[{"Metrics":{"gpuUuidDigests":"` + b + `,` + c + `"}}],"inventory":{"gpuUuidDigests":["` + a + `"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := s.Text("gpuCount=2\ngpuUuidDigests=" + a + ", " + b + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := string(env) + string(journal) + stdout
+	for _, raw := range []string{a, b, c} {
+		if strings.Contains(all, raw) {
+			t.Errorf("digest %s survived:\n%s", raw, all)
+		}
+	}
+	pa, pb, pc := s.pseudonym(CatUUID, a), s.pseudonym(CatUUID, b), s.pseudonym(CatUUID, c)
+	if pa == pb || pb == pc {
+		t.Fatalf("two GPUs share a pseudonym: %s %s %s", pa, pb, pc)
+	}
+	for _, want := range []string{
+		`"gpuUuidDigests": "` + pa + `,` + pb + `"`, // envelope metrics
+		`"gpuUuidDigests": "` + pb + `,` + pc + `"`, // journal Metrics
+		`"` + pa + `"`, // a list as an array
+		"gpuUuidDigests=" + pa + ", " + pb + "\n", // runner output, spacing kept
+		`"gpuCount": "2"`, "gpuCount=2\n",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q: the same GPU must read as the same pseudonym in every file:\n%s", want, all)
+		}
+	}
+	for _, doc := range [][]byte{env, journal} {
+		if res, err := s.ResidualJSON(doc); err != nil || len(res) != 0 {
+			t.Errorf("residual refused the sanitised digests: %v %v", res, err)
+		}
+	}
+	if res := s.Residual(stdout); len(res) != 0 {
+		t.Errorf("residual refused the sanitised digests: %v", res)
+	}
+	// Fail-closed: a digest the sanitiser did not replace is refused.
+	if res, _ := s.ResidualJSON([]byte(`{"metrics":{"gpuUuidDigests":"` + pa + `,` + c + `"}}`)); len(res) != 1 {
+		t.Errorf("a raw digest passed the residual scan: %v", res)
+	}
+	// Another output does not share the pseudonyms.
+	other := mustNew(t, Options{Salt: []byte(strings.Repeat("x", 32))})
+	if other.pseudonym(CatUUID, a) == pa {
+		t.Error("pseudonyms are linkable across salts")
+	}
+}
