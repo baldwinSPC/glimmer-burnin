@@ -69,6 +69,14 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "library/ubuntu"
         update-types: ["version-update:semver-major"]
+      # Runner bases stay on Ubuntu LTS. Interim releases get nine months of
+      # support, and 24.04 -> 24.10 counts as a minor bump, so the major ignore
+      # above misses it: name the interim tags explicitly. 24.04.x tags and the
+      # next LTS (26.04) are deliberately not listed here.
+      - dependency-name: "ubuntu"
+        versions: ["24.10", "25.04", "25.10"]
+      - dependency-name: "library/ubuntu"
+        versions: ["24.10", "25.04", "25.10"]
       # A Go major or minor cannot land as a FROM-line bump alone: go.mod, every
       # runner GO_IMAGE, the docs and the lint GOTOOLCHAIN must move together,
       # by hand, in one change. Patch updates still come through.
