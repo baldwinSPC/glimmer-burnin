@@ -740,8 +740,8 @@ To return a held node, once it is repaired: `burnin release <node>`, or set the
 restores the schedulability the run found (unless a live run is holding the
 node), removes only the taint and label the hold added, and removes both
 annotations. It records the release as `burnin.glimmer.ai/hold-released`
-(the run whose hold was cleared), so a later pass of that same run cannot
-place the hold again.
+(the runs whose holds were cleared, at most 16, dropped once the run is
+deleted), so a later pass of such a run cannot place the hold again.
 
 ## Declaring the heat
 

@@ -1,0 +1,15 @@
+# Proposed measured facts for catalog entry 10de:2bb5. A proposal, never applied by burnin.
+# Review the sources, apply from the repository root with `git apply`, then run gofmt.
+--- a/pkg/hwcatalog/entries.go
++++ b/pkg/hwcatalog/entries.go
+@@ -130,6 +130,10 @@
+ 		MaxPowerW:           ds(600, srcRTXProSrv+": up to 600 W (configurable); the family page gives the range 400-600 W"),
+ 		PCIeGen:             ds(5, srcRTXProFam+": PCIe Gen 5 x16"),
+ 		PCIeWidth:           ds(16, srcRTXProFam+": PCIe Gen 5 x16"),
++		DefaultPowerW: Fact[int]{Value: 600, Provenance: Measured, Source: "burnin calibrate 2026-12-13: defaultPowerLimitW reported 600 on 10 run(s) of node-b; inputs sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1"},
++		Platform: Platform{
++			GPUsPerNode: Fact[int]{Value: 4, Provenance: Measured, Source: "burnin calibrate 2026-12-13: deviceCount reported 4 on 10 run(s) of node-b; inputs sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1"},
++		},
+ 		Notes: "Lower memory bandwidth than the Workstation Edition (1597 vs 1792 GB/s) is what the vendor states, not a typo. " +
+ 			"The power limit is configurable from 400 W; the shipped default is not stated. " +
+ 			"Peak TFLOPS are unknown: the page gives FP4 4 PF, FP8 2 PF, FP16/BF16 1 PF and TF32 234 TF without saying whether they are dense or with sparsity, " +

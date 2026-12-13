@@ -90,6 +90,23 @@ int main() {
              "SUM device_to_device_memcpy_read_ce 3312.29\n",
              12, 150.05, 276.36);
 
+  // RTX PRO 6000 Blackwell Server, 4 GPUs behind one PCIe switch (driver
+  // 595.112.07): the read testcase as nvbandwidth v0.10.0 printed it there, with
+  // N/A on the diagonal. The minimum the runner reports (peer_read_bandwidth_gbs
+  // 53.55) is the worst off-diagonal cell, 0 -> 3; the full capture, write
+  // testcase included, is testdata/rtx-pro-6000-peer-matrix.txt.
+  expectScan("RTX PRO 6000 4-GPU peer read matrix",
+             "Running device_to_device_memcpy_read_ce.\n"
+             "memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)\n"
+             "           0         1         2         3\n"
+             " 0       N/A     54.15     53.67     53.55\n"
+             " 1     53.57       N/A     53.86     54.10\n"
+             " 2     53.85     53.67       N/A     53.83\n"
+             " 3     53.88     54.05     53.93       N/A\n"
+             "\n"
+             "SUM device_to_device_memcpy_read_ce 646.10\n",
+             12, 53.55, 54.15);
+
   expectScan("N/A cells skipped",
              "memcpy local GPU(row) bandwidth (GB/s)\n"
              "          0         1\n"

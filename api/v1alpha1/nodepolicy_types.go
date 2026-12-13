@@ -331,7 +331,10 @@ const AnnotationReleaseHold = "burnin.glimmer.ai/release-hold"
 // cleared ("<namespace>/<name>/<uid>"). It is the durable record that a human
 // released that run's hold, so a later pass of the same run (a retried
 // cleanup, or one working from a stale view of the run) does not place the
-// hold again and silently undo the release. A later release overwrites it.
+// hold again and silently undo the release. The value is a comma-separated
+// list of runs, oldest first, so a later release adds to it. It holds at most
+// 16 entries (the oldest is dropped) and an entry whose run no longer exists
+// is pruned.
 func AnnotationHoldReleasedKey() string { return identity.Key("hold-released") }
 
 // FailureHoldRecord is the value of AnnotationFailureHoldKey().
