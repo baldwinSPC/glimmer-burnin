@@ -12,25 +12,28 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
-// schedStandIn shadows <sched.h> for cpu-bench on the host harness (the shim
-// directory is searched before the system headers). It forwards to the real
-// header and, on a platform without Linux's affinity calls, supplies them over
-// the online CPUs. It changes no measurement: the FMA and STREAM kernels still
-// run on the host's real cores. Faults, from the environment:
+// schedStandIn and pthreadStandIn shadow <sched.h> and <pthread.h> for
+// cpu-bench on the host harness (the shim directory is searched before the
+// system headers). Each forwards to the real header and, on a platform without
+// Linux's affinity calls, supplies them over the online CPUs. They change no
+// measurement: the FMA and STREAM kernels still run on the host's real cores.
+// Faults, from the environment:
 //
 //	FAKE_AFFINITY        empty: the process's affinity mask holds no CPU;
 //	                     enosys: the kernel refuses the affinity query
 //	FAKE_PIN_KILL_AFTER  N: the N'th thread pin SIGKILLs the process, with no
 //	                     verdict line, as the OOM killer does
+//
+// Each call is renamed only after the real header declaring it is complete:
+// glibc's <pthread.h> includes <sched.h> before it declares
+// pthread_setaffinity_np, so a rename made in the sched.h stand-in would
+// rewrite glibc's own declaration.
 const schedStandIn = `// SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
 // A host stand-in around sched.h (runners/hostharness_cpubench_test.go).
 #pragma once
 #include_next <sched.h>
-#include <pthread.h>
-#include <signal.h>
 #include <unistd.h>
-#include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -47,12 +50,8 @@ inline int burnin_real_getaffinity(pid_t, size_t, cpu_set_t *s) {
   for (long c = 0; c < n && c < CPU_SETSIZE; ++c) CPU_SET(c, s);
   return 0;
 }
-inline int burnin_real_setaffinity(pthread_t, size_t, const cpu_set_t *) { return 0; }
 #else
 inline int burnin_real_getaffinity(pid_t p, size_t n, cpu_set_t *s) { return sched_getaffinity(p, n, s); }
-inline int burnin_real_setaffinity(pthread_t t, size_t n, const cpu_set_t *s) {
-  return pthread_setaffinity_np(t, n, s);
-}
 #endif
 
 inline int burnin_fake_getaffinity(pid_t p, size_t n, cpu_set_t *s) {
@@ -65,13 +64,34 @@ inline int burnin_fake_getaffinity(pid_t p, size_t n, cpu_set_t *s) {
   if (rc == 0 && f != nullptr && std::strcmp(f, "empty") == 0) CPU_ZERO(s);
   return rc;
 }
+#define sched_getaffinity burnin_fake_getaffinity
+`
+
+// pthreadStandIn: see schedStandIn.
+const pthreadStandIn = `// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+// A host stand-in around pthread.h (runners/hostharness_cpubench_test.go).
+#pragma once
+#include_next <pthread.h>
+#include <sched.h>
+#include <signal.h>
+#include <atomic>
+#include <cstdlib>
+
+#if defined(__APPLE__)
+inline int burnin_real_setaffinity(pthread_t, size_t, const cpu_set_t *) { return 0; }
+#else
+inline int burnin_real_setaffinity(pthread_t t, size_t n, const cpu_set_t *s) {
+  return pthread_setaffinity_np(t, n, s);
+}
+#endif
+
 inline int burnin_fake_setaffinity(pthread_t t, size_t n, const cpu_set_t *s) {
   static std::atomic<long> pins{0};
   const char *after = std::getenv("FAKE_PIN_KILL_AFTER");
   if (after != nullptr && *after != '\0' && ++pins >= std::strtol(after, nullptr, 10)) raise(SIGKILL);
   return burnin_real_setaffinity(t, n, s);
 }
-#define sched_getaffinity burnin_fake_getaffinity
 #define pthread_setaffinity_np burnin_fake_setaffinity
 `
 
@@ -155,7 +175,7 @@ func init() {
 	)
 	registerHostRunner(hostRunner{
 		dir: dir, kind: "cpu-bench", plain: true, sources: []string{"cpu_bench.cc"},
-		extraFiles: map[string]string{"sched.h": schedStandIn},
+		extraFiles: map[string]string{"sched.h": schedStandIn, "pthread.h": pthreadStandIn},
 		env:        map[string]string{"BURNIN_DURATION_SECONDS": "3"},
 		cases:      cases,
 	}, "fmaSingleCoreGflops", "fmaAllCoreGflops", "fmaCoreMinGflops", "hostStreamTriadGBs", "hostStreamCopyGBs")
