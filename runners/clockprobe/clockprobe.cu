@@ -1219,11 +1219,12 @@ int main() {
     std::printf("throttle_events=%.0f\n", it->second);
   }
   // #301: the worst device's memory clock as a percentage of its rated one; n/a
-  // where device 0 positively has no memory clock domain, nothing where it
-  // could not be read (a gate then fails closed).
+  // where EVERY device positively has no memory clock domain, nothing where any
+  // device could not read it (a gate then fails closed).
   if (auto it = folded.values.find("mem_clock_pct"); it != folded.values.end()) {
     std::printf("mem_clock_pct=%.2f\n", it->second);
-  } else if (!results.empty() && results.front().memClockPctNA) {
+  } else if (!results.empty() &&
+             std::all_of(results.begin(), results.end(), [](const DeviceResult &r) { return r.memClockPctNA; })) {
     std::printf("mem_clock_pct=n/a\n");
   }
   // #655: applications clocks against the driver's default — no catalog needed.
@@ -1233,20 +1234,23 @@ int main() {
   // #655: the worst device's ratio against the catalog; "n/a" where the runner
   // looked and the catalog has no value for this part, nothing where it could
   // not look (see spec_check.h).
-  if (!results.empty()) {
-    const speccheck::Result &sp = results.front().spec;
+  // n/a only when EVERY device's catalog answer is "no value for this part":
+  // device 0's answer says nothing about a device the fold left out.
+  {
     const struct {
       const char *key;
-      const speccheck::Ratio *first;
+      speccheck::Ratio speccheck::Result::*ratio;
     } catalogKeys[] = {
-        {"power_limit_catalog_pct", &sp.power},
-        {"sm_clock_catalog_pct", &sp.sm},
-        {"mem_clock_catalog_pct", &sp.mem},
+        {"power_limit_catalog_pct", &speccheck::Result::power},
+        {"sm_clock_catalog_pct", &speccheck::Result::sm},
+        {"mem_clock_catalog_pct", &speccheck::Result::mem},
     };
     for (const auto &k : catalogKeys) {
       if (auto it = folded.values.find(k.key); it != folded.values.end()) {
         std::printf("%s=%.2f\n", k.key, it->second);
-      } else if (k.first->state == speccheck::State::NotApplicable) {
+      } else if (!results.empty() && std::all_of(results.begin(), results.end(), [&](const DeviceResult &r) {
+                   return (r.spec.*k.ratio).state == speccheck::State::NotApplicable;
+                 })) {
         std::printf("%s=n/a\n", k.key);
       }
     }

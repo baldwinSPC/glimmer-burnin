@@ -51,7 +51,8 @@ namespace devices {
 // registry's Aggregation for a Min/Max/Sum metric, and runners/devicefold_test.go
 // reads each runner's table to check that it does. Once marks a key that is
 // emitted a single time and never folded — a wall-clock figure describes the
-// pod, an identity label keeps the first device's meaning.
+// pod, an identity label keeps the first device's meaning. Every rule, Once
+// included, is folded only when every device reported the key (see fold()).
 enum class Fold { Min, Max, Sum, Once };
 
 struct FoldRule {
@@ -491,6 +492,11 @@ struct Spread {
 
 struct Folded {
   std::map<std::string, double> values;  // folded keys, Once keys from device 0
+  // unreported counts, per rule key that SOME device reported, the devices
+  // that did not. Such a key is absent from values: a fold over the devices
+  // that happened to read it would describe part of the node and be printed as
+  // if it described all of it. A key no device reported is in neither map.
+  std::map<std::string, int> unreported;
   int worstIndex = 0;
   std::string worstBusId;
   bool homogeneous = true;      // every identity read and equal
@@ -500,9 +506,13 @@ struct Folded {
 // fold combines per-device readings by the rules. primaryKey is the gated
 // metric whose worst device the verdict names; its own rule decides which end
 // is worst (Min → the smallest reading, Max → the largest, Sum/Once → the
-// first device). A key a device did not report is simply absent from that
-// device's contribution: absence is not a zero, and a key NO device reported
-// stays absent from the fold, where a threshold on it fails closed.
+// first device). A key is folded only when EVERY device reported it. A key
+// some device did not report is absent from the fold — absence is not a zero,
+// and a figure over the devices that could read it is not the node's figure —
+// and Folded::unreported counts the devices that did not. A key NO device
+// reported is absent too. Either way a threshold on it fails closed. When the
+// primary key is the partial one, the worst device is the first that did not
+// report it: that device is the one nothing can be said about.
 inline Folded fold(const std::vector<DeviceReport> &devs, const std::vector<FoldRule> &rules,
                    const char *primaryKey) {
   Folded out;
@@ -519,15 +529,19 @@ inline Folded fold(const std::vector<DeviceReport> &devs, const std::vector<Fold
     bool seen = false;
     double acc = 0;
     int worstIdx = devs.front().index;
+    int missing = 0;
+    const DeviceReport *firstMissing = nullptr;
     for (const auto &d : devs) {
       auto it = d.values.find(r.key);
-      if (it == d.values.end()) continue;
+      if (it == d.values.end()) {
+        if (missing++ == 0) firstMissing = &d;
+        continue;
+      }
       const double v = it->second;
       if (!seen) {
         acc = v;
         worstIdx = d.index;
         seen = true;
-        if (r.fold == Fold::Once) break;
         continue;
       }
       switch (r.fold) {
@@ -545,8 +559,17 @@ inline Folded fold(const std::vector<DeviceReport> &devs, const std::vector<Fold
       }
     }
     if (!seen) continue;
+    const bool primary = primaryKey != nullptr && std::strcmp(r.key, primaryKey) == 0;
+    if (missing > 0) {
+      out.unreported[r.key] = missing;
+      if (primary) {
+        out.worstIndex = firstMissing->index;
+        out.worstBusId = firstMissing->busId;
+      }
+      continue;
+    }
     out.values[r.key] = acc;
-    if (primaryKey != nullptr && std::strcmp(r.key, primaryKey) == 0) {
+    if (primary) {
       out.worstIndex = worstIdx;
       for (const auto &d : devs) {
         if (d.index == worstIdx) out.worstBusId = d.busId;
@@ -665,6 +688,12 @@ inline void printFold(std::FILE *out, const std::vector<DeviceReport> &devs, int
   // how many physical parts they are slices of.
   const PartitionMap pm = mapPartitions(devs);
   if (pm.partitioned) std::fprintf(out, "device_parts=%d\n", pm.parts);
+  // Which folded keys were left out because some device did not report them.
+  // Stderr, not key=value: the omission is the report, and this is its reason.
+  for (const auto &u : f.unreported) {
+    std::fprintf(stderr, "# fold %s not reported: %d of %zu device(s) did not report it, so no node figure exists\n",
+                 sanitizeValue(u.first).c_str(), u.second, devs.size());
+  }
   for (const auto &s : spreads) {
     const Spread sp = spreadOf(devs, s.ofKey, s.absoluteFigure, f, underMig);
     switch (sp.state) {
