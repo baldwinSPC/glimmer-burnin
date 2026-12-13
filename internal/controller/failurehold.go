@@ -181,9 +181,22 @@ func releaseFailureHold(ctx context.Context, node *corev1.Node) bool {
 	}
 	delete(node.Annotations, burninv1alpha1.AnnotationFailureHoldKey())
 	delete(node.Annotations, burninv1alpha1.AnnotationReleaseHoldKey())
+	// The release is recorded, not just performed. The run that held the node
+	// is still Failed and its cleanup is level-based, so without a record a
+	// later pass of it (a retry after a conflict, or one working from a cached
+	// copy of the run that still shows its finalizer) finds a failed node with
+	// no hold and holds it again, and the human's release is lost.
+	node.Annotations[burninv1alpha1.AnnotationHoldReleasedKey()] = rec.Run
 	logger.Info("released a failure hold", "node", node.Name, "heldBy", rec.Run,
 		"restoredUnschedulable", node.Spec.Unschedulable)
 	return true
+}
+
+// holdReleasedFor reports whether a human has already released the failure hold
+// the run `owner` placed on a node. That run never holds the node again: the
+// release was a human's decision about that run's verdict.
+func holdReleasedFor(annotations map[string]string, owner string) bool {
+	return annotations[burninv1alpha1.AnnotationHoldReleasedKey()] == owner
 }
 
 // releaseHold is the NodeFingerprint reconciler's hook: the node side of the
