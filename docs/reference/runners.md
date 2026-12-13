@@ -570,6 +570,7 @@ Writes, reads back and randomly reads a file with O_DIRECT under a declared path
 **Error (exit 3)** when:
 
 - `DISK_IO_PATH` is relative, `DISK_IO_FILL_PCT` exceeds 90, or `DISK_IO_BLOCK_KB` is not a multiple of 4 KiB
+- The target is not on a block device (tmpfs, ramfs, overlay, a filesystem on an anonymous device such as NFS or FUSE, or a zram or brd RAM disk), or its filesystem cannot be identified; tmpfs accepts O_DIRECT since Linux 6.6, so this is checked by type before anything is written
 - Free space cannot be read, or the write would not leave 2 GiB free
 - The test file already exists, so the runner refuses to overwrite it
 - The file cannot be opened or written at all, including on a filesystem that refuses O_DIRECT
@@ -632,6 +633,7 @@ Writes, fsyncs and reads back a file of its own with O_DIRECT pass after pass fo
 **Error (exit 3)** when:
 
 - `DISK_SOAK_PATH` is not absolute
+- The target is not on a block device (tmpfs, ramfs, overlay, a filesystem on an anonymous device such as NFS or FUSE, or a zram or brd RAM disk), or its filesystem cannot be identified
 - `DISK_SOAK_BLOCK_KB` is not a multiple of 4 KiB, or `DISK_SOAK_SIZE_MB` holds no whole block
 - Free space cannot be read, or the file would not leave the 2 GiB reserve free
 - `.burnin-disk-soak.tmp` already exists, so the runner refuses to touch it

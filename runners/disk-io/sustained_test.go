@@ -97,6 +97,7 @@ func TestMeasureDirSizesTheWriteFromFreeSpaceInSustainedMode(t *testing.T) {
 	orig := freeSpace
 	freeSpace = func(string) (uint64, error) { return 2<<30 + 8<<20, nil } // 8 MiB above the reserve
 	t.Cleanup(func() { freeSpace = orig })
+	onADisk(t)
 
 	cfg := measureConfig()
 	cfg.fillPct = 50

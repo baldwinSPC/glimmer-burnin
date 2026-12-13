@@ -1233,6 +1233,26 @@ func fakeEDACAndKmsg(t *testing.T, c *caseDirs) {
 	}
 }
 
+// requireTmpfsAt skips a case unless dir is a tmpfs mount, read from
+// /proc/self/mounts rather than through the runner's own statfs probe.
+func requireTmpfsAt(dir string) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, _ *caseDirs) {
+		b, err := os.ReadFile("/proc/self/mounts")
+		if err != nil {
+			t.Skipf("no /proc/self/mounts: %v", err)
+		}
+		fstype := ""
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) >= 3 && f[1] == dir {
+				fstype = f[2]
+			}
+		}
+		if fstype != "tmpfs" {
+			t.Skipf("%s is not a tmpfs mount on this host (%q)", dir, fstype)
+		}
+	}
+}
+
 func appendLine(path, line string) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -1347,6 +1367,28 @@ func init() {
 		marker:   `^DISK_SOAK_ERROR: could not use `,
 		absent:   []string{"ioErrors", "diskSoakPasses", "diskSoakVerifyErrors"},
 	})
+
+	// disk-io and disk-soak: a declared path on tmpfs. Since Linux 6.6 tmpfs
+	// accepts O_DIRECT, so the open no longer refuses it, and a disk-io run
+	// there measured RAM and passed. The filesystem check refuses it before a
+	// byte is written, and nothing measured may be printed. Runs against the
+	// real /dev/shm, so only where that is a tmpfs mount.
+	for kind, absent := range map[string][]string{
+		"disk-io":   {"ioErrors", "nvmeSmartDrives"},
+		"disk-soak": {"ioErrors", "diskSoakPasses", "diskSoakVerifyErrors"},
+	} {
+		prefix := strings.ToUpper(strings.ReplaceAll(kind, "-", "_"))
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is RAM-backed (tmpfs)",
+			env: map[string]string{prefix + "_PATH": "/dev/shm", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup:    requireTmpfsAt("/dev/shm"),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed`,
+			absent:   absent,
+		})
+	}
 
 	// The memory runners skip only a node too small to test with no cgroup
 	// limit in force; a floor larger than any machine makes every node that.

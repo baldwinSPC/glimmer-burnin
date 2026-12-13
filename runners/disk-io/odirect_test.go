@@ -11,10 +11,11 @@ import (
 )
 
 // A filesystem that refuses O_DIRECT fails the open with EINVAL before a byte
-// moves. That is a directory on tmpfs or an overlay — the test pointed at the
-// wrong place — so it is an Error, as the README says, and never a Fail (no
-// device was reached) nor a Skip (nothing says this node's disks are outside
-// acceptance).
+// moves — the test pointed at the wrong place — so it is an Error, as the
+// README says, and never a Fail (no device was reached) nor a Skip (nothing
+// says this node's disks are outside acceptance). tmpfs used to be the example;
+// it accepts O_DIRECT since Linux 6.6 and is now refused by type before the
+// open (fsbacking.go, backing_test.go).
 func TestAFilesystemRefusingODirectIsAnError(t *testing.T) {
 	fakeFree(t)
 	orig := openFile

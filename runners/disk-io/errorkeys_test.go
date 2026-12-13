@@ -46,6 +46,7 @@ func TestTheReserveRefusalReportsNoMeasuredKeys(t *testing.T) {
 	orig := freeSpace
 	freeSpace = func(string) (uint64, error) { return 1 << 30, nil } // under the 2 GiB reserve
 	t.Cleanup(func() { freeSpace = orig })
+	onADisk(t)
 
 	o := measureDir(t.TempDir(), measureConfig(), time.Second)
 	if o.code != exitError || !strings.Contains(o.msg, "reserve") {
