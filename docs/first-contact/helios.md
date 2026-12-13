@@ -7,7 +7,8 @@ code for the rack's GPUs.** Tracked in [#776]. Read
 
 This is the plan with the least behind it. The rack's GPU, scale-up fabric and
 management stack are all new, and the [AMD vendor page](../vendors/amd.md)
-already records that this project publishes no ROCm runner image. First
+already records that the published ROCm runner images were tested only on a
+Strix Halo APU (gfx1151). First
 contact is therefore mostly **capture**: the vendor-neutral kinds give
 verdicts, everything else gives fixtures that the GPU runners will later be
 built and tested against.

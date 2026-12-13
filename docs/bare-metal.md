@@ -223,11 +223,12 @@ So the shared parts are shared as code, not as prose:
 | which image implements a kind | `pkg/runnerimages` |
 | what a profile entry expands into | `pkg/plan` |
 | the delivery envelope | `pkg/contract` |
-| the sequencing, repeats and retries | `pkg/localrun` |
+| what an attempt's outcome means; the repeats, retries and soak windows | `pkg/engine` |
 
-`pkg/localrun/conformance_test.go` is a decision table asserting the engine
-matches the reconciler row by row, and every row names the controller code it
-mirrors.
+`pkg/engine/enginetest` is the decision table both dispatchers run through
+(`engine_test.go` and `engine_loop_test.go` in `internal/controller` and in
+`pkg/localrun`), and `pkg/localrun/conformance_test.go` keeps its own rows,
+each naming the controller code it mirrors.
 
 ---
 
@@ -280,6 +281,9 @@ shrinks.
 | `Envelope.Cluster` | there is no apiserver; inventing a cluster ref would claim one that never existed |
 | `Envelope.Baseline` | a run-lifecycle mode the local engine does not have |
 | `Envelope.CancelReason` | a local run is one shot, driven by a person, cancelled by `^C` |
+| `Envelope.Progress` | the operator's pinned plan and nodes in flight; a local run has no plan to pin, so no denominator |
+| `Envelope.PairMatrix` | a pair matrix is a schedule over many machines; a local run measures at most one link |
+| `Envelope.Delta` | the operator's diff against its previous checkpoint; every CLI checkpoint carries the full metrics |
 | `TestResult.Artifacts` | the artifact channel rides in a run-owned ConfigMap |
 
 ### Segmented soaks: one execution, unless the run is journalled

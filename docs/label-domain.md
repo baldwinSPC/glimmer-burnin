@@ -13,10 +13,10 @@ With domain `D`:
 
 - **The operator's own keys** are `burnin.D/<name>`: the pod labels
   (`run`, `test`, `node`, `attempt`, `pair-role`, `rank`, `cycle-step`,
-  `out-of-band`; `burnin run`'s local containers carry `run` too), the node
-  annotations (`cordon-owner`, `prior-unschedulable`, `heat-expected`,
-  `failure-hold`, `release-hold`, `power-watts`, `loaded-since`,
-  `fabric-rails`, `power-feeds`), node labels (`scale-up-domain`, `tray`),
+  `out-of-band`, `fault-watch`; `burnin run`'s local containers carry `run`
+  too), the node annotations (`cordon-owner`, `prior-unschedulable`,
+  `heat-expected`, `failure-hold`, `release-hold`, `power-watts`,
+  `loaded-since`, `load-percent`, `fabric-rails`, `power-feeds`), node labels (`scale-up-domain`, `tray`),
   the default failure taint (`failed`), the Secret labels
   (`bmc-credential`, `sink-credential`), the run annotations (`plan`,
   `terminating`, `power-sync`, `load-shaping` and the rest), the schedule

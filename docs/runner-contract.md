@@ -259,6 +259,11 @@ thresholds, the operator records **`Error`**, not `Pass` and not a fail-closed
 or died before its first line, and handing an empty map to fail-closed
 evaluation would manufacture a hardware verdict out of an absence.
 
+The same silence is an `Error` with **no** thresholds too, for every built-in
+kind and for a custom test that sets `requireOutput: true`
+(`pkg/runner.OutputRequired`). A runner with nothing to measure can still say
+it looked by printing a `_PASS` marker (`FOO_PASS`, matched like a skip marker).
+
 This does **not** relax fail-closed and must never be widened until it does. A
 runner that reported forty numbers and omitted the forty-first still fails: it
 looked at the hardware, and a measurement it owed and did not produce is exactly
@@ -299,6 +304,7 @@ The registered suffixes, from `pkg/contract/metrics.go`:
 | `Gflops` | gigaflops, a CPU's scale |
 | `MHz` | megahertz |
 | `GB` | a capacity in decimal gigabytes (1e9 bytes), as drive and memory vendors quote it |
+| `Lpm` | litres per minute, a coolant flow |
 
 Longer suffixes are checked first, so `busBandwidthGBs` is not read as a name
 ending in `S`.
@@ -371,7 +377,8 @@ Two consequences a runner author should know:
   `ThresholdUse: Evidence` so the linter refuses the gate. A third-party runner
   emitting one is outside that machinery; document it, and do not gate on it.
 
-Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`)
+Registered metrics also declare an `Aggregation` (`Sum`, `Min`, `Max`, `Last`,
+`Attribution`)
 saying how the number combines when a test runs in segments. The segmented-soak
 path (`internal/controller/soak.go`) folds each window through it. The distinction that bites is lifetime versus windowed: `xidEvents` is
 differenced over the window and sums, while `eccUncorrectedLifetime` and
@@ -392,6 +399,11 @@ with four remapped rows as having twelve after a three-segment soak.
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
 | `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper. See [docs/dev/multi-device.md](dev/multi-device.md) |
+
+Some kinds get variables of their own on top of these (for example
+`BURNIN_NODE_AGENT_SOCKET` and `BURNIN_ACCELERATOR_MODES` for `host-health`,
+the `BURNIN_REDFISH_*` and `BURNIN_CYCLE_*` sets); they are documented with the
+kind.
 
 The operator does not read the variant values back. Interpreting a precision or
 a message size is the runner's job — a reconciler branching on `precision: fp4`
@@ -435,10 +447,12 @@ search path under any cluster domain.
 
 ### Precedence and the pod's shape
 
-Env is assembled in this order, and **the last writer wins**: duration and
-attempt, then variant axes, then the rendezvous variables, then anything in
-`spec.runner.env`. So an operator's explicit `env` entry overrides an injected
-default.
+Env is assembled in this order: duration and attempt, then
+`BURNIN_RESOURCE_LIMITS`, then variant axes, then the rendezvous variables, then
+anything in `spec.runner.env`. A profile whose `spec.runner.env` sets a name the
+contract owns (`pkg/contract.ReservedEnv`: everything in the tables above except
+the variant axes, among others) is refused at run start, before any node is
+cordoned; any other name in `env` is the last writer and wins.
 
 Other pod facts a runner can rely on:
 
@@ -447,7 +461,7 @@ Other pod facts a runner can rely on:
 | restart policy | `Never`. **The exit code IS the verdict**, and a restarted container would overwrite the evidence |
 | `activeDeadlineSeconds` | `durationSeconds` + 120 s of grace for image pull and container start, plus a further 300 s at Group scope for time spent waiting on ranks the operator has not created yet. An unset `durationSeconds` defaults to 600 |
 | eviction | every runner pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, unconditionally, at every scope |
-| cordon | the pod tolerates `node.kubernetes.io/unschedulable:NoSchedule`, and only that taint |
+| cordon | the pod tolerates `node.kubernetes.io/unschedulable:NoSchedule`, plus `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` at `NoExecute` only (so a running runner is not evicted from a NotReady node; those taints still keep a new pod off), plus the target's own tolerations |
 | hostname / subdomain | at Pair and Group scope, the pod's hostname is its role (`server`, `client`, `rank-N`) and its subdomain is the headless Service. That is what gives it its own A record |
 
 The rendezvous Service is headless and has **no ports**: the operator does not
@@ -524,8 +538,13 @@ failed immediately, because the refusing runners read precisely those to say no.
 ## 6. Host access
 
 `spec.runner.hostPaths` is the **only** way a runner pod reaches the node's
-filesystem. A test that declares nothing gets a pod with **no volumes at all** —
-there is no default `/dev`, no convenience `/sys`, nothing.
+filesystem, with one operator-owned exception: when the profile sets
+`spec.nodeAgent`, a `host-health` pod gets the node agent's socket directory
+mounted read-only, its group, and `BURNIN_NODE_AGENT_SOCKET`
+(`internal/controller/nodeagent.go`). A test that declares nothing otherwise
+gets **no hostPath volume at all** — there is no default `/dev`, no convenience
+`/sys`, nothing. (A kind that runs with a read-only root filesystem gets a `/tmp`
+emptyDir, which is not the host's.)
 
 Each entry is `{path, mountPath, readOnly, type}`. `readOnly` **defaults to
 true**. `type` admits only the assert-only hostPath kinds (`Directory`, `File`,

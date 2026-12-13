@@ -8,10 +8,10 @@ recorded inline as "(refused: …)" so the next reader does not re-derive them.
 
 ## The gap
 
-Every CUDA/HIP runner measures **one device**: `soak_core.cuh` (gpu-burn,
+Before this design, every CUDA/HIP runner measured **one device**: `soak_core.cuh` (gpu-burn,
 thermal-soak), `clockprobe.cu`, `fp4_smoke.cu`, `gemm_sweep.cu` and every `-rocm`
-source call `cudaSetDevice(0)` / `hipSetDevice(0)` or take whatever
-`cudaGetDevice` returns; every shipped sample requests `nvidia.com/gpu: "1"`. On
+source called `cudaSetDevice(0)` / `hipSetDevice(0)` or took whatever
+`cudaGetDevice` returned; every shipped sample requested `nvidia.com/gpu: "1"`. On
 an HGX or MI300X node one arbitrary GPU is certified, the other seven are not,
 and **nothing in the stored result says so** — the verdict reads exactly like a
 verdict about the node. That is a confident wrong answer of the kind this
@@ -103,10 +103,9 @@ PASS on a pod handed one card, which is the case that gate exists to fail. So:
   partial. Set-but-EMPTY is not a state the operator produces, so the header
   reads it as Malformed (exit 3), not Absent: it is somebody overriding the
   injected value to nothing, and the escape hatch must be visible. The
-  variable is on the CLI's reserved list; in-cluster, `spec.runner.env` is
-  appended after the operator's own variables and would override it — a
-  pre-existing gap for every reserved name (`BURNIN_ROLE` included), tracked
-  separately (#404), not widened here.
+  variable is reserved (`pkg/contract.ReservedEnv`): the CLI drops an
+  override of it, and the operator refuses at run start a profile whose
+  `spec.runner.env` sets it (`refuseReservedEnvOverride`, #404).
 
 *Two iteration modes, one duration budget.* `durationSeconds` is the TEST's
 budget and does not grow with the board. Four reasons, none of them "the
@@ -233,12 +232,12 @@ suffix-bearing name must never hold a non-float, and a dimension in
    `devicesVisible` (Evidence: what the runtime showed the pod). **Only a
    runner that folded devices claims `deviceCount`.** A runner that merely
    SAW them — host-health and dcgm-diag are node-wide, read-only probes that
-   load nothing; memory-bw's nvbandwidth iterates every visible device but
-   the wrapper does not yet read its budget; memory-bw-rocm is a HIP loop on
-   device 0 — reports `devices_visible` for the count it saw and does NOT
+   load nothing; memory-bw's nvbandwidth iterates every visible device and the
+   wrapper checks its budget but folds nothing — reports `devices_visible` for the count it saw and does NOT
    claim the gate, so `deviceCount Equal 8` on such a kind fails closed
    (metric absent) rather than passing on a pod handed one card. That is what
-   the unregistered `gpuCount` those four emit today as `gpu_count` becomes:
+   the unregistered `gpuCount` these runners (and memory-bw-rocm, before its
+   conversion) emitted as `gpu_count` became:
    a wire break, made deliberately, `gpu_count` NOT aliased (two keys must
    never alias to one name), landing in the same change as the registration.
    Beside it,
@@ -322,10 +321,12 @@ allowlist. `runners/devicefold_test.go` reads that table and asserts every
 so a runner cannot decide, privately, that a floor is a ceiling.
 `runners/devicefold_test.go` carries a TOTAL table of accelerator-touching runner
 directories: each either uses the shared iteration helper, or is EXEMPT with
-its reason (`memory-bw`: nvbandwidth iterates; `dcgm-diag`: dcgmi enumerates;
-`host-health`: NVML per GPU already; `fingerprint-probe`: PCI; the fabric
-runners: one endpoint per pod IS the measurement, and nccl Node scope is
-P0.2), or is PENDING with the issue that converts it. A new accelerator runner
+its reason (`dcgm-diag` and `rvs-diag`: the tool enumerates; `host-health`:
+NVML per GPU already; `fingerprint-probe`: PCI; `hpl-mxp-rocm`: the collective
+over every allocated device is the measurement; the fabric runners: one
+endpoint per pod IS the measurement, and nccl Node scope is P0.2), or is
+PENDING with the issue that converts it. (`memory-bw` and `nccl-rocm` count as
+converted for their budget check alone and carry no fold table.) A new accelerator runner
 that is in none of the three fails the build.
 
 ## Delivery order

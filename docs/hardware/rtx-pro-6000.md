@@ -150,5 +150,5 @@ it as `config/samples/measured-rtx-pro-6000.yaml` beside the evidence.
 ## Tickets this node validates
 
 #648, #597, #598, #659, #370, #330, #655, #279, #402, #431, #242, #166, #763,
-#952, #951 (x86 half), #949, and #418 only if a real Xid occurs. The mapping is in
+#952, #951 (x86 half), #721, #949, and #418 only if a real Xid occurs. The mapping is in
 [day-one.md](day-one.md#needs-hardware-checklist).

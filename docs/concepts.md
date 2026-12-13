@@ -29,7 +29,7 @@ break.
 | `BurnInProfile` | `bip` | An ordered suite of tests, plus `failFast` and the sink list. This is what an operator thinks of as "acceptance" or "quick-smoke". |
 | `BurnInRun` | `bir` | One execution of a profile against a target. All execution state, every result, and the verdict live here. |
 | `BurnInSchedule` | `bisc` | Creates BurnInRuns on a cron expression, with concurrency and history policy. |
-| `BurnInSink` | `bis` | Where a verdict is exported: a webhook, a ConfigMap, or Prometheus. |
+| `BurnInSink` | `bis` | Where a verdict is exported: a webhook, a ConfigMap, Prometheus, an S3-compatible bucket, or an OTLP endpoint. |
 | `NodeFingerprint` | `nfp` | The captured hardware identity of a node, and the drift signal against it. Created by the operator, not by you. |
 | `BurnInResult` | `bires` | The per-execution detail of one run on one node: metrics, gates, attempts, and that node's own readings from Pair and Group tests. Owned by the run, written by the operator, never read as a reason to pass. |
 | `BurnInPolicy` | — | Cluster-scoped, optional, one named `default`: which namespaces may burn in which nodes, their ceilings, and facility ceilings across all runs. Written by the cluster administrator. |
@@ -44,8 +44,10 @@ or a collective; `spec.thresholds` are the gates.
 
 Two fields deserve reading before you use them. `spec.runner.hostPaths` is the
 **only** way a runner pod reaches the node's filesystem — a test that declares
-nothing gets a pod with no volumes at all, and `privileged: true` is not a
-substitute (measured on this project's own nodes, a privileged `hostNetwork` pod
+nothing gets a pod with no volumes at all (the one exception is the operator's
+own: a profile that sets `nodeAgent` gets the agent's socket directory mounted
+read-only, into a sidecar and into a `host-health` runner), and
+`privileged: true` is not a substitute (measured on this project's own nodes, a privileged `hostNetwork` pod
 was missing every `/dev/infiniband/uverbs*` device the host had, which is
 exactly what `ibv_create_cq` opens). And `spec.repeatCount` is an **AND**, not a
 best-of: every execution must pass, because the faults that matter in burn-in
@@ -99,6 +101,13 @@ The one exception is a **mixed-load stage**: adjacent Node-scope entries that
 share a `stage` name run together on each node, as one window and one unit of
 load, and `status.stages` folds their verdicts per node. What a stage requires
 and refuses is in [running a soak](soaks.md#combined-load-several-runners-on-one-node-at-once).
+
+`spec.order` (on the profile; a run's own `spec.order` overrides it) decides
+how that order is walked across the targets. `TestMajor`, the default, is what
+is described above: a test starts nowhere until the one before it has finished
+on every target. `NodeMajor` runs each node's whole profile before its slot
+goes to the next target, and keeps the node cordoned between its tests. Every
+test in a `NodeMajor` run must be Node scope, or the run is refused at start.
 
 `faultWatch` names a `host-health` BurnInTest that watches every target node
 for the **whole run** rather than one test's window: kernel log, PCIe AER, NIC
@@ -177,8 +186,8 @@ BurnInRuns under the **operator's** service account, not its author's. So:
 ### BurnInSink
 
 The only integration seam with an external control plane. The operator never
-imports its consumer; it posts a versioned envelope. Three types — `Webhook`,
-`ConfigMap`, `Prometheus`. See [sinks](sinks.md).
+imports its consumer; it posts a versioned envelope. Five types — `Webhook`,
+`ConfigMap`, `Prometheus`, `S3`, `OTLP`. See [sinks](sinks.md).
 
 ### NodeFingerprint
 
@@ -620,13 +629,15 @@ work:
 When every planned execution has a terminal result, `terminate` runs in this
 order, and the order is a bug fix that must not be undone:
 
-1. write the terminal phase and mark any still-open execution `Error`;
-2. **release every cordon** (idempotent and level-based, so it is safe early);
-3. deliver the terminal envelope;
-4. **write status**;
-5. **delete live pods**;
-6. remove the finalizer;
-7. hand over to the TTL.
+1. write the terminal phase and mark any still-open execution `Error`, and
+   record that decision as **metadata** — the `burnin.glimmer.ai/terminating`
+   annotation, beside the terminal delivery now owed — in one small write;
+2. **delete live pods**, then, only once that succeeded, **release every
+   cordon** (idempotent and level-based, so it is retried on every pass);
+3. **write status**;
+4. deliver the terminal envelope;
+5. remove the finalizer;
+6. hand over to the TTL.
 
 A run's TTL is `spec.ttlSecondsAfterFinished`. A run a BurnInSchedule creates
 gets a week when its template sets none (the manager's `--schedule-run-ttl`;
@@ -636,14 +647,20 @@ its headless Service is deleted, and so are its pods if it passed and every
 log was read. A failing attempt keeps its pods for `kubectl logs` until the
 run is collected (`--reap-rendezvous=false` keeps everything).
 
-Killing the pods before the status write was the defect. When either write lost
-a `resourceVersion` race the reconcile returned an error, the terminal status
-was discarded, and the run went back to believing it was `Running` with an open
-execution — then found the pod *it* had just killed, harvested the SIGKILL, and
-recorded the hardware as `Error: runner terminated abnormally (exit 137)`. The
-operator condemning a healthy node for its own act, 30 s into a 100 s soak. With
-the write first, a lost race costs one wasted pass and nothing else, because
-nothing has been destroyed.
+Killing the pods before the status write was once the defect. When the write
+lost a `resourceVersion` race the terminal status was discarded, and the run
+went back to believing it was `Running` with an open execution — then found the
+pod *it* had just killed, harvested the SIGKILL, and recorded the hardware as
+`Error: runner terminated abnormally (exit 137)`. The operator condemning a
+healthy node for its own act, 30 s into a 100 s soak. Step 1 is what makes the
+kill-first order safe: once the annotation is durable the run never executes
+again, and a later pass re-derives the terminal decision from durable results
+alone. Writing status first had its own failure — a status write that kept
+failing returned before any pod or cordon was touched, and the run held its
+nodes until somebody deleted it — so now a lost status write costs a pass, a
+`StatusWriteFailing` Warning Event and the `burnin_run_stuck` gauge, and the
+load is already off. Killing before releasing matters too: releasing first put
+a node still under full load back into the scheduler.
 
 The finalizer comes off last because it is the standing record that the run
 still owes the cluster something. A terminal run that still carries it is swept
@@ -661,8 +678,8 @@ target up front took a two-node cluster entirely out of scheduling and hollowed
 out the interlock, whose whole premise is that only N nodes are occupied at
 once.
 
-The trade, stated plainly: a node the run will come back to for a later test is
-released in between, so there is a one-pass window in which the scheduler could
+The trade, stated plainly: under the default `TestMajor` order a node the run
+will come back to for a later test is released in between, so there is a one-pass window in which the scheduler could
 place something on it. That is the price of not holding a fleet hostage to a
 long sweep. The cordon always goes on before the pod is created, so nothing
 lands beside a burn-in already running.
@@ -734,10 +751,12 @@ the same ownership rule.
 Which kinds those are is the kind's own answer — `TestKind.DrivesSustainedLoad`,
 beside `BurstOnly`, because the fact belongs to the runner and a controller
 deciding it from a name would go stale the moment a runner changed. Today:
-`thermal-soak`, `gpu-burn`, `clockprobe`, `fabric-soak`, `memory-stress` and
-`dcgm-diag` (whose levels 3 and 4 run `targeted_stress` for ~15 minutes, and the
-level is a runner env var this operator must not read, so it is declared by its
-worst case). A `host-health` read, a `compute-smoke` GEMM or a `memory-bw`
+`thermal-soak`, `gpu-burn`, `power-swing`, `clockprobe`, `fabric-soak`,
+`p2p-link-soak`, `pcie-link-soak`, `memory-stress`, `vram-pattern`,
+`cpu-bench`, `cpu-soak`, `hpl-mxp`, and the diagnostic kinds `dcgm-diag`,
+`xpu-diag` and `rvs-diag` (whose higher levels run stress plugins, and the
+level is a runner env var this operator must not read, so each is declared by
+its worst case). A `host-health` read, a `compute-smoke` GEMM or a `memory-bw`
 measurement declares nothing — claiming heat it does not produce would suppress
 a real thermal response on a node nobody is loading.
 
@@ -812,8 +831,8 @@ deadline. The client is **not** re-checked against the cap when it is created
 later: once the server is up the load is committed, and refusing the second half
 would leave the server burning its clock against a peer that will never arrive,
 reporting an `Error` about hardware that is perfectly fine. If load has to come
-off the floor right now, `spec.cancel` with `CancelImmediate` is the tool built
-for that.
+off the floor right now, `spec.cancel` with `cancelPolicy: Immediate` is the
+tool built for that.
 
 **A Group needs `maxConcurrentNodes` ≥ its target count**, refused at start
 otherwise, for the same reason multiplied: a group is one indivisible unit that
@@ -1058,8 +1077,8 @@ was one it would have passed clean.
 | Mechanism | Terminal | What happens to work in flight |
 |---|---|---|
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
-| `spec.cancel` + `Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
-| `spec.cancel` + `Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
+| `spec.cancel` + `cancelPolicy: Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
+| `spec.cancel` + `cancelPolicy: Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
 | `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
 
 **Stalled is a signal, not an end.** The run records `status.lastProgressTime`
@@ -1212,10 +1231,11 @@ own fleet rather than from a spec sheet — see [thresholds](thresholds.md).)*
 13. **`soak` on `spark-c`** passes.
 14. **Settle.** Every planned execution has a terminal result. No *required*
     test failed or errored, so the run is `Passed` — `status.failed` is 1 and
-    says so plainly beside it. Cordons are released (all three nodes back to
-    schedulable, matching `priorUnschedulable`), the terminal envelope is
-    delivered, status is written, any live pod is deleted, the finalizer comes
-    off, and the run waits out its 24-hour TTL with its evidence intact.
+    says so plainly beside it. The decision is marked on the run, any live pod
+    is deleted, cordons are released (all three nodes back to schedulable,
+    matching `priorUnschedulable`), status is written, the terminal envelope
+    is delivered, the finalizer comes off, and the run waits
+    out its 24-hour TTL with its evidence intact.
 
 **What to read afterwards.** `kubectl get bir` shows the phase, the node count
 and the Passed/Failed/Errored/Skipped counters. `kubectl wait

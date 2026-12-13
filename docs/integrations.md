@@ -26,7 +26,9 @@ Files, directories (searched recursively for `*.json`, so a results directory
 works as it is) and `-` for stdin. Only **terminal** deliveries count
 (`RunPhaseChanged` with `Passed`, `Failed`, `Error`, `Cancelled`, `Skipped`);
 checkpoints and per-test deliveries are ignored. Documents of another envelope
-version are skipped with a warning, never guessed at. Per node, the most recently
+version are skipped with a warning, never guessed at; an envelope whose
+`schemaVersion` major is newer than this build's is refused (skipped with a
+warning when it was found by walking a directory). Per node, the most recently
 *sent* envelope wins, and a `deliveryId` seen twice counts once, so file order
 does not matter and redelivery is harmless.
 

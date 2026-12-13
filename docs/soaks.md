@@ -121,8 +121,10 @@ nodes and cannot join a stage; the Node-scope `nccl` collective is the fabric
 load. It runs its sweep and exits rather than filling the window
 (`BURNIN_NCCL_ITERS` lengthens it).
 
-`burnin run` refuses a staged profile: it executes tests one after another, so
-it could never apply the combined load. Run it under the operator.
+`burnin run` runs a stage the same way on a bare host: the members start
+together, share one window, are never retried and are each judged on their own
+thresholds. It does not size the members against the host's devices; see
+[bare-metal.md](bare-metal.md#mixed-load-stages-members-run-together-as-in-a-cluster).
 
 ---
 
@@ -141,9 +143,11 @@ progress — which is then recorded as an `Error`, spending retry budget on a fa
 the cluster caused rather than the hardware. There is no knob, because there is
 no case where the honest answer is "yes, move this".
 
-**Runner pods tolerate the operator's own cordon** and nothing else. The
-toleration is scoped to `node.kubernetes.io/unschedulable:NoSchedule` by key; it
-is emphatically not a blanket toleration.
+**Runner pods tolerate the operator's own cordon**, plus the target's own
+tolerations. The toleration is scoped to
+`node.kubernetes.io/unschedulable:NoSchedule` by key; it is emphatically not a
+blanket toleration. (The `NoExecute` tolerations [below](#a-hung-runner-and-interruptions)
+only keep a running pod bound; they schedule nothing.)
 
 ### What you have to do
 
@@ -392,8 +396,10 @@ NVMe and NIC temperature, thermal zones and the accelerators' hwmon) once a
 second under every test. It files each segment's window in
 `raw/<test>/node-telemetry.jsonl`, and folds the window into `node*` metrics
 that a profile can gate. Gate them with `RequiredIfMeasurable`. The operator
-does not publish these metrics yet. The format, the fields and the folding
-rules are in [node-telemetry.md](node-telemetry.md).
+publishes them only when the profile sets `spec.nodeAgent`
+([node-agent.md](node-agent.md#test-windows-node-metrics-in-a-cluster)). The
+format, the fields and the folding rules are in
+[node-telemetry.md](node-telemetry.md).
 
 ### A hung runner, and interruptions
 
