@@ -92,7 +92,7 @@ RUN set -eu; \
     fi
 
 # ── final: the binary plus the MIT HIP runtime, nothing else ─────────────────
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:24.10
 
 # libnuma is a HIP dependency that comes from the DISTRO rather than from ROCm.
 # No ROCm apt repository is configured: see the collection step above.
