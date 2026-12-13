@@ -52,6 +52,13 @@ const SharedMemoryPath = "/dev/shm"
 // 9.6 MB is about 4.9 GB. A node that needs more sets the field.
 const DefaultSharedMemorySize int64 = 8 << 30
 
+// SharedMemoryRunnerHeadroom is what a memory limit must leave above
+// /dev/shm for the runner itself (CUDA/HIP context, host buffers, the Go
+// wrapper). A Memory emptyDir counts against the pod's memory limit, so a
+// limit below the shm size plus this is refused at plan time
+// (pkg/plan.RefuseMemoryLimitBelowSharedMemory).
+const SharedMemoryRunnerHeadroom int64 = 1 << 30
+
 // gpuRuntime is the reason shared by every kind whose runner loads a vendor GPU
 // runtime or drives a vendor tool this project does not build.
 //

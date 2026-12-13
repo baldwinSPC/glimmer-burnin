@@ -1585,6 +1585,15 @@ spec:
                                 a custom one included. It is a ceiling, not a reservation: pages are
                                 charged to the container's memory only as they are written. A size that
                                 is not positive is refused at plan time.
+
+                                In a cluster the volume counts against the pod's memory limit. A test
+                                whose own memory limit (spec.resources, or the matching imagesByVendor
+                                entry's resources) is below this size plus 1Gi of runner headroom is
+                                refused at plan time, with both values named. The operator does not read
+                                a namespace LimitRange, so a cap imposed only there is not caught: the
+                                pod is OOM-killed instead, and the LimitRange's max.memory must be raised
+                                above this size plus headroom, or this field lowered. `burnin run`
+                                applies no memory limit and does not check.
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                             supplementalGroups:
@@ -4013,6 +4022,15 @@ spec:
                                 a custom one included. It is a ceiling, not a reservation: pages are
                                 charged to the container's memory only as they are written. A size that
                                 is not positive is refused at plan time.
+
+                                In a cluster the volume counts against the pod's memory limit. A test
+                                whose own memory limit (spec.resources, or the matching imagesByVendor
+                                entry's resources) is below this size plus 1Gi of runner headroom is
+                                refused at plan time, with both values named. The operator does not read
+                                a namespace LimitRange, so a cap imposed only there is not caught: the
+                                pod is OOM-killed instead, and the LimitRange's max.memory must be raised
+                                above this size plus headroom, or this field lowered. `burnin run`
+                                applies no memory limit and does not check.
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                             supplementalGroups:
