@@ -234,6 +234,10 @@ struct Reading {
   int curWidth = 0, maxWidth = 0;
   bool haveCor = false, haveNonfatal = false, haveFatal = false;
   long long cor = 0, nonfatal = 0, fatal = 0;
+  // An AER file this end exposes but that could not be read or parsed (EIO,
+  // a body cut off before its TOTAL_ line). Distinct from an absent file: a
+  // kernel that exposes no AER at this end has nothing to report there.
+  bool corBroken = false, nonfatalBroken = false, fatalBroken = false;
 };
 
 inline Reading readEnd(const std::string &dir) {
@@ -246,9 +250,19 @@ inline Reading readEnd(const std::string &dir) {
   if (readFile(dir + "/current_link_width", &a) && readFile(dir + "/max_link_width", &b)) {
     r.haveWidth = parseWidth(a, &r.curWidth) && parseWidth(b, &r.maxWidth) && r.maxWidth > 0;
   }
-  if (readFile(dir + "/aer_dev_correctable", &a)) r.haveCor = parseAerTotal(a, &r.cor);
-  if (readFile(dir + "/aer_dev_nonfatal", &a)) r.haveNonfatal = parseAerTotal(a, &r.nonfatal);
-  if (readFile(dir + "/aer_dev_fatal", &a)) r.haveFatal = parseAerTotal(a, &r.fatal);
+  auto aer = [&](const char *name, bool *have, long long *v, bool *broken) {
+    std::string body;
+    errno = 0;
+    if (readFile(dir + "/" + name, &body)) {
+      *have = parseAerTotal(body, v);
+      *broken = !*have;
+    } else if (errno != ENOENT) {
+      *broken = true;
+    }
+  };
+  aer("aer_dev_correctable", &r.haveCor, &r.cor, &r.corBroken);
+  aer("aer_dev_nonfatal", &r.haveNonfatal, &r.nonfatal, &r.nonfatalBroken);
+  aer("aer_dev_fatal", &r.haveFatal, &r.fatal, &r.fatalBroken);
   return r;
 }
 
@@ -332,9 +346,11 @@ struct LinkTally {
 // Counter accumulates one AER counter's windowed delta.
 struct Counter {
   bool have = false;  // a baseline was read
+  bool broken = false;  // a sample the end exposes could not be read
   long long last = 0;
   long long delta = 0;
-  void observe(bool ok, long long v) {
+  void observe(bool ok, long long v, bool unreadable = false) {
+    if (unreadable) broken = true;
     if (!ok) return;
     if (!have) {
       have = true;
@@ -350,15 +366,27 @@ struct Counter {
 struct AerTally {
   Counter cor, nonfatal, fatal;
   void observe(const Reading &r) {
-    cor.observe(r.haveCor, r.cor);
-    nonfatal.observe(r.haveNonfatal, r.nonfatal);
-    fatal.observe(r.haveFatal, r.fatal);
+    cor.observe(r.haveCor, r.cor, r.corBroken);
+    nonfatal.observe(r.haveNonfatal, r.nonfatal, r.nonfatalBroken);
+    fatal.observe(r.haveFatal, r.fatal, r.fatalBroken);
   }
   bool haveCorrectable() const { return cor.have; }
   bool haveUncorrectable() const { return nonfatal.have || fatal.have; }
   long long correctable() const { return cor.delta; }
   long long uncorrectable() const { return nonfatal.delta + fatal.delta; }
 };
+
+// reportCorrectable and reportUncorrectable say whether a link's AER total,
+// summed over its two ends, may be printed: some end read it, and no end that
+// exposes it failed a read. A sum over only the end that answered would be a
+// count of part of the link, which a gate would read as all of it.
+inline bool reportCorrectable(const AerTally &dev, const AerTally &port) {
+  return (dev.haveCorrectable() || port.haveCorrectable()) && !dev.cor.broken && !port.cor.broken;
+}
+inline bool reportUncorrectable(const AerTally &dev, const AerTally &port) {
+  return (dev.haveUncorrectable() || port.haveUncorrectable()) && !dev.nonfatal.broken && !dev.fatal.broken &&
+         !port.nonfatal.broken && !port.fatal.broken;
+}
 
 // ── the bandwidth series ───────────────────────────────────────────────────
 

@@ -303,6 +303,37 @@ void testAerFromFakeSysfsOverTime() {
   check(j.fail && j.reason.find("uncorrectable") != std::string::npos, "an uncorrectable error fails the device");
 }
 
+// A total over the link's two ends is printed only when no end that exposes
+// the counter failed a read: one end's count is not the link's.
+void testAerUnreadableAtOneEndIsNotReported() {
+  FakeSysfs fs;
+  const std::string dev = fs.addDevice("0000:00:01.0", "0000:02:00.0");
+  const std::string port = "devices/pci0000:00/0000:00:01.0";
+  fs.aer(dev, 0, 0, 0);
+  fs.aer(port, 0, 0, 0);
+  const Endpoints e = resolveEndpoints(fs.root, "0000:02:00.0");
+  AerTally ad, ap;
+  ad.observe(readEnd(e.deviceDir));
+  ap.observe(readEnd(e.portDir));
+  check(reportCorrectable(ad, ap) && reportUncorrectable(ad, ap), "both ends read: reported");
+  fs.write(dev + "/aer_dev_correctable", "RxErr ");  // cut off before its first count
+  fs.write(dev + "/aer_dev_fatal", "Query currently inaccessible\n");
+  ad.observe(readEnd(e.deviceDir));
+  ap.observe(readEnd(e.portDir));
+  check(!reportCorrectable(ad, ap), "a device-end correctable total cut short omits the link's");
+  check(!reportUncorrectable(ad, ap), "an unreadable device-end fatal total omits the link's");
+
+  // An end that exposes no AER at all is not a failed read.
+  FakeSysfs fs2;
+  const std::string d2 = fs2.addDevice("0000:00:01.0", "0000:03:00.0");
+  fs2.aer(d2, 1, 0, 0);
+  const Endpoints e2 = resolveEndpoints(fs2.root, "0000:03:00.0");
+  AerTally bd, bp;
+  bd.observe(readEnd(e2.deviceDir));
+  bp.observe(readEnd(e2.portDir));
+  check(reportCorrectable(bd, bp), "a port with no AER files leaves the device end's total reportable");
+}
+
 // ── the verdict ─────────────────────────────────────────────────────────────
 
 void testJudge() {
@@ -413,6 +444,7 @@ int main() {
   testExpectedIsTheLowerEnd();
   testDowngradeNeedsConfirmation();
   testUnreadableSampleBreaksARun();
+  testAerUnreadableAtOneEndIsNotReported();
   testAerDeltasAndResets();
   testAerFromFakeSysfsOverTime();
   testJudge();

@@ -294,7 +294,7 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 		hostCase{
 			id: caseFaultMidWindow, name: "an uncorrected RAS count rises during the window",
 			setup:  healthy,
-			during: rasRiseAfter(4 * time.Second),
+			during: soakRASRiseAfter(4 * time.Second),
 			want:   []runner.Verdict{runner.VerdictFail}, marker: `^` + m + `_FAIL: `,
 			positive: []string{"ecc_errors"},
 		},
@@ -312,7 +312,7 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 }
 
 // rasRiseAfter raises the UMC block's uncorrected count d into the run.
-func rasRiseAfter(d time.Duration) func(*caseDirs, *os.Process) {
+func soakRASRiseAfter(d time.Duration) func(*caseDirs, *os.Process) {
 	return func(c *caseDirs, _ *os.Process) {
 		time.Sleep(d)
 		p := filepath.Join(c.dir, "sys", "bus", "pci", "devices", soakBus, "ras", "umc_err_count")

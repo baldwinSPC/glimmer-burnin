@@ -66,7 +66,7 @@ func pcieSysfs(devEdits pcieEnd) func(*testing.T, *caseDirs) {
 
 // rewriteAfter rewrites a file of the device's end d into the run: a counter
 // that moves while the link is under load.
-func rewriteAfter(d time.Duration, file, body string) func(*caseDirs, *os.Process) {
+func pcieRewriteAfter(d time.Duration, file, body string) func(*caseDirs, *os.Process) {
 	return func(c *caseDirs, _ *os.Process) {
 		time.Sleep(d)
 		_ = os.WriteFile(filepath.Join(c.dir, pcieDevRel, file), []byte(body), 0o600)
@@ -82,7 +82,7 @@ func init() {
 	linkKeys := []string{"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples"}
 	healthy := pcieSysfs(nil)
 	narrowed := pcieSysfs(pcieEnd{"current_link_width": "8\n"})
-	uncorrectedRise := rewriteAfter(2*time.Second, "aer_dev_nonfatal", "Undefined 2\nTOTAL_ERR_NONFATAL 2\n")
+	uncorrectedRise := pcieRewriteAfter(2*time.Second, "aer_dev_nonfatal", "Undefined 2\nTOTAL_ERR_NONFATAL 2\n")
 	failVerdict := []runner.Verdict{runner.VerdictFail}
 	registerHostRunner(hostRunner{
 		dir: "pcie-link-soak", kind: "pcie-link-soak", sources: []string{"pcie_link_soak.cu"},
