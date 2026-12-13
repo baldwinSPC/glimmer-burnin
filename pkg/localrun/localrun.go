@@ -225,6 +225,9 @@ type Hooks struct {
 	// failure, because the run is not over — and a consumer that treated one as
 	// a verdict would condemn hardware for a moment it was told to expect.
 	OnCheckpoint func(Checkpoint)
+	// OnWarning receives a check this dispatcher could not make before a
+	// test's container started, and why (#1134). Not a verdict: the test runs.
+	OnWarning func(test, message string)
 }
 
 // Checkpoint is a test's progress, published while it is still running.
@@ -255,6 +258,12 @@ type Checkpoint struct {
 func (h Hooks) checkpoint(c Checkpoint) {
 	if h.OnCheckpoint != nil {
 		h.OnCheckpoint(c)
+	}
+}
+
+func (h Hooks) warning(name, message string) {
+	if h.OnWarning != nil {
+		h.OnWarning(name, message)
 	}
 }
 

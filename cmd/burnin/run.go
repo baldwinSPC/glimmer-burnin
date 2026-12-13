@@ -671,6 +671,10 @@ func Hooks(w *os.File) localrun.Hooks {
 			open = ""
 			fmt.Fprintf(w, "%-8s %s\n", r.Phase, firstLineOf(r.Message))
 		},
+		OnWarning: func(test, message string) {
+			closeOpen()
+			warn("%s: %s", test, message)
+		},
 	}
 }
 

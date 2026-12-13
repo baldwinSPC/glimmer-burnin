@@ -43,6 +43,9 @@ type containerLauncher struct {
 	lost *InFlight
 	// settled is set once a step gives the test its verdict.
 	settled bool
+	// writeChecked is set once the test's scratch directories were checked
+	// against the runner's uid (#1134): once per test, not per attempt.
+	writeChecked bool
 
 	// The attempt Start ran, or Observe found lost, for Harvest.
 	ran ranAttempt
@@ -118,6 +121,21 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 		// Fetched before the attempt is in flight, so a resume's create
 		// window bounds only create and start (#1011).
 		spec = pl.Pull(ctx, spec)
+	}
+	if !l.writeChecked {
+		// After the pull, so the image config is there to read its USER;
+		// before the attempt is journalled, so a refusal starts nothing.
+		l.writeChecked = true
+		refusal, warnings := hostPathWriteCheck(ctx, rt, spec)
+		for _, w := range warnings {
+			h.warning(t.Name, w)
+		}
+		if refusal != "" {
+			res.Phase = api.RunError
+			res.Message = refusal
+			res.FinishedAt = now()
+			return engine.Held, errRefused
+		}
 	}
 	started := now()
 	if o.Journal != nil {

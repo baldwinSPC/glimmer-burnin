@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 )
 
 // The gpu source reads what the node can read about an accelerator without a
@@ -13,6 +15,13 @@ import (
 // process; until that reader is wired in, each NVIDIA device is recorded
 // unreadable with that reason rather than skipped, so its absence is visible
 // in every window's evidence. Vendor ECC/RAS sources add their own files.
+//
+// Which AMD display-class function is an accelerator is pkg/hostinfo's rule,
+// the one fingerprint-probe and host-health carry (#1090), not a test of its
+// own: beside an NVIDIA GPU the CPU's integrated GPU is skipped, so its power
+// and temperature never stand in for the accelerators' (#1133); on a node
+// without NVIDIA an APU is read; where neither is established the function is
+// unreadable, never folded in.
 func init() {
 	for _, f := range []Field{
 		{Name: "gpu.edgeTempC", Kind: Gauge, Help: "amdgpu hwmon temperature labelled edge"},
@@ -45,6 +54,7 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 		addrs = append(addrs, e.Name())
 	}
 	sort.Strings(addrs)
+	roles := hostinfo.AMDDisplayGPURoles(env.Sysfs())
 	found := false
 	for _, addr := range addrs {
 		dev := filepath.Join(root, addr)
@@ -54,6 +64,15 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 		}
 		switch readString(filepath.Join(dev, "vendor")) {
 		case "0x1002":
+			if role, ruled := roles[addr]; ruled && role != hostinfo.DisplayGPUAccelerator {
+				if role == hostinfo.DisplayGPUUndetermined {
+					found = true
+					for _, f := range gpuFields {
+						s.Unread(f, addr, role.String())
+					}
+				}
+				continue
+			}
 			found = true
 			amdgpuHwmon(dev, addr, s)
 		case "0x10de":

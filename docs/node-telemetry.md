@@ -93,6 +93,13 @@ name and ignores names it does not know.
 | `nvidiamem.eccCorrected`, `nvidiamem.eccUncorrected` | counter | device | one `nvidia-smi` query, volatile ECC totals | `nodeGpuEccCorrectedErrors`, `nodeGpuEccUncorrectedErrors` (Sum of increase) |
 | `nvidiamem.remapPending`, `nvidiamem.remapFailure` | gauge | device | `nvidia-smi` `remapped_rows.*` | `nodeGpuRemapPending`, `nodeGpuRemapFailure` (Max) |
 
+Which AMD display-class device is an accelerator for the `gpu` and `amdras`
+sources is `pkg/hostinfo`'s rule, the one fingerprint-probe and host-health
+apply: an `amdgpu` display GPU with no `ras/` directory beside an NVIDIA GPU is
+the CPU's integrated GPU and is not sampled, so `nodeGpu*` never reports it in
+place of the accelerators (#1133); on a node without NVIDIA it is the APU and is
+sampled; where neither is established its fields are unreadable.
+
 The fabric source's congestion, FEC and other optic fields, and the
 `nvidiamem` PCIe link fields, are series only.
 

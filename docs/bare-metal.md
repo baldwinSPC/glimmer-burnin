@@ -267,6 +267,15 @@ before any container starts:
   the runtime; any other device node is refused.
 - **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
   runtime. `never` is refused for an image not pinned by digest.
+- **Scratch directories.** A writable host mount that a `*_PATH` variable names
+  (`DISK_IO_PATH`, `DISK_SOAK_PATH`) is checked, before the test's container is
+  created, against the uid and gids the container will run as: the `--user` the
+  CLI passes, else the image's own `USER` from its config, plus
+  `supplementalGroups`. A directory that identity cannot write, such as a
+  `root:root 0755` one made with `sudo mkdir`, makes the test an Error that names
+  the uid and the `chown` or group that fixes it, and no container starts. Where
+  the identity or the directory's grant cannot be read (a `USER` given as a
+  name, a rootless runtime, a POSIX ACL), the CLI warns and the test runs (#1134).
 
 ---
 
