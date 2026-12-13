@@ -517,6 +517,12 @@ inline void emit(const Fold &f, const KernelLog &klog, double elapsedS, bool fin
 		std::printf("pulse_power_delta_w=%.1f\n", f.onW - f.offW);
 		std::printf("pulse_power_delta_min_device_w=%.1f\n", f.minDeviceDeltaW);
 	}
+	// The step in instantaneous power (the CUDA image's NVML field) is not
+	// read here: this image samples amdgpu's averaged power, which cannot
+	// resolve a millisecond phase. Declared unmeasurable, never the averaged
+	// figure, so a Required gate on it fails rather than passing a swing
+	// nobody saw.
+	std::printf("pulse_power_step_w=n/a\n");
 	if (f.haveClock) std::printf("pulse_min_clock_pct=%.1f\n", f.minClockPct);
 	if (f.window.haveOnset) std::printf("pulse_onset_lag_ms=%.3f\n", f.window.onsetLagMs);
 	if (f.window.haveWindow) {

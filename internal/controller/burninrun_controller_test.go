@@ -5424,6 +5424,39 @@ func TestAKillAfterTheRunnerSpokeRecordsBothAccounts(t *testing.T) {
 	if !strings.Contains(res.Message, "137") {
 		t.Errorf("the exit code was lost:\n  %s", res.Message)
 	}
+	// #1147: the kill leads, in the words `burnin run` uses.
+	if want := "killed by signal 9 (SIGKILL, exit 137); out of memory (OOMKilled)"; !strings.HasPrefix(res.Message, want) &&
+		!strings.Contains(res.Message, "["+want) {
+		t.Errorf("the message does not say the runner was killed, and by the OOM killer:\n  %s", res.Message)
+	}
+}
+
+// #1147: a SIGTERM says so by name, and says nothing about memory.
+func TestASIGTERMedRunnerSaysWhichSignal(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		smokeTest("smoke"),
+		profile("acceptance", nil, false, testRef("smoke")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	h.reconcile("run1")
+	h.reconcile("run1")
+
+	pod := h.pods("run1")["spark-a"]
+	h.startPod(pod)
+	h.finishPod(pod, 143, "", "Error")
+	h.reconcileUntilSettled("run1")
+
+	res := h.run("run1").Status.Results[0]
+	if res.Phase != burninv1alpha1.RunError {
+		t.Fatalf("phase = %q, want Error: %s", res.Phase, res.Message)
+	}
+	if !strings.Contains(res.Message, "killed by signal 15 (SIGTERM, exit 143)") {
+		t.Errorf("the message does not name the signal:\n  %s", res.Message)
+	}
+	if strings.Contains(res.Message, "OOM") || strings.Contains(res.Message, "out of memory") {
+		t.Errorf("a SIGTERM was described in terms of memory:\n  %s", res.Message)
+	}
 }
 
 // The mirror image, and the reason this is gated on the exit code rather than
@@ -5449,7 +5482,7 @@ func TestARunnerChosenErrorIsNotAnnotated(t *testing.T) {
 	if !strings.Contains(res.Message, "could not open the device") {
 		t.Fatalf("the runner's own explanation is missing:\n  %s", res.Message)
 	}
-	if strings.Contains(res.Message, "terminated abnormally") {
+	if strings.Contains(res.Message, "terminated abnormally") || strings.Contains(res.Message, "killed by signal") {
 		t.Errorf("a runner that chose exit 3 was described as terminating abnormally:\n  %s", res.Message)
 	}
 }

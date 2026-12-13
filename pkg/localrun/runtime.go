@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // ContainerRuntime runs one container to completion.
@@ -65,6 +66,10 @@ type Execution struct {
 	// HeartbeatLost says the container was stopped because its heartbeat stood
 	// still (see heartbeatWatch); Stderr then leads with the cause.
 	HeartbeatLost bool
+	// OOM is what the runtime said about an out-of-memory kill, read only for
+	// an exit of 137 (SIGKILL); OOMUnknown otherwise, and from any runtime that
+	// cannot say.
+	OOM runner.OOMState
 }
 
 // CLIRuntime drives docker, podman or nerdctl through os/exec.
@@ -288,6 +293,16 @@ func (r *CLIRuntime) RunStreaming(ctx context.Context, spec RunSpec, onOutput fu
 			r.Logf("%s", stopped)
 		}
 	}
+	if ctx.Err() == nil && cmd.Process != nil {
+		// The container is started without --rm so that its state can still be
+		// read here (#1147): a SIGKILL is an OOM kill or an outside kill, and
+		// only the runtime knows which. Then it is removed, as --rm would have.
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 128+runner.SIGKILL {
+			out.OOM = r.oomKilled(name)
+		}
+		r.remove(name)
+	}
 
 	switch {
 	case err == nil:
@@ -436,9 +451,9 @@ func (r *CLIRuntime) StopContainer(name string) (report string, confirmed bool) 
 // that established. confirmed is false when neither call could establish that
 // the container is no longer running.
 //
-// kill ends the load, and --rm removes the container once it exits. rm --force
-// covers what --rm never removes: a container whose client died between create
-// and start. docker's rm --force exits 0 for a container that is already gone.
+// kill ends the load, and rm --force removes the container, whether it is
+// still being killed or its client died between create and start. docker's rm
+// --force exits 0 for a container that is already gone.
 func (r *CLIRuntime) stop(name string) (report string, confirmed bool) {
 	// A fresh context: the run's own is done, and a command that inherited it
 	// would never start.
@@ -476,6 +491,36 @@ func failure(out []byte, err error) string {
 	return err.Error()
 }
 
+// oomKilled asks the runtime whether an exited container was OOM-killed: docker
+// and podman both report State.OOMKilled. Any failure to ask is OOMUnknown,
+// never "not killed".
+func (r *CLIRuntime) oomKilled(name string) runner.OOMState {
+	ctx, cancel := context.WithTimeout(context.Background(), StopTimeout)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, r.Binary, "inspect", "--format", "{{.State.OOMKilled}}", name).Output()
+	if err != nil {
+		return runner.OOMUnknown
+	}
+	switch strings.TrimSpace(withoutShimBanner(string(b))) {
+	case "true":
+		return runner.OOMKilled
+	case "false":
+		return runner.OOMNotKilled
+	}
+	return runner.OOMUnknown
+}
+
+// remove deletes a container that exited by itself, which --rm used to do. A
+// failure costs a stopped container, never a verdict, so it is only logged.
+func (r *CLIRuntime) remove(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), StopTimeout)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, r.Binary, "rm", name).CombinedOutput()
+	if err != nil && !noSuchContainer(b) && r.Logf != nil {
+		r.Logf("could not remove exited container %s: %s", name, failure(b, err))
+	}
+}
+
 // isExitError extracts an exit code from a command failure.
 func isExitError(err error, out *Execution) bool {
 	var ee *exec.ExitError
@@ -491,7 +536,8 @@ func isExitError(err error, out *Execution) bool {
 // Ordering is deterministic so a test can assert on it and a user can read a
 // logged command without hunting.
 func (r *CLIRuntime) args(spec RunSpec, name string) []string {
-	args := []string{"run", "--rm", "--name", name}
+	// No --rm: RunStreaming reads the exited container's state, then removes it.
+	args := []string{"run", "--name", name}
 	if r.RunID != "" {
 		args = append(args, "--label", LabelRunKey()+"="+r.RunID)
 	}

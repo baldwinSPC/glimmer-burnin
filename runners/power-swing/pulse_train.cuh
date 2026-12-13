@@ -61,8 +61,16 @@
 // NVML's board power is averaged by the driver over a window that is longer
 // than a millisecond-scale phase on most parts, so pulse_power_delta_w is a
 // lower bound on the step amplitude and shrinks toward zero as the period
-// shortens. The real edge — the rail's droop and the PSU's response — is only
-// visible to a PSU or BMC power log or a scope on the rail.
+// shortens: on a 20 ms period it read the same in both phases (delta 0). The
+// real edge — the rail's droop and the PSU's response — is only visible to a
+// PSU or BMC power log or a scope on the rail.
+//
+// So the step is also read from NVML's instantaneous power field
+// (NVML_FI_DEV_POWER_INSTANT) where the driver has it, at the same two sample
+// points, and pulse_power_step_w is the smallest single-device on-minus-off
+// step in those readings. Where any device's driver lacks the field it is n/a,
+// never the averaged figure: a profile gating it as Required then fails as
+// unmeasurable instead of passing a swing it could not see.
 
 #ifndef GLIMMER_BURNIN_PULSE_TRAIN_CUH
 #define GLIMMER_BURNIN_PULSE_TRAIN_CUH
@@ -239,6 +247,7 @@ struct Device {
   bool eccBaseKnown = false;
   unsigned long long eccBase = 0;
   Support powerSupport = kUnread;
+  Support instantSupport = kUnread; // NVML_FI_DEV_POWER_INSTANT
 
   // Run results. Written by the device's own thread under mu; read by the
   // main thread under mu for the periodic snapshot.
@@ -253,6 +262,10 @@ struct Device {
   long onPowerN = 0;
   double offPowerSumW = 0;
   long offPowerN = 0;
+  double onInstantSumW = 0;
+  long onInstantN = 0;
+  double offInstantSumW = 0;
+  long offInstantN = 0;
   double minClockPct = 0;
   bool haveClock = false;
   long powerCapDrops = 0;
@@ -289,6 +302,18 @@ struct Shared {
   KernelArgs args{};
 };
 
+// NVML_FI_DEV_POWER_INSTANT: the board's current power in milliwatts, not
+// the driver's ~1 s average that nvmlDeviceGetPowerUsage reports on recent
+// parts. A driver that does not know the id answers INVALID_ARGUMENT, which
+// readFields reports as unsupported.
+constexpr unsigned kFieldPowerInstant = 186;
+
+inline Support classifyRead(nvmlrt::Read r) {
+  if (r == nvmlrt::Read::Ok) return kRead;
+  if (r == nvmlrt::Read::Unsupported) return kNotSupported;
+  return kUnread;
+}
+
 inline std::string reasonNames(unsigned long long bits) {
   std::string out;
   if (bits & nvmlrt::kReasonHwSlowdown) out += "hwSlowdown";
@@ -310,6 +335,9 @@ inline bool sampleNvml(Device *d, const Shared &s, bool onPhase) {
     rcReasons = nvml.deviceGetCurrentClocksThrottleReasons(d->nv, &reasons);
   }
   if (nvml.deviceGetEnforcedPowerLimit != nullptr) rcLimit = nvml.deviceGetEnforcedPowerLimit(d->nv, &limit);
+  double instantMw = 0;
+  nvmlrt::Read instantRead = nvmlrt::Read::Unsupported;
+  if (d->instantSupport == kRead) nvml.readFields(d->nv, 1, &kFieldPowerInstant, &instantMw, &instantRead);
 
   std::lock_guard<std::mutex> lock(d->mu);
   for (nvmlrt::Return rc : {rcClock, rcPower, rcReasons, rcLimit}) {
@@ -329,6 +357,19 @@ inline bool sampleNvml(Device *d, const Shared &s, bool onPhase) {
     } else {
       d->offPowerSumW += mw / 1000.0;
       ++d->offPowerN;
+    }
+  }
+  if (d->instantSupport == kRead) {
+    if (instantRead != nvmlrt::Read::Ok) {
+      // A field that answered at idle and then stopped is not a reading of
+      // the step: the figure is omitted rather than built from some phases.
+      d->instantSupport = kUnread;
+    } else if (onPhase) {
+      d->onInstantSumW += instantMw / 1000.0;
+      ++d->onInstantN;
+    } else {
+      d->offInstantSumW += instantMw / 1000.0;
+      ++d->offInstantN;
     }
   }
   if (onPhase && rcClock == nvmlrt::kSuccess && d->ratedKnown) {
@@ -509,6 +550,10 @@ struct Fold {
   // Power: kRead with figures, kNotSupported for n/a, kUnread to omit.
   Support power = kUnread;
   double onW = 0, offW = 0, deltaW = 0, minDeviceDeltaW = 0;
+  // The step in instantaneous power: kRead with minDeviceStepW, kNotSupported
+  // for n/a (some device has no instantaneous field), kUnread to omit.
+  Support step = kUnread;
+  double minDeviceStepW = 0;
   bool haveClock = false;
   double minClockPct = 0;
   Support capSupport = kUnread;
@@ -538,10 +583,10 @@ inline Fold foldDevices(std::deque<Device> &devs, const Shared &s, const XidStat
   long double lagSum = 0;
   long lagN = 0;
   long long lastEnd = 0;
-  std::vector<Support> pw, cap, rs, ecc;
+  std::vector<Support> pw, cap, rs, ecc, inst;
   std::vector<StepTrain> trains;
-  bool powerComplete = true;
-  bool first = true;
+  bool powerComplete = true, stepComplete = true;
+  bool first = true, firstStep = true;
   for (Device &d : devs) {
     std::lock_guard<std::mutex> lock(d.mu);
     minSteps = minSteps < 0 ? d.steps : std::min(minSteps, d.steps);
@@ -597,6 +642,14 @@ inline Fold foldDevices(std::deque<Device> &devs, const Shared &s, const XidStat
     } else {
       powerComplete = false;
     }
+    inst.push_back(d.instantSupport);
+    if (d.instantSupport == kRead && d.onInstantN > 0 && d.offInstantN > 0) {
+      const double step = d.onInstantSumW / d.onInstantN - d.offInstantSumW / d.offInstantN;
+      f.minDeviceStepW = firstStep ? step : std::min(f.minDeviceStepW, step);
+      firstStep = false;
+    } else {
+      stepComplete = false;
+    }
   }
   f.obs.steps = minSteps < 0 ? 0 : minSteps;
   if (lagN > 0) {
@@ -610,6 +663,11 @@ inline Fold foldDevices(std::deque<Device> &devs, const Shared &s, const XidStat
   f.power = fold3(pw);
   if (f.power == kRead && !powerComplete) f.power = kUnread;
   f.deltaW = f.onW - f.offW;
+  // Any device without the field makes the node's step n/a, not a figure over
+  // the devices that have it: an unmeasured device is not a stepping one.
+  f.step = fold3(inst);
+  if (f.step == kUnread && std::find(inst.begin(), inst.end(), kNotSupported) != inst.end()) f.step = kNotSupported;
+  if (f.step == kRead && !stepComplete) f.step = kUnread;
   f.capSupport = fold3(cap);
   f.reasonsSupport = fold3(rs);
   f.ecc = fold3(ecc);
@@ -636,6 +694,11 @@ inline void emit(const Fold &f, const XidState &xid, double elapsedS) {
     std::printf("pulse_power_delta_min_device_w=%.1f\n", f.minDeviceDeltaW);
   } else if (f.power == kNotSupported) {
     std::printf("pulse_power_delta_w=n/a\n");
+  }
+  if (f.step == kRead) {
+    std::printf("pulse_power_step_w=%.1f\n", f.minDeviceStepW);
+  } else if (f.step == kNotSupported) {
+    std::printf("pulse_power_step_w=n/a\n");
   }
   if (f.haveClock) std::printf("pulse_min_clock_pct=%.1f\n", f.minClockPct);
   if (f.window.haveOnset) std::printf("pulse_onset_lag_ms=%.3f\n", f.window.onsetLagMs);
@@ -723,6 +786,12 @@ inline std::string setupDevice(Device *d, const nvmlrt::Library &nvml, bool *mig
   // Idle baselines.
   unsigned mw = 0;
   d->powerSupport = nvml.deviceGetPowerUsage != nullptr ? classify(nvml.deviceGetPowerUsage(d->nv, &mw)) : kUnread;
+  {
+    double instantMw = 0;
+    nvmlrt::Read r = nvmlrt::Read::Unsupported;
+    nvml.readFields(d->nv, 1, &kFieldPowerInstant, &instantMw, &r);
+    d->instantSupport = classifyRead(r);
+  }
   if (nvml.deviceGetEnforcedPowerLimit != nullptr) {
     d->limitSupport = classify(nvml.deviceGetEnforcedPowerLimit(d->nv, &d->baseLimitMw));
     d->minLimitMw = d->baseLimitMw;

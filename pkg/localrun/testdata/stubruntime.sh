@@ -14,6 +14,10 @@
 #   STUB_SECURITY_OPTIONS what `info --format {{.SecurityOptions}}` prints
 #   STUB_HEARTBEAT    "once" prints heartbeat_seq=1 and then never again (a
 #                     hung runner); "tick" prints an advancing one every tick
+#   STUB_STDERR       a line the runner writes to stderr as it starts
+#   STUB_EXIT         the code a container exits with after STUB_TICKS (0)
+#   STUB_OOM_KILLED   what `inspect --format {{.State.OOMKilled}}` prints;
+#                     unset makes inspect fail
 state=${STUB_STATE:?}
 printf '%s\n' "$*" >>"$state/argv"
 
@@ -34,6 +38,7 @@ run)
 	# and drops it, so the client stays attached and the container runs on.
 	trap '' TERM INT
 	n=0
+	if [ -n "${STUB_STDERR:-}" ]; then echo "$STUB_STDERR" >&2; fi
 	if [ "${STUB_HEARTBEAT:-}" = once ]; then echo heartbeat_seq=1; fi
 	while [ -f "$state/running.$name" ]; do
 		if [ "${STUB_HEARTBEAT:-}" = tick ]; then echo "heartbeat_seq=$n"; fi
@@ -42,7 +47,7 @@ run)
 			echo tflops=101
 			# A soak's implicit floor reads the window the runner says it ran.
 			if [ -n "$window" ]; then echo "elapsedS=$window"; fi
-			exit 0
+			exit "${STUB_EXIT:-0}"
 		fi
 		n=$((n + 1))
 		sleep 0.05 >/dev/null 2>&1
@@ -64,6 +69,14 @@ kill | rm)
 	# docker's rm --force exits 0 for a container that is already gone.
 	if [ "$1" = rm ]; then exit 0; fi
 	exit 1
+	;;
+inspect)
+	if [ -z "${STUB_OOM_KILLED+set}" ]; then
+		echo "Error: inspect not supported" >&2
+		exit 1
+	fi
+	echo "$STUB_OOM_KILLED"
+	exit 0
 	;;
 image)
 	if [ "${STUB_IMAGE_ABSENT:-}" = 1 ]; then exit 1; fi

@@ -3,12 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -181,5 +183,45 @@ func TestGeneratedHostHealthCanReadTheKernelLog(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// #1148: --no-host-ecc is the explicit way for a non-ECC site to drop the
+// memory-stress DIMM ECC gate, which otherwise fails closed on a host with no
+// EDAC driver. It drops that gate alone, and the profile says it did.
+func TestNoHostECCDropsOnlyTheECCGateAndSaysSo(t *testing.T) {
+	gates := func(out []byte) (metrics []string, ann string) {
+		t.Helper()
+		var p burninv1alpha1.BurnInProfile
+		if err := yaml.UnmarshalStrict(out[strings.Index(string(out), "apiVersion"):], &p); err != nil {
+			t.Fatal(err)
+		}
+		for _, pt := range p.Spec.Tests {
+			if pt.Inline.Kind == contract.KindMemoryStress {
+				for _, th := range pt.Inline.Thresholds {
+					metrics = append(metrics, th.Metric)
+				}
+			}
+		}
+		return metrics, p.Annotations[annHostECC()]
+	}
+	def, err := generateProfiles("rtx-pro-6000", "extended", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt, err := generateProfilesWith("rtx-pro-6000", "extended", 0, genOptions{noHostECC: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withECC, defAnn := gates(def)
+	without, optAnn := gates(opt)
+	if !slices.Contains(withECC, verdict.HostECCMetric) || defAnn != "" {
+		t.Errorf("default: gates %v, annotation %q; want %s gated and no annotation", withECC, defAnn, verdict.HostECCMetric)
+	}
+	if slices.Contains(without, verdict.HostECCMetric) || len(without) != len(withECC)-1 {
+		t.Errorf("--no-host-ecc: gates %v; want exactly %v minus %s", without, withECC, verdict.HostECCMetric)
+	}
+	if !strings.Contains(optAnn, "not judged") {
+		t.Errorf("--no-host-ecc: annotation %q; want it to say host ECC is not judged", optAnn)
 	}
 }

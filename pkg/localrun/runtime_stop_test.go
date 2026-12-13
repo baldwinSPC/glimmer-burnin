@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 // stubRuntime is a CLIRuntime driving testdata/stubruntime.sh, whose containers
@@ -109,12 +111,13 @@ func (s *stubRuntime) waitStarted(t *testing.T) {
 	t.Fatalf("the container never started; calls: %q", s.calls(t))
 }
 
-// stopCalls is every kill and rm the runtime received.
+// stopCalls is every kill and rm --force the runtime received. A plain rm is
+// the removal of a container that already exited, which --rm used to do.
 func (s *stubRuntime) stopCalls(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	for _, c := range s.calls(t) {
-		if strings.HasPrefix(c, "kill ") || strings.HasPrefix(c, "rm ") {
+		if strings.HasPrefix(c, "kill ") || strings.HasPrefix(c, "rm --force ") {
 			out = append(out, c)
 		}
 	}
@@ -244,7 +247,7 @@ func TestAStopThatCannotBeConfirmedSaysSo(t *testing.T) {
 // and with the run's label when the runtime has one.
 func TestEveryContainerIsNamedAndLabelledWithItsRun(t *testing.T) {
 	labelled := strings.Join((&CLIRuntime{Binary: "docker", RunID: "abc"}).args(RunSpec{Image: "i:1"}, "burnin-x"), " ")
-	if !strings.HasPrefix(labelled, "run --rm --name burnin-x --label "+LabelRunKey()+"=abc ") {
+	if !strings.HasPrefix(labelled, "run --name burnin-x --label "+LabelRunKey()+"=abc ") {
 		t.Errorf("args = %s, want the name and the run label", labelled)
 	}
 	plain := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{Image: "i:1"}, "burnin-x"), " ")
@@ -303,9 +306,10 @@ func TestPullFetchesBeforeTheRunAndTheRunNeverPulls(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := s.calls(t)
-	if len(calls) != 3 || !strings.HasPrefix(calls[0], "image inspect ") || calls[1] != "pull example.invalid/x" ||
-		!strings.HasPrefix(calls[2], "run --rm --name ") || !strings.Contains(calls[2], " --pull never ") {
-		t.Errorf("calls %q; want inspect, pull, then a run with --pull never", calls)
+	if len(calls) != 4 || !strings.HasPrefix(calls[0], "image inspect ") || calls[1] != "pull example.invalid/x" ||
+		!strings.HasPrefix(calls[2], "run --name ") || !strings.Contains(calls[2], " --pull never ") ||
+		!strings.HasPrefix(calls[3], "rm burnin-") {
+		t.Errorf("calls %q; want inspect, pull, a run with --pull never, then the exited container's removal", calls)
 	}
 }
 
@@ -315,5 +319,81 @@ func TestPullSkipsAnImageAlreadyPresent(t *testing.T) {
 	spec := s.rt.Pull(context.Background(), RunSpec{Image: "example.invalid/x"})
 	if calls := s.calls(t); !spec.pulled || len(calls) != 1 || !strings.HasPrefix(calls[0], "image inspect ") {
 		t.Errorf("pulled=%v calls %q; want only the inspect", spec.pulled, calls)
+	}
+}
+
+// #1147: a container SIGKILLed from outside exits 137, and only the runtime
+// knows whether that was the OOM killer. The container is therefore not
+// started with --rm: its state is read once it exits, and then it is removed.
+func TestASIGKILLedContainerIsInspectedForOOMThenRemoved(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		oom  string // "" leaves inspect failing
+		want runner.OOMState
+	}{
+		{"OOM-killed", "true", runner.OOMKilled},
+		{"killed from outside", "false", runner.OOMNotKilled},
+		{"inspect fails", "", runner.OOMUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStubRuntime(t, 0, false)
+			if c.oom != "" {
+				t.Setenv("STUB_OOM_KILLED", c.oom)
+			}
+			t.Setenv("STUB_STDERR", "disk-io: header")
+			done := make(chan Execution, 1)
+			go func() {
+				out, err := s.rt.Run(context.Background(), RunSpec{Image: "stub:1", Timeout: time.Minute})
+				if err != nil {
+					t.Errorf("Run: %v", err)
+				}
+				done <- out
+			}()
+			s.waitStarted(t)
+			name := s.started(t)
+			// Someone else kills it, as `docker kill -s KILL` does.
+			if err := os.Remove(filepath.Join(s.state, "running."+name)); err != nil {
+				t.Fatal(err)
+			}
+			var out Execution
+			select {
+			case out = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return after the container was killed")
+			}
+			if out.ExitCode != 137 || out.OOM != c.want {
+				t.Errorf("ExitCode=%d OOM=%v, want 137 and %v", out.ExitCode, out.OOM, c.want)
+			}
+			calls := s.calls(t)
+			if n := len(calls); n < 2 || calls[n-2] != "inspect --format {{.State.OOMKilled}} "+name || calls[n-1] != "rm "+name {
+				t.Errorf("calls %q; want the exited container inspected, then removed", calls)
+			}
+			if got := s.stopCalls(t); len(got) != 0 {
+				t.Errorf("a container that had already exited was stopped: %q", got)
+			}
+		})
+	}
+}
+
+// Only a SIGKILL can be an OOM kill, so any other exit is not inspected; the
+// container is still removed.
+func TestOnlyASIGKILLIsInspected(t *testing.T) {
+	s := newStubRuntime(t, 2, false)
+	t.Setenv("STUB_EXIT", "143")
+	t.Setenv("STUB_OOM_KILLED", "true")
+	out, err := s.rt.Run(context.Background(), RunSpec{Image: "stub:1", Timeout: time.Minute})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out.ExitCode != 143 || out.OOM != runner.OOMUnknown {
+		t.Errorf("ExitCode=%d OOM=%v, want 143 and no inspection", out.ExitCode, out.OOM)
+	}
+	for _, c := range s.calls(t) {
+		if strings.HasPrefix(c, "inspect ") {
+			t.Errorf("a SIGTERM exit was inspected: %q", c)
+		}
+	}
+	if calls := s.calls(t); !strings.HasPrefix(calls[len(calls)-1], "rm burnin-") {
+		t.Errorf("calls %q; want the exited container removed", calls)
 	}
 }
