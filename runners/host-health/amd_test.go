@@ -372,3 +372,41 @@ func TestAnAMDAcceleratorBesideAnIntegratedGPUStillCounts(t *testing.T) {
 		t.Fatalf("sample = %+v, state %v", s, amdState(s))
 	}
 }
+
+// The rule fingerprint-probe counts accelerators by (zz_runnerlib.go), applied
+// to host-health's AMD sample: an amdgpu display GPU with no RAS block, of
+// class 0x0300 or 0x0380, is set aside beside NVIDIA GPUs and is the
+// accelerator on a node positively without them (an APU such as gfx1151).
+// ras_enable stays this runner's own condition for counting it, because it
+// decides whether the missing ras/ can be declared `n/a`.
+func TestTheDisplayGPURuleMatchesFingerprintProbe(t *testing.T) {
+	rows := []struct {
+		name                string
+		class               string
+		ras                 map[string]string
+		onBus, absent       bool
+		wantCards, wantIGPU int
+	}{
+		{"iGPU VGA class beside NVIDIA", "0x030000", nil, true, false, 0, 1},
+		{"iGPU other-display class beside NVIDIA", "0x038000", nil, true, false, 0, 1},
+		{"Strix Halo APU, VGA class, no NVIDIA", "0x030000", nil, false, true, 1, 0},
+		{"Strix Halo APU, other-display class, no NVIDIA", "0x038000", nil, false, true, 1, 0},
+		{"APU, NVIDIA not ruled out", "0x030000", nil, false, false, 0, 1},
+		{"display-class Instinct with RAS beside NVIDIA", "0x038000", clean("0", "0"), true, false, 1, 0},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			root := amdFixture(t, []amdCard{{name: "card0", driver: "amdgpu", class: r.class, ras: r.ras}})
+			mustWrite(t, filepath.Join(root, "module", "amdgpu", "parameters", rasEnableParam), "-1\n")
+			s := promoteAPUs(probeAMD(root), root, r.onBus, r.absent)
+			if s.cards != r.wantCards || s.integrated != r.wantIGPU {
+				t.Errorf("cards %d, integrated %d; want %d, %d", s.cards, s.integrated, r.wantCards, r.wantIGPU)
+			}
+			shape := amdDisplayGPUShape(r.class, amdDriver, r.ras != nil)
+			counts := !shape || amdDisplayGPURoleOn(r.onBus, r.absent) == displayGPUAccelerator
+			if counts != (s.cards == 1) {
+				t.Errorf("the stamped rule says counts=%v and host-health counted %d", counts, s.cards)
+			}
+		})
+	}
+}

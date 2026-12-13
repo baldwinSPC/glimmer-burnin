@@ -108,8 +108,14 @@ func rasEnabledByDriver(sysfsRoot string) bool {
 // and the row-remap gates now get the declaration, with a reason, instead of
 // being omitted. Beside NVIDIA hardware, or with RAS disabled, nothing changes:
 // the device stays set aside and the counters stay omitted.
-func promoteAPUs(s amdSample, sysfsRoot string, nvidiaAbsent bool) amdSample {
-	if !nvidiaAbsent || s.displayNoRAS == 0 || !rasEnabledByDriver(sysfsRoot) {
+//
+// Whether the device is the accelerator is the stamped amdDisplayGPURoleOn,
+// the rule fingerprint-probe counts by. ras_enable is this runner's own extra
+// condition, and it is about the counters, not the count: with RAS switched off
+// a missing ras/ cannot be declared `n/a`, so the device stays out and the
+// counters stay omitted, which fails closed.
+func promoteAPUs(s amdSample, sysfsRoot string, nvidiaOnBus, nvidiaAbsent bool) amdSample {
+	if amdDisplayGPURoleOn(nvidiaOnBus, nvidiaAbsent) != displayGPUAccelerator || s.displayNoRAS == 0 || !rasEnabledByDriver(sysfsRoot) {
 		return s
 	}
 	s.cards += s.displayNoRAS

@@ -23,4 +23,10 @@ func freeBytes(string) (uint64, error) {
 	return 0, errNotLinux
 }
 
-var errNotLinux = fmt.Errorf("free space is only read on linux")
+// identifyFS is the same kind of stub: the runner skips off Linux before a
+// target is identified.
+func identifyFS(string) (fsIdentity, error) {
+	return fsIdentity{}, errNotLinux
+}
+
+var errNotLinux = fmt.Errorf("a target's filesystem is only read on linux")

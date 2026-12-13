@@ -119,3 +119,69 @@ func TestSanitizeRefusesAnExistingOutput(t *testing.T) {
 		t.Error("wrote into an existing directory")
 	}
 }
+
+// A real 4-GPU result: per-device.json's values keys, the journal's Metrics
+// keys and long metric names in raw stdout must survive, the kernel command
+// line's root=UUID= must pass the residual scan as a pseudonym, and the one
+// real mask must be reported, on stdout and in SANITIZED.json.
+func TestSanitizeAMultiDeviceResultAndReportEveryMask(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"run.json": `{"node":"gpu-node-7","phase":"Passed"}` + "\n",
+		"envelopes/001-RunPhaseChanged.json": `{"run":{"namespace":"local","name":"gpu-node-7"},` +
+			`"fingerprint":{"gpu-node-7":"kernel=6.8.0 cmdline=BOOT_IMAGE=/vmlinuz root=UUID=1bfefdfb-34c9-46c7-854f-399d0a1dea04 ro"},` +
+			`"results":[{"name":"sustained-clock","metrics":{"sustainedClockPct":"93.75"}}]}` + "\n",
+		"journal.json": `{"settled":[{"Metrics":{"deviceToDeviceBandwidthMaxGBs":"730.75","hostToDeviceBandwidthMaxGBs":"43.14"}}]}` + "\n",
+		"artifacts/sustained-clock/attempt-1/per-device.json": `[{"index":0,"values":{"mem_app_clock_default_pct":100,"sm_app_clock_default_pct":100}},` +
+			`{"index":1,"values":{"mem_app_clock_default_pct":100,"sm_app_clock_default_pct":100}}]` + "\n",
+		"raw/sustained-clock/attempt-1.stdout": "mem_app_clock_default_pct=100\nsm_app_clock_default_pct=100\n" +
+			"note Zx9Qm2Lk8Pw3Rt7Yv1Bn6Hc4Jd0Fs5Ge\nCLOCKPROBE_PASS\n",
+		// A file named after the node: its redaction record must not name it.
+		"raw/gpu-node-7/node.log": "ok\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sealDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "shareable")
+	_, reds, err := sanitizeDirReport(dir, out, nil, nil)
+	if err != nil {
+		t.Fatalf("sanitizeDirReport: %v", err)
+	}
+	tree := readTree(t, out)
+	for _, keep := range []string{"mem_app_clock_default_pct=100", `"mem_app_clock_default_pct": 100`,
+		`"deviceToDeviceBandwidthMaxGBs": "730.75"`, "root=UUID=uuid-"} {
+		if !strings.Contains(tree, keep) {
+			t.Errorf("sanitised output lost %s:\n%s", keep, tree)
+		}
+	}
+	for _, leak := range []string{"gpu-node-7", "1bfefdfb", "Zx9Qm2Lk8Pw3"} {
+		if strings.Contains(tree, leak) {
+			t.Errorf("sanitised output contains %q:\n%s", leak, tree)
+		}
+	}
+
+	var b strings.Builder
+	printRedactions(&b, reds)
+	if !strings.Contains(b.String(), "masked secret: raw/sustained-clock/attempt-1.stdout line 3 (32 bytes)") {
+		t.Errorf("the mask was not reported:\n%s", b.String())
+	}
+	if strings.Count(b.String(), "masked ") != 1 {
+		t.Errorf("want exactly one mask reported:\n%s", b.String())
+	}
+	marker, err := os.ReadFile(filepath.Join(out, sanitizedMarker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(marker), `"redactions"`) || !strings.Contains(string(marker), `"line": 3`) {
+		t.Errorf("SANITIZED.json does not record the redactions:\n%s", marker)
+	}
+}

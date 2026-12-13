@@ -40,6 +40,11 @@ var openSoakFile = func(path string, flags int, perm os.FileMode) (*os.File, err
 	return os.OpenFile(path, flags|oDirect, perm)
 }
 
+// soakNow is the clock the soak loop reads for its deadline checks and its
+// timings. Tests substitute a fake one so a pass count does not depend on how
+// fast the machine is; production never reassigns it.
+var soakNow = time.Now
+
 // fillPattern writes the block's expected contents for one pass. Every 8-byte
 // word depends on the pass, the block and the word, so a block the device
 // failed to write (stale data from the previous pass), a block written to the
@@ -78,8 +83,8 @@ type soakResult struct {
 // runs between a pass's write and its read-back — the tests' way of being a
 // device that corrupts what it stored.
 func soak(path string, total uint64, block int, deadline time.Time, afterWrite func(pass int)) (res soakResult) {
-	start := time.Now()
-	defer func() { res.elapsed = time.Since(start) }()
+	start := soakNow()
+	defer func() { res.elapsed = soakNow().Sub(start) }()
 
 	wbuf, want, rbuf := alignedBuf(block), make([]byte, block), alignedBuf(block)
 	blocks := int(total / uint64(block))
@@ -102,10 +107,10 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 			res.created = true
 		}
 
-		wStart := time.Now()
+		wStart := soakNow()
 		cut := false
 		for b := 0; b < blocks; b++ {
-			if time.Now().After(deadline) {
+			if soakNow().After(deadline) {
 				cut = true
 				break
 			}
@@ -126,7 +131,7 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 				return res
 			}
 		}
-		wElapsed := time.Since(wStart)
+		wElapsed := soakNow().Sub(wStart)
 		_ = f.Close() // synced above; the read-back below is what judges the data
 		if cut {
 			return res
@@ -140,9 +145,9 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 			res.err, res.openFailed = fmt.Errorf("opening for read: %w", err), true
 			return res
 		}
-		rStart := time.Now()
+		rStart := soakNow()
 		for b := 0; b < blocks; b++ {
-			if time.Now().After(deadline) {
+			if soakNow().After(deadline) {
 				cut = true
 				break
 			}
@@ -162,7 +167,7 @@ func soak(path string, total uint64, block int, deadline time.Time, afterWrite f
 				res.verifyErrors++
 			}
 		}
-		rElapsed := time.Since(rStart)
+		rElapsed := soakNow().Sub(rStart)
 		_ = r.Close() // read side
 		if cut {
 			return res

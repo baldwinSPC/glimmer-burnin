@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,6 +45,10 @@ USAGE
   It fails closed. Every output file is re-scanned, and on any finding no
   output is written at all.
 
+  Every replacement is reported: a count per category, and each mask by file,
+  field or line and length, so a mask over something that was not a secret is
+  seen rather than shipped. SANITIZED.json records the same list.
+
 FLAGS
   --results-dir  the sealed directory to sanitise
   --out          where to write the copy (must not exist)
@@ -72,37 +77,86 @@ func runSanitize(args []string) error {
 		fs.Usage()
 		return exitWith(exitError, fmt.Errorf("both --results-dir and --out are required"))
 	}
-	n, err := sanitizeDir(in, out, hosts, users)
+	n, reds, err := sanitizeDirReport(in, out, hosts, users)
 	if err != nil {
 		return exitWith(exitError, err)
 	}
 	fmt.Printf("sanitised %s -> %s (%d files); check it with: burnin verify %s\n", in, out, n, out)
+	printRedactions(os.Stdout, reds)
 	return nil
 }
 
+// printRedactions reports every replacement: pseudonyms and addresses as a
+// count per category, masks one per line with where they were, because a mask
+// is the replacement that can hide a false positive.
+func printRedactions(w io.Writer, reds []sanitize.Redaction) {
+	if len(reds) == 0 {
+		fmt.Fprintln(w, "replaced nothing")
+		return
+	}
+	counts := map[sanitize.Category]int{}
+	var masks []sanitize.Redaction
+	for _, r := range reds {
+		counts[r.Category]++
+		if r.Category == sanitize.CatSecret || r.Category == sanitize.CatEnvDump {
+			masks = append(masks, r)
+		}
+	}
+	cats := make([]string, 0, len(counts))
+	for c := range counts {
+		cats = append(cats, string(c))
+	}
+	sort.Strings(cats)
+	fmt.Fprintf(w, "replaced %d value(s):\n", len(reds))
+	for _, c := range cats {
+		fmt.Fprintf(w, "  %-24s %d\n", c, counts[sanitize.Category(c)])
+	}
+	for _, r := range masks {
+		fmt.Fprintf(w, "  masked %s: %s (%d bytes)\n", r.Category, describeWhere(r), r.Length)
+	}
+}
+
+func describeWhere(r sanitize.Redaction) string {
+	where := r.File
+	if r.Field != "" {
+		where += " " + r.Field
+	}
+	if r.Line > 0 {
+		where += fmt.Sprintf(" line %d", r.Line)
+	}
+	return where
+}
+
 func sanitizeDir(in, out string, hosts, users []string) (int, error) {
+	n, _, err := sanitizeDirReport(in, out, hosts, users)
+	return n, err
+}
+
+// sanitizeDirReport is sanitizeDir that also returns every replacement made,
+// which SANITIZED.json records as well.
+func sanitizeDirReport(in, out string, hosts, users []string) (int, []sanitize.Redaction, error) {
 	if isSanitized(in) {
-		return 0, fmt.Errorf("%s is already sanitised; a sanitised result is terminal", in)
+		return 0, nil, fmt.Errorf("%s is already sanitised; a sanitised result is terminal", in)
 	}
 	problems, err := verifyDir(in)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if len(problems) > 0 {
-		return 0, fmt.Errorf("%s is not sealed and unchanged, so there is no knowing what is being shared: %s",
+		return 0, nil, fmt.Errorf("%s is not sealed and unchanged, so there is no knowing what is being shared: %s",
 			in, strings.Join(problems, "; "))
 	}
 	if _, err := os.Lstat(out); err == nil {
-		return 0, fmt.Errorf("%s already exists; refusing to write into it", out)
+		return 0, nil, fmt.Errorf("%s already exists; refusing to write into it", out)
 	}
 
 	files, err := listRegular(in)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	s, err := sanitize.New(sanitize.Options{Users: users})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for _, h := range append(inventory(in, files), hosts...) {
 		s.AddHost(h)
@@ -117,14 +171,15 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 	for _, rel := range files {
 		data, err := os.ReadFile(filepath.Join(in, filepath.FromSlash(rel)))
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		nrel, err := s.Path(rel)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
+		s.SetFile(nrel)
 		if prev, dup := seen[nrel]; dup {
-			return 0, fmt.Errorf("%s and %s would both be written as %s", prev, rel, nrel)
+			return 0, nil, fmt.Errorf("%s and %s would both be written as %s", prev, rel, nrel)
 		}
 		seen[nrel] = rel
 
@@ -133,23 +188,23 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 		switch {
 		case strings.HasSuffix(rel, ".json"):
 			if clean, err = s.JSON(data); err != nil {
-				return 0, fmt.Errorf("%s: %w", rel, err)
+				return 0, nil, fmt.Errorf("%s: %w", rel, err)
 			}
 			if findings, err = s.ResidualJSON(clean); err != nil {
-				return 0, fmt.Errorf("%s: %w", rel, err)
+				return 0, nil, fmt.Errorf("%s: %w", rel, err)
 			}
 		case utf8.Valid(data):
 			text, err := s.Text(string(data))
 			if err != nil {
-				return 0, fmt.Errorf("%s: %w", rel, err)
+				return 0, nil, fmt.Errorf("%s: %w", rel, err)
 			}
 			clean = []byte(text)
 			findings = s.Residual(text)
 		default:
-			return 0, fmt.Errorf("%s is not text, and a binary file cannot be scanned; nothing was written", rel)
+			return 0, nil, fmt.Errorf("%s is not text, and a binary file cannot be scanned; nothing was written", rel)
 		}
 		if len(findings) > 0 {
-			return 0, fmt.Errorf("the residual scan still finds identifying values in %s after sanitising (%s); "+
+			return 0, nil, fmt.Errorf("the residual scan still finds identifying values in %s after sanitising (%s); "+
 				"nothing was written", nrel, strings.Join(findings, ", "))
 		}
 		outs = append(outs, outFile{nrel, clean})
@@ -157,11 +212,11 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 
 	staging := out + ".sanitize-staging"
 	if err := os.RemoveAll(staging); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	fail := func(err error) (int, error) {
+	fail := func(err error) (int, []sanitize.Redaction, error) {
 		_ = os.RemoveAll(staging) // best-effort cleanup; the error being returned is the real one
-		return 0, err
+		return 0, nil, err
 	}
 	for _, f := range outs {
 		p := filepath.Join(staging, filepath.FromSlash(f.rel))
@@ -179,6 +234,7 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 	marker := map[string]any{
 		"sanitized":  true,
 		"replaced":   counts,
+		"redactions": s.Redactions(),
 		"producer":   cliProducer(),
 		"terminal":   "machine identity in this directory is pseudonymous; it cannot be compared against another result",
 		"unlinkable": "pseudonyms were made under a salt that was never written down, so no other output shares them",
@@ -192,7 +248,7 @@ func sanitizeDir(in, out string, hosts, users []string) (int, error) {
 	if err := os.Rename(staging, out); err != nil {
 		return fail(err)
 	}
-	return len(outs), nil
+	return len(outs), s.Redactions(), nil
 }
 
 // inventory collects the names a result already records: node names in run

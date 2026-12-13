@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 849 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 866 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -887,6 +887,14 @@ SMBIOS baseboard manufacturer. A label; omitted when unreadable
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `bufferMib`
+
+the per-buffer size, in MiB, memory-bw-rocm was configured to copy; a configured input, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
 ### `builtCudaArch`
 
 the nvcc arch target this runner IMAGE was compiled for ("sm_121a"), printed by the runner so a stored result names the image that produced it. A property of the image that was pinned rather than of the part it landed on, and the runner already reports a mismatch itself as an Error naming the fix
@@ -894,6 +902,14 @@ the nvcc arch target this runner IMAGE was compiled for ("sm_121a"), printed by 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep)
+
+### `builtGfxTargets`
+
+the gfx targets this ROCm runner IMAGE was compiled for ("gfx90a gfx942"), the ROCm analog of builtCudaArch; a property of the image, not of the part it landed on
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [compute-smoke-rocm](runners.md#compute-smoke-rocm), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
 
 ### `busBandwidthGBs`
 
@@ -1126,6 +1142,14 @@ the hottest coolant supply temperature any CoolantConnector reported in the redf
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `copyPasses`
+
+how many copy passes memory-bw-rocm was configured to time per direction; a configured input, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
 
 ### `cpuBenchIsa`
 
@@ -3048,6 +3072,14 @@ count of stress iterations the runner completed; a soak that completes far fewer
 
 Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `k`
+
+the K dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x)
+
 ### `kernelDutyPct`
 
 GEMM kernel time as a percentage of the timed loop's wall time. Low means the figure achievedTflops reports was earned in a minority of the window and says little about sustained load
@@ -3403,6 +3435,14 @@ total CUDA threads the load was launched with, derived from the part's SM count;
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm)
+
+### `m`
+
+the M dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x)
 
 ### `managedMemoryBandwidthGBs`
 
@@ -3773,6 +3813,14 @@ count of computed values that did not match the reference — a wrong answer fro
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
 Emitted by: [cpu-soak](runners.md#cpu-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-stress](runners.md#memory-stress), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `n`
+
+the N dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [hpl-mxp](runners.md#hpl-mxp), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress)
 
 ### `ncclTransport`
 
@@ -4675,6 +4723,14 @@ NUMA nodes with at least one CPU the pod may use; the per-node figures exist onl
 
 Emitted by: [cpu-bench](runners.md#cpu-bench)
 
+### `nvbandwidthRef`
+
+the nvbandwidth git tag memory-bw's image was built from, the provenance of every number it publishes; a property of the image, not of the part
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw](runners.md#memory-bw)
+
 ### `nvmeAvailableSparePct`
 
 the lowest SMART available-spare percentage across controllers. A floor: the drive raises a critical warning when it falls below its own threshold
@@ -5563,6 +5619,14 @@ pre-FEC bit error rate over the window: corrected bits divided by received bits,
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `progressIntervalS`
+
+how often a soak prints a progress snapshot, as configured (after clamping); a configured input, not a measurement
+
+**Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `psuCount`
 
 present power supplies (Status.State not Absent) the BMC reported in the redfish-oob window, the FEWEST in any sample. Gate it with GreaterThanOrEqual the number the chassis or shelf is built with: an empty bay reads as one fewer, not as a fault
@@ -6152,6 +6216,14 @@ the worst fabric-soak window in the reverse direction (the server node writing t
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `sampleIntervalMs`
+
+the telemetry sampling cadence the runner was configured with (after clamping), echoed back; a configured input, not a measurement
+
+**Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+
 ### `sampleWindowS`
 
 seconds of the run during which measurements were taken (elapsedS minus warmupS); it bounds how much evidence the other metrics rest on rather than saying anything about the hardware
@@ -6328,6 +6400,14 @@ share of the device's TOTAL memory the soak's GEMM operand sets (and its shared 
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
+### `soakMemoryFraction`
+
+the fraction of device memory a soak was configured to fill with operands (BURNIN_SOAK_MEMORY_FRACTION; 0, the default, means a single operand set); a configured input, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `soakServerRestarts`
 
 how many times the server end started perftest for a window during a soak: a listener for a forward window, the sender for a reverse one. Evidence from the non-deciding end: it should track the client's iteration count, and a large gap means windows never reached it
@@ -6416,6 +6496,22 @@ comma-separated names of the throttle reasons that appeared during a ramp and we
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
+### `swingOffSeconds`
+
+the off-phase length of each power-swing cycle, in seconds, as configured; a configured input, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
+### `swingOnSeconds`
+
+the on-phase length of each power-swing cycle, in seconds, as configured; a configured input, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
+
 ### `swingPeakRampPowerW`
 
 the HIGHEST instantaneous board power seen inside ANY post-ramp window across the whole run — the figure a PSU that sags rather than surges under a fast load step would instead show as a DIP; published alongside swingWorstPostRampClockPct so a reader can tell the two apart. Omitted when no ramp sample with a working power read was taken
@@ -6423,6 +6519,14 @@ the HIGHEST instantaneous board power seen inside ANY post-ramp window across th
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `swingRampWindowS`
+
+how long after each power-swing ramp starts counts as post-ramp (BURNIN_POWER_SWING_RAMP_WINDOW_S, after clamping), echoed back; a configured input, not a measurement
+
+**Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm)
 
 ### `swingTransitions`
 
@@ -6607,6 +6711,30 @@ the temperature recorded at the sample where the SM clock was lowest; it exists 
 **Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe)
+
+### `tempCeilingC`
+
+the edge-temperature ceiling thermal-soak judges the part against: from THERMAL_SOAK_MAX_TEMP_C, or the part class's default, echoed back so a verdict can be read against its bar; a configured input, not a measurement
+
+**Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `tempCeilingClass`
+
+the part class whose default temperature ceilings thermal-soak-rocm applied ("none" when no visible device matched a class); a label for tempCeilingC
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `tempCeilingSource`
+
+where tempCeilingC came from: "env" (THERMAL_SOAK_MAX_TEMP_C), "class" (the part class's default) or "fallback" (no class matched); a label for tempCeilingC
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `tempJunctionMaxC`
 
@@ -6799,6 +6927,14 @@ summed device time across the measured GEMM launches. The denominator achievedTf
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+
+### `transferSizeBytes`
+
+the bytes moved per timed copy, as configured; a configured input that makes bandwidth figures comparable, not a measurement
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
 
 ### `transparentHugepages`
 

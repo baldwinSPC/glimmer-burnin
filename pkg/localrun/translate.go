@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -76,6 +77,13 @@ type RunSpec struct {
 	Tmpfs           []string
 	// GPUAccess says which accelerator the container needs, if any.
 	GPUAccess GPUAccess
+	// GPUCount is how many of those accelerators the container is handed,
+	// when the test's limit asks for fewer than the PCI bus lists; zero means
+	// the whole board. It is the bare-metal form of the pod's allocation: the
+	// device plugin hands a pod limited to one GPU exactly one, and the test
+	// here gets devices 0..GPUCount-1 and BURNIN_RESOURCE_LIMITS, so the
+	// runner's own allocation check confirms it saw only those.
+	GPUCount int
 	// UnlimitedMemlock raises RLIMIT_MEMLOCK. RDMA registration needs it, and
 	// unlike Kubernetes — where there is no PodSpec field for it at all — a
 	// container runtime can simply be told.
@@ -125,6 +133,28 @@ type Mount struct {
 // devices needs the limit raised, including one this package has never heard of.
 // Keying on the declared mount is how that stays true for a third-party runner.
 var memlockTriggers = []string{"/dev/infiniband"}
+
+// nvmlReaders are the kinds that read every NVIDIA GPU on the node through NVML
+// without being allocated one.
+//
+// host-health is a passive, node-wide probe: it reserves no device, because it
+// runs beside the tests that do (and as the run-scoped fault watcher). In a
+// cluster it still reads every GPU, because its image sets
+// NVIDIA_VISIBLE_DEVICES=all and NVIDIA_DRIVER_CAPABILITIES=utility and the
+// node's NVIDIA runtime injects the devices and nvidia-smi from that. Nothing
+// in a profile asks for it, and a profile should not have to:
+// `burnin profile generate` and config/samples/node-acceptance.yaml both write
+// host-health with no resource request.
+//
+// docker and podman do not act on an image's environment; only --gpus or the
+// CDI device does. Without this, every host-health step on an NVIDIA host run
+// by `burnin run` reported "NVML could not read" and was an Error, on healthy
+// hardware. The grant is NVIDIA's only, and only where the PCI inventory lists
+// NVIDIA: host-health reads AMD parts from sysfs and needs no device node for
+// them. It does not loosen the fail-closed path. A runtime with no NVIDIA
+// toolkit refuses to start the container, and an NVML that still cannot read
+// the GPUs the bus lists leaves host-health's verdict an Error.
+var nvmlReaders = map[api.TestKind]bool{api.KindHostHealth: true}
 
 // Translate turns a planned test into a container invocation.
 //
@@ -297,6 +327,12 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 	// cluster asks for a device the same way here.
 	if len(selection.GPUVendors) == 1 {
 		spec.GPUAccess = GPUAccess(selection.GPUVendors[0])
+		isolateGPUs(&spec, p, selection.Resources)
+	}
+	// A node-wide reader of NVIDIA's management library requests no device
+	// and still reads every one, as it does in a cluster. See nvmlReaders.
+	if spec.GPUAccess == GPUNone && nvmlReaders[t.Spec.Kind] && slices.Contains(vendors, runnerimages.VendorNVIDIA) {
+		spec.GPUAccess = GPUNvidia
 	}
 
 	confine(&spec, t.Spec)
@@ -304,6 +340,78 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 	sort.Slice(spec.Mounts, func(i, j int) bool { return spec.Mounts[i].Target < spec.Mounts[j].Target })
 	sort.Strings(spec.Devices)
 	return spec, nil
+}
+
+// isolateGPUs hands a test the number of accelerators its limit asks for,
+// as the operator's pod gets them, rather than the whole board.
+//
+// The test spec has always been the allocation in-cluster: nvidia.com/gpu: "1"
+// is one device, and the runner, told BURNIN_RESOURCE_LIMITS, iterates exactly
+// that one. Here every accelerator test got `--gpus all`, so the same profile
+// that measured one GPU in a cluster measured and folded all of them on bare
+// metal — the first 4-GPU run folded four devices into one row for a 1-GPU
+// limit, and the per-device evidence the limit was written to produce never
+// existed.
+//
+// A limit that meets or exceeds what the bus lists still means the board (the
+// samples ask for "8", and a 4-GPU host has no fifth device to refuse). An
+// unknown bus changes nothing: with no count to compare against, isolating
+// could ask the runtime for devices that do not exist. When it does isolate,
+// BURNIN_RESOURCE_LIMITS carries the limits verbatim, the operator's
+// resourceLimitsEnv rendering, so a runtime that shows more than was asked
+// (a privileged container sees every device node) is the runner's exit-3
+// "allocated N, shows M" rather than a silent fold.
+func isolateGPUs(spec *RunSpec, p Plan, res corev1.ResourceRequirements) {
+	vendor := string(spec.GPUAccess)
+	n := gpuCountFor(res, vendor)
+	onBus := p.PCIAccelerators[vendor]
+	if n <= 0 || onBus <= 0 || n >= onBus {
+		return
+	}
+	spec.GPUCount = n
+	spec.Env["BURNIN_RESOURCE_LIMITS"] = resourceLimitsEnv(res)
+}
+
+// gpuCountFor is the whole-device count the test asks of vendor: its
+// "<domain>/gpu" limit, else request. A partitioned resource (MIG, AMD
+// compute partitions) is not a count of boards' devices, so it isolates
+// nothing and returns 0.
+func gpuCountFor(res corev1.ResourceRequirements, vendor string) int {
+	for domain, v := range contract.AcceleratorVendorDomains {
+		if v != vendor {
+			continue
+		}
+		name := corev1.ResourceName(domain + "/gpu")
+		for _, list := range []corev1.ResourceList{res.Limits, res.Requests} {
+			if q, ok := list[name]; ok {
+				if v, ok := q.AsInt64(); ok && v > 0 {
+					return int(v)
+				}
+				return 0
+			}
+		}
+	}
+	return 0
+}
+
+// resourceLimitsEnv renders limits as the operator does (internal/controller
+// resourceLimitsEnv): name=quantity, sorted by name, comma-joined.
+func resourceLimitsEnv(res corev1.ResourceRequirements) string {
+	list := res.Limits
+	if len(list) == 0 {
+		list = res.Requests
+	}
+	names := make([]string, 0, len(list))
+	for n := range list {
+		names = append(names, string(n))
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		q := list[corev1.ResourceName(n)]
+		parts = append(parts, n+"="+q.String())
+	}
+	return strings.Join(parts, ",")
 }
 
 // confine applies the default confinement, from the same per-kind table the
