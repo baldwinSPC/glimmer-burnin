@@ -128,10 +128,10 @@ func TestHostHealthOnEverySimulatedPart(t *testing.T) {
 				// could not read for every GPU is OMITTED, never zero, so the
 				// profile's gate on it fails closed.
 				if nvidia {
-					if got := res.Metrics["nvmlStatus"]; got != "error" {
+					if got := res.Printed()["nvmlStatus"]; got != "error" {
 						t.Errorf("nvmlStatus = %q, want error", got)
 					}
-				} else if got := res.Metrics["amdGpus"]; got != fmt.Sprint(p.GPUs) {
+				} else if got := res.Printed()["amdGpus"]; got != fmt.Sprint(p.GPUs) {
 					t.Errorf("amdGpus = %q, want %d: the card is still on the bus", got, p.GPUs)
 				}
 				if !nvidia && !p.ECC {

@@ -289,11 +289,11 @@ func TestWatchRetractsCountersWhenTheLogIsLost(t *testing.T) {
 	if !ok {
 		t.Fatal("no block")
 	}
-	if v, has := rep.Result.Metrics["xidEvents"]; has {
+	if v, has := rep.Result.Printed()["xidEvents"]; has {
 		t.Errorf("xidEvents = %q after the log was lost; it must be absent from the last block", v)
 	}
-	if rep.Result.Metrics["xidLogDropped"] != "1" {
-		t.Errorf("xidLogDropped = %q, want 1", rep.Result.Metrics["xidLogDropped"])
+	if rep.Result.Printed()["xidLogDropped"] != "1" {
+		t.Errorf("xidLogDropped = %q, want 1", rep.Result.Printed()["xidLogDropped"])
 	}
 }
 

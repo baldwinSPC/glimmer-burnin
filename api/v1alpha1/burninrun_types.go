@@ -584,6 +584,13 @@ type TestAttempt struct {
 	// dipped, which is the run that mattered.
 	Metrics map[string]string `json:"metrics,omitempty"`
 
+	// PartialMetrics is what an execution that ended in Error printed before
+	// it was ended: a soak's last progress snapshot, the identity it read. An
+	// Error carries no measurement, so these are never in Metrics and no
+	// threshold reads them; they say how far the run got.
+	// +optional
+	PartialMetrics map[string]string `json:"partialMetrics,omitempty"`
+
 	// Message is a human-readable outcome for this execution. The controller
 	// clamps it to this bound before writing, so the schema never refuses a
 	// status write over a long message.
@@ -725,6 +732,13 @@ type TestResult struct {
 	// numbers here always explain the phase beside them. Per-attempt numbers
 	// are in Attempts.
 	Metrics map[string]string `json:"metrics,omitempty"`
+
+	// PartialMetrics is set only when the test settled (or currently stands)
+	// on an attempt that ended in Error: what that attempt printed before it
+	// was ended, which the runner contract keeps out of Metrics because an
+	// Error measured nothing. No threshold reads it. It explains the error.
+	// +optional
+	PartialMetrics map[string]string `json:"partialMetrics,omitempty"`
 
 	// Message is a human-readable outcome (a failing threshold, the real error).
 	// The controller clamps it to this bound before writing, so the schema

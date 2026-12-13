@@ -164,7 +164,7 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 	// and names the metric.
 	h.execution(t.Name, attempt, exec)
 	parsed, _ := plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, verdictExit))
-	measured := len(parsed.Metrics) > 0
+	measured := len(parsed.Printed()) > 0
 	parsed = mergeNodeTelemetry(parsed, nodeAgg)
 	h.attempt(t.Name, attempt, parsed)
 
@@ -197,6 +197,11 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 	}
 	if diagnostic != "" {
 		message = strings.TrimSpace(message + " [" + diagnostic + "]")
+	}
+	if phase == api.RunError {
+		// An Error carries no measurand, however it became one: what the
+		// runner printed is kept apart, in PartialMetrics (runner.Result.Partial).
+		parsed = parsed.Withhold()
 	}
 	e := now()
 	l.ran = ranAttempt{
@@ -253,6 +258,7 @@ func (b *containerBook) Record(context.Context) (engine.Loop, engine.Executed, e
 		StartedAt:  a.started,
 		FinishedAt: finished,
 		Metrics:    a.parsed.Metrics,
+		Partial:    a.parsed.Partial,
 		Message:    a.message,
 	})
 	if l.segmented {
@@ -261,12 +267,15 @@ func (b *containerBook) Record(context.Context) (engine.Loop, engine.Executed, e
 	if len(a.parsed.Metrics) > 0 {
 		res.Metrics = a.parsed.Metrics
 	}
+	res.PartialMetrics = a.parsed.Partial
 
 	var proven []verdict.Violation
 	if a.phase != api.RunPassed && a.phase != api.RunFailed && a.phase != api.RunSkipped {
 		// Faults the runner counted before the attempt errored break a gate
 		// no retry could retract.
-		proven = verdict.InterruptedFaults(a.parsed.Metrics, l.t.Spec.Thresholds)
+		// An Error's counts are in Partial: kept out of the measurement,
+		// never out of this rule.
+		proven = verdict.InterruptedFaults(a.parsed.Printed(), l.t.Spec.Thresholds)
 	}
 	return loopOf(*res, l.p, l.o, l.segmented), engine.Executed{
 		Attempt:     b.attempt,
@@ -286,6 +295,10 @@ func (b *containerBook) Act(_ context.Context, step engine.Step) error {
 		res.FinishedAt = l.now()
 		res.Message = msg
 		res.Metrics = metrics
+		res.PartialMetrics = nil
+		if final == api.RunError {
+			res.PartialMetrics = a.parsed.Partial
+		}
 		// Assigned unconditionally and from the SAME evidence as Metrics, so
 		// a retry that passes cannot keep its predecessor's evidence.
 		res.Violations = ev.violations
@@ -325,7 +338,13 @@ func (b *containerBook) Act(_ context.Context, step engine.Step) error {
 
 	case engine.FaultsProven:
 		ev := evidence{violations: step.Violations, unmeasurable: a.ev.unmeasurable}
-		return settleWith(step.Final, step.Message, a.parsed.Metrics, ev)
+		metrics := a.parsed.Metrics
+		if len(metrics) == 0 {
+			// The attempt errored, so its readings were withheld: the Fail
+			// carries the fault counts that proved it, and nothing else.
+			metrics = verdict.WindowedCounts(a.parsed.Partial)
+		}
+		return settleWith(step.Final, step.Message, metrics, ev)
 
 	case engine.SegmentInterrupted, engine.ErrorRetry:
 		// An errored attempt measured nothing, so it consumes neither a

@@ -101,6 +101,35 @@ func soakInterruptions(marker string, hip bool, killAfter time.Duration) []hostC
 	}
 }
 
+// sigtermAfterSnapshot is the kubelet stopping the pod once the engine has
+// printed at least one progress snapshot (the progress interval is 5s here).
+// A snapshot is the soak so far, printed so a log cut off later still says
+// how far it got; it is not the soak's measurement. The run is an Error, so
+// pkg/runner.Parse must keep every key the snapshot printed out of the
+// result's Metrics (they go to Partial, which no gate reads): the runner
+// contract's "no measurand on an Error". marker proves the SIGTERM landed
+// after a snapshot, so the case cannot pass by landing before one.
+func sigtermAfterSnapshot(marker string, absent ...string) hostCase {
+	return hostCase{
+		id: caseSIGTERM, name: "SIGTERM after a progress snapshot",
+		env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
+		during: sigtermAfter(11 * time.Second),
+		want:   onlyError, marker: marker, absent: absent, progress: true,
+	}
+}
+
+// pulseMeasurands are keys power-swing's pulse mode prints in every snapshot
+// (emit in pulse_train.cuh and pulse_train_rocm.h) that a gate can read.
+var pulseMeasurands = []string{"pulse_steps", "pulse_missed_steps", "pulse_cuda_errors", "soak_seconds"}
+
+// pulseSIGTERMAfterSnapshot is sigtermAfterSnapshot for pulse mode.
+func pulseSIGTERMAfterSnapshot() hostCase {
+	c := sigtermAfterSnapshot(`^pulse_steps=`, pulseMeasurands...)
+	c.name = "pulse mode: SIGTERM after a progress snapshot"
+	c.env["BURNIN_POWER_SWING_MODE"] = "pulse"
+	return c
+}
+
 func allocation(hip bool, n int) string {
 	if hip {
 		return "amd.com/gpu=" + string(rune('0'+n))
@@ -119,9 +148,13 @@ func init() {
 		if r.dir == "gpu-burn" {
 			iterations, miscompares = "iterations", "errors"
 		}
+		cases := append(soakInterruptions(r.marker, false, 3500*time.Millisecond),
+			sigtermAfterSnapshot(`^snapshot_seq=`))
+		if r.dir == "power-swing" {
+			cases = append(cases, pulseSIGTERMAfterSnapshot())
+		}
 		registerHostRunner(hostRunner{
-			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env,
-			cases: soakInterruptions(r.marker, false, 3500*time.Millisecond),
+			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env, cases: cases,
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, iterations, miscompares)...)
 	}
 }
@@ -299,6 +332,13 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 			positive: []string{"ecc_errors"},
 		},
 	)
+	if r.dir == "power-swing-rocm" {
+		// The ROCm soak engine reports once, at the end (soak_core_rocm.h
+		// report), so only pulse mode prints a snapshot to be SIGTERMed after.
+		c := pulseSIGTERMAfterSnapshot()
+		c.setup = healthy
+		cases = append(cases, c)
+	}
 	if r.dir == "thermal-soak-rocm" {
 		// The gate this kind exists for: a junction over its class ceiling
 		// (thermal_ceiling.h; gfx942's is 100C) fails the soak.

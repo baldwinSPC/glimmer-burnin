@@ -101,7 +101,9 @@ type hostCase struct {
 	// want is the verdicts the case accepts. Never Pass.
 	want   []runner.Verdict
 	marker string // a regexp a stdout line must match
-	absent []string
+	// progress: see execCase.progress.
+	progress bool
+	absent   []string
 	// positive are keys that must be printed with a value above zero, which an
 	// Equal 0 gate then fails: the injected fault reaches the record.
 	positive []string
@@ -332,7 +334,7 @@ func (c hostCase) judge(r hostRunner, stdout string, code int) []string {
 	}
 	entry := conformanceMatrix[r.dir]
 	problems = append(problems, judge(r.kind, stdout, code, entry, execCase{
-		id: c.id, want: want, marker: c.marker, absent: c.absent,
+		id: c.id, want: want, marker: c.marker, absent: c.absent, progress: c.progress,
 	})...)
 	if interruptionCases[c.id] && res.Verdict == runner.VerdictFail {
 		for _, k := range entry.measurands {
