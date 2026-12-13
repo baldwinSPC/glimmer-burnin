@@ -175,6 +175,41 @@ func scratchVolume(mounts []corev1.VolumeMount) ([]corev1.Volume, []corev1.Volum
 		}}
 }
 
+// sharedMemoryVolumeName is the memory-backed emptyDir a SharedMemory runner
+// gets at /dev/shm.
+const sharedMemoryVolumeName = "dev-shm"
+
+// sharedMemoryVolume returns the /dev/shm emptyDir for a test whose runner
+// passes data between ranks through shared memory, sized by
+// runnerimages.SharedMemorySize, the table `burnin run` reads for
+// `--shm-size`. Without it the container gets its sandbox's 64 MB, and NCCL's
+// SHM transport fails communicator setup on a four-GPU node. Medium Memory,
+// because a disk-backed /dev/shm would put every intra-node message through
+// the node's disk. Nothing when the test asks for none, or already mounts
+// something at /dev/shm itself.
+func sharedMemoryVolume(spec *burninv1alpha1.BurnInTestSpec, mounts []corev1.VolumeMount) ([]corev1.Volume, []corev1.VolumeMount) {
+	size := runnerimages.SharedMemorySize(spec)
+	if size <= 0 {
+		return nil, nil
+	}
+	for _, m := range mounts {
+		if m.MountPath == runnerimages.SharedMemoryPath {
+			return nil, nil
+		}
+	}
+	limit := resource.NewQuantity(size, resource.BinarySI)
+	return []corev1.Volume{{
+			Name: sharedMemoryVolumeName,
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
+				Medium:    corev1.StorageMediumMemory,
+				SizeLimit: limit,
+			}},
+		}}, []corev1.VolumeMount{{
+			Name:      sharedMemoryVolumeName,
+			MountPath: runnerimages.SharedMemoryPath,
+		}}
+}
+
 // podSecurityContext is the pod-level SecurityContext. It is never nil:
 // seccomp is pod-wide so it reaches Prepare's initContainers too.
 func podSecurityContext(runner *burninv1alpha1.RunnerSpec) *corev1.PodSecurityContext {

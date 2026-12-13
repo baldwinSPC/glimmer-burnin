@@ -21,10 +21,10 @@ import (
 const predictUsage = `burnin predict — predicted thresholds for a part nobody has measured
 
 USAGE
-  burnin predict --device VENDOR:DEVICE [--name NAME]
+  burnin predict --device VENDOR:DEVICE [--name NAME] [--gpus N]
                  [--reference VENDOR:DEVICE --reference-value METRIC=VALUE...
                   [--reference-source TEXT]]
-  burnin predict --kind gemm-sweep --device VENDOR:DEVICE [--name NAME]
+  burnin predict --kind gemm-sweep --device VENDOR:DEVICE [--name NAME] [--gpus N]
 
   Prints a BurnInTest (kind memory-bw) whose thresholds are derived from the
   hardware catalog: device memory bandwidth from the memory specification,
@@ -45,6 +45,12 @@ USAGE
   no more than the GB10 reached, less 30%, and never above half its own dense
   peak. Only parts the image builds for (sm_120, sm_121) are predicted.
 
+  The test requests the node's accelerators (nvidia.com/gpu or amd.com/gpu),
+  as many as the catalog's reference platform carries, or --gpus. A part whose
+  catalog entry states no count needs --gpus: a test that requests no device is
+  given none by a cluster's device plugin or by burnin run on an AMD host, and
+  its runner then skips instead of measuring.
+
   Replace the predicted test with a measured one once a baseline exists; do
   not tighten a predicted value in place.
 
@@ -52,6 +58,8 @@ FLAGS
   --device            the part's PCI IDs, e.g. 10de:2330 or 0x1002:0x74a1
   --kind              memory-bw (default) or gemm-sweep
   --name              the BurnInTest's name (default predicted-VENDOR-DEVICE-KIND)
+  --gpus              accelerators per node, for the resource request; required
+                      when the catalog does not state the count for the part
   --reference         a measured part's PCI IDs
   --reference-value   METRIC=VALUE measured on the reference (repeatable)
   --reference-source  where the reference values came from, for the record
@@ -67,7 +75,9 @@ func predictTo(w io.Writer, args []string) error {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, predictUsage) }
 	var device, name, refDevice, refSource, kind string
 	var refValues multiFlag
+	var gpus int
 	fs.StringVar(&device, "device", "", "the part's PCI IDs")
+	fs.IntVar(&gpus, "gpus", 0, "accelerators per node, for the resource request")
 	fs.StringVar(&name, "name", "", "the BurnInTest's name")
 	fs.StringVar(&kind, "kind", string(predict.Kind), "memory-bw or gemm-sweep")
 	fs.StringVar(&refDevice, "reference", "", "a measured part's PCI IDs")
@@ -87,13 +97,16 @@ func predictTo(w io.Writer, args []string) error {
 	if err != nil {
 		return exitWith(exitError, err)
 	}
+	if gpus < 0 {
+		return exitWith(exitError, fmt.Errorf("--gpus %d: want a positive count", gpus))
+	}
 	switch contract.TestKind(kind) {
 	case predict.Kind:
 	case predict.GEMMKind:
 		if refDevice != "" || len(refValues) > 0 {
 			return exitWith(exitError, fmt.Errorf("--kind gemm-sweep uses the built-in GB10 reference; --reference is for memory-bw"))
 		}
-		return predictGEMM(w, part, name)
+		return predictGEMM(w, part, name, gpus)
 	default:
 		return exitWith(exitError, fmt.Errorf("--kind %q: want %s or %s", kind, predict.Kind, predict.GEMMKind))
 	}
@@ -132,13 +145,17 @@ func predictTo(w io.Writer, args []string) error {
 		writeSkipped(os.Stderr, res)
 		return exitWith(exitError, fmt.Errorf("nothing can be predicted for %s %s from what the catalog knows", part.Key, part.Model))
 	}
+	limit, err := acceleratorLimit(part, gpus)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
 	if name == "" {
 		name = fmt.Sprintf("predicted-%04x-%04x-memory-bw", part.Vendor, part.Device)
 	}
-	return writePredictedTest(w, name, res)
+	return writePredictedTest(w, name, res, limit)
 }
 
-func predictGEMM(w io.Writer, part hwcatalog.Entry, name string) error {
+func predictGEMM(w io.Writer, part hwcatalog.Entry, name string, gpus int) error {
 	res := predict.ForGEMM(part, &predict.GEMMReference)
 	if len(res.Predictions) == 0 {
 		for _, sk := range res.Skipped {
@@ -146,17 +163,21 @@ func predictGEMM(w io.Writer, part hwcatalog.Entry, name string) error {
 		}
 		return exitWith(exitError, fmt.Errorf("no gemm-sweep floor can be predicted for %s %s", part.Key, part.Model))
 	}
+	limit, err := acceleratorLimit(part, gpus)
+	if err != nil {
+		return exitWith(exitError, err)
+	}
 	if name == "" {
 		name = fmt.Sprintf("predicted-%04x-%04x-gemm-sweep", part.Vendor, part.Device)
 	}
-	return writePredictedGEMM(w, name, res)
+	return writePredictedGEMM(w, name, res, limit)
 }
 
 // writePredictedGEMM prints the test (no thresholds of its own) and a profile
 // that sweeps every precision, carrying a predicted floor on each precision
 // that has one. Variant thresholds REPLACE the parent's, which is why the
 // floors live on the variants: an FP4 floor is not an FP64 floor.
-func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult) error {
+func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult, limit string) error {
 	part := res.Part
 	by := map[string]predict.GEMMPrediction{}
 	for _, p := range res.Predictions {
@@ -177,11 +198,7 @@ func writePredictedGEMM(w io.Writer, name string, res predict.GEMMResult) error 
 	fmt.Fprintf(&b, "    %s: %s\n", annProvenance(), contract.ProvenancePredicted)
 	b.WriteString("spec:\n")
 	fmt.Fprintf(&b, "  kind: %s\n  scope: Node\n  durationSeconds: 60\n", predict.GEMMKind)
-	if n, ok := part.Platform.GPUsPerNode.Value, part.Platform.GPUsPerNode.Known(); ok && n > 0 {
-		if r, ok := gpuResource[part.Vendor]; ok {
-			fmt.Fprintf(&b, "  resources:\n    limits:\n      %s: %q\n", r, strconv.Itoa(n))
-		}
-	}
+	b.WriteString(limit)
 	b.WriteString("---\napiVersion: burnin.glimmer.ai/v1alpha1\nkind: BurnInProfile\nmetadata:\n")
 	fmt.Fprintf(&b, "  name: %s\n", name)
 	b.WriteString("  annotations:\n")
@@ -221,7 +238,33 @@ var gpuResource = map[uint16]string{
 	hwcatalog.VendorAMD:    "amd.com/gpu",
 }
 
-func writePredictedTest(w io.Writer, name string, res predict.Result) error {
+// acceleratorLimit is the spec.resources block of a predicted test: the part's
+// vendor resource, for the reference platform's devices per node or --gpus.
+//
+// Every predicted kind drives the accelerator, and a test that requests none is
+// given none wherever the request decides: by a cluster's device plugin, and by
+// `burnin run` on an AMD host. Its runner then skips ("libcuda.so.1 is not
+// present") rather than measuring, which is how a predicted memory-bw test for
+// a part the catalog gives no count for ran on a 4-GPU node and measured
+// nothing. So a count is required, never guessed: the catalog's, or --gpus.
+func acceleratorLimit(part hwcatalog.Entry, gpus int) (string, error) {
+	r, ok := gpuResource[part.Vendor]
+	if !ok {
+		return "", fmt.Errorf("%s %s: no accelerator resource is known for this vendor, so the predicted test could not request a device", part.Key, part.Model)
+	}
+	n := gpus
+	if n == 0 {
+		if g := part.Platform.GPUsPerNode; g.Known() && g.Value > 0 {
+			n = g.Value
+		}
+	}
+	if n == 0 {
+		return "", fmt.Errorf("the catalog does not state how many %s a node carries; pass --gpus so the predicted test requests them (%s), or the runner is given no device and skips", part.Model, r)
+	}
+	return fmt.Sprintf("  resources:\n    limits:\n      %s: %q\n", r, strconv.Itoa(n)), nil
+}
+
+func writePredictedTest(w io.Writer, name string, res predict.Result, limit string) error {
 	part := res.Part
 	var b strings.Builder
 	fmt.Fprintf(&b, "# PREDICTED by `burnin predict` for %s %s from pkg/hwcatalog.\n", part.Key, part.Model)
@@ -253,11 +296,7 @@ func writePredictedTest(w io.Writer, name string, res predict.Result) error {
 	for _, s := range res.Skipped {
 		fmt.Fprintf(&b, "    # NOT GATED: %s: %s\n", s.Metric, s.Reason)
 	}
-	if n, ok := part.Platform.GPUsPerNode.Value, part.Platform.GPUsPerNode.Known(); ok && n > 0 {
-		if r, ok := gpuResource[part.Vendor]; ok {
-			fmt.Fprintf(&b, "  resources:\n    limits:\n      %s: %q\n", r, strconv.Itoa(n))
-		}
-	}
+	b.WriteString(limit)
 	_, err := io.WriteString(w, b.String())
 	return err
 }

@@ -52,10 +52,6 @@ spec:
         comparison: LessThanOrEqual
         metric: sustainedClockSpreadPct
         value: "10"
-      - applicability: RequiredIfMeasurable
-        comparison: LessThanOrEqual
-        metric: fmaThroughputSpreadPct
-        value: "10"
       - comparison: Equal
         metric: deviceCount
         value: "1"
@@ -129,10 +125,6 @@ spec:
       - applicability: RequiredIfMeasurable
         comparison: LessThanOrEqual
         metric: sustainedClockSpreadPct
-        value: "10"
-      - applicability: RequiredIfMeasurable
-        comparison: LessThanOrEqual
-        metric: fmaThroughputSpreadPct
         value: "10"
       - comparison: Equal
         metric: deviceCount

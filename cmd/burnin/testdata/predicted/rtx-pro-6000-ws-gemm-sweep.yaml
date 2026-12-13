@@ -1,0 +1,63 @@
+# PREDICTED by `burnin predict --kind gemm-sweep` for 10de:2bb1 NVIDIA RTX PRO 6000 Blackwell Workstation Edition from pkg/hwcatalog
+# and the GB10 captures in runners/gemm-sweep/testdata. Nobody has measured
+# these on this part. A pass against them is reported as "Passed (provisional
+# thresholds)". Replace with measured floors once a baseline exists.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: predicted-10de-2bb1-gemm-sweep
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  kind: gemm-sweep
+  scope: Node
+  durationSeconds: 60
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: predicted-10de-2bb1-gemm-sweep
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  tests:
+    - testRef: predicted-10de-2bb1-gemm-sweep
+      variants:
+        - name: fp4
+          axes: {precision: fp4}
+          # 10de:2bb1 NVIDIA RTX PRO 6000 Blackwell Workstation Edition: dense
+          # fp4 peak 2000 TFLOPS (derived, NVIDIA RTX PRO 6000 Blackwell
+          # Workstation Edition page
+          # (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000/):
+          # 4000 AI TOPS, theoretical FP4 using sparsity; 4000 / 2 per NVIDIA
+          # technical blog, Accelerating Inference with Sparsity Using the
+          # NVIDIA Ampere Architecture and NVIDIA TensorRT: 2:4 structured
+          # sparsity lets Tensor Cores "complete the same effective calculation
+          # in half the time", so a with-sparsity figure is twice the dense rate
+          # (table 1: 312 dense vs 624 sparse FP16 TFLOPS)
+          # (https://developer.nvidia.com/blog/accelerating-inference-with-sparsity-using-ampere-and-tensorrt/));
+          # spec-fraction floor 1000; reference 10de:2e12 NVIDIA GB10 measured
+          # 90.354 TFLOPS of dense peak 500
+          # (runners/gemm-sweep/testdata/<precision>.stdout, achieved_tflops on
+          # an NVIDIA GB10 (sm_121a image)); x min(1, 2000/500) = 90.354
+          # expected, less 0.3 = 63.24; bound 63.24 TFLOPS by reference-ratio
+          thresholds:
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "63.24"
+              provenance: predicted
+        - name: fp8
+          axes: {precision: fp8}
+          # NOT GATED: the catalog does not know this part's dense fp8 peak
+        - name: bf16
+          axes: {precision: bf16}
+          # NOT GATED: the catalog does not know this part's dense bf16 peak
+        - name: tf32
+          axes: {precision: tf32}
+          # NOT GATED: the catalog does not know this part's dense tf32 peak
+        - name: fp64
+          axes: {precision: fp64}
+          # NOT GATED: the catalog does not know this part's dense fp64 peak

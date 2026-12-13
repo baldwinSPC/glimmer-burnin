@@ -227,7 +227,7 @@ itself, so they apply on day one to any part with nothing measured first:
 | kind | gate | applicability |
 |---|---|---|
 | `gpu-burn`, `thermal-soak`, `power-swing` | `sustainedClockSpreadPct <= 10` | `RequiredIfMeasurable` |
-| `clockprobe` | `sustainedClockSpreadPct <= 10`, `fmaThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `clockprobe` | `sustainedClockSpreadPct <= 10` (not `fmaThroughputSpreadPct`: no published clockprobe image prints it yet) | `RequiredIfMeasurable` |
 | `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `fabric-soak` | `railBandwidthSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `p2p-link-soak` | `p2pLinkBandwidthSpreadPct <= 10`, `p2pLinkWindowSpreadPct <= 10` | `RequiredIfMeasurable` |

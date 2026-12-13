@@ -1,0 +1,44 @@
+# PREDICTED by `burnin predict` for 1002:74a1 AMD Instinct MI300X from pkg/hwcatalog.
+# Nobody has measured these on this part. A pass against them is reported as
+# "Passed (provisional thresholds)". Replace this test with a measured one
+# once a baseline exists; do not tighten a predicted value in place.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: predicted-1002-74a1-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "pkg/hwcatalog entry 1002:74a1 (AMD Instinct MI300X); floors at most 0.5 x peak; see each threshold's comment"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  thresholds:
+    # 1002:74a1 AMD Instinct MI300X: peak 5300 GB/s (AMD Instinct MI300X data
+    # sheet
+    # (https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/data-sheets/amd-instinct-mi300x-data-sheet.pdf):
+    # 5.3 TB/s); floor = 0.5 x peak; bound 2650 GB/s by spec-fraction
+    # expected about 5300.0 GB/s on a healthy part; band [2650.0, 5300.0]
+    - metric: memoryBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "2650"
+      provenance: predicted
+    # 1002:74a1 AMD Instinct MI300X: peak 64 GB/s (PCIe Gen5 x16 at 4 GB/s per
+    # lane per direction); floor = 0.5 x peak; bound 32 GB/s by spec-fraction
+    # expected about 64.0 GB/s on a healthy part; band [32.0, 64.0]
+    - metric: hostToDeviceBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+      provenance: predicted
+    # 1002:74a1 AMD Instinct MI300X: peak 64 GB/s (PCIe Gen5 x16 at 4 GB/s per
+    # lane per direction); floor = 0.5 x peak; bound 32 GB/s by spec-fraction
+    # expected about 64.0 GB/s on a healthy part; band [32.0, 64.0]
+    - metric: deviceToHostBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+      provenance: predicted
+    # NOT GATED: peerReadBandwidthGBs: the memory-bw runner for this vendor does not report it, so a gate would fail every node
+    # NOT GATED: peerWriteBandwidthGBs: the memory-bw runner for this vendor does not report it, so a gate would fail every node
+  resources:
+    limits:
+      amd.com/gpu: "8"

@@ -25,7 +25,6 @@ after the first fleet runs, pin your own with `burnin baseline`.
 | `host-health` | 30 | `pcieLinkWidthDeficit Equal 0` | RequiredIfMeasurable |
 | `host-health` | 30 | `powerLimitRatioPct GreaterThanOrEqual 100` | RequiredIfMeasurable |
 | `clockprobe` | 300 | `sustainedClockSpreadPct LessThanOrEqual 10` | RequiredIfMeasurable |
-| `clockprobe` | 300 | `fmaThroughputSpreadPct LessThanOrEqual 10` | RequiredIfMeasurable |
 | `clockprobe` | 300 | `deviceCount Equal 8` | Required |
 | `gpu-burn` | 600 | `sustainedClockSpreadPct LessThanOrEqual 10` | RequiredIfMeasurable |
 | `gpu-burn` | 600 | `deviceCount Equal 8` | Required |

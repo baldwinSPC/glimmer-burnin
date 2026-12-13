@@ -157,21 +157,22 @@ var captures = map[contract.TestKind]string{
 // them, which GB10 did not; each leaves this list when a capture from a part
 // that does becomes a fixture.
 var notInCapture = map[string]string{
-	"enforcedPowerLimitW":   "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
-	"wallTflops":            "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"kernelDutyPct":         "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"samplesTaken":          "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"throttledSamples":      "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"throttleEvents":        "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"powerCapSamples":       "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
-	"powerLimitCatalogPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
-	"smClockCatalogPct":     "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
-	"memClockCatalogPct":    "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
-	"smAppClockDefaultPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
-	"memAppClockDefaultPct": "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
-	"memClockPct":           "printed for every part by #997 (memory clock floor), after the GB10 capture was taken",
-	"eccCorrected":          "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
-	"eccUncorrected":        "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
+	"enforcedPowerLimitW":    "gemm_sweep.cu prints it only when NVML reports an enforced power limit; GB10's did not",
+	"wallTflops":             "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"kernelDutyPct":          "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"samplesTaken":           "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"throttledSamples":       "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"throttleEvents":         "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"powerCapSamples":        "added to gemm_sweep.cu by #858, after the GB10 capture was taken",
+	"powerLimitCatalogPct":   "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"smClockCatalogPct":      "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memClockCatalogPct":     "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"smAppClockDefaultPct":   "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memAppClockDefaultPct":  "added to clockprobe.cu by #655 (catalog clock ratios), after the GB10 capture was taken",
+	"memClockPct":            "printed for every part by #997 (memory clock floor), after the GB10 capture was taken",
+	"eccCorrected":           "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
+	"eccUncorrected":         "the soak family split eccErrors into its halves (#752) after the GB10 capture was taken",
+	"fmaThroughputSpreadPct": "clockprobe.cu stores the per-device figure it is a spread of since #1116, after the GB10 capture was taken",
 }
 
 // identityKeys are printed for a human and gate nothing.
@@ -240,6 +241,14 @@ func TestSynthesisedOutputSpeaksEachRunnersVocabulary(t *testing.T) {
 								t.Errorf("%s on %s %v: the arch gate refused the part and yet it reported %s",
 									k.Kind, p.Name, faults, name)
 							}
+						}
+						continue
+					}
+					if k.PeersOnly && p.GPUs < 2 {
+						// p2p_soak.h skips one device before measuring, and
+						// prints no device bookkeeping.
+						if code != 2 {
+							t.Errorf("%s on %s %v: exit %d, want 2", k.Kind, p.Name, faults, code)
 						}
 						continue
 					}

@@ -1,6 +1,9 @@
 package runnerimages
 
-import "github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+import (
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+)
 
 // Posture is what this project knows about one kind's runner image that
 // decides how tightly a dispatcher may confine it. Both dispatchers read it —
@@ -17,6 +20,16 @@ type Posture struct {
 	NonRoot bool
 	// Why is the reason for a false ReadOnlyRoot, for the reader of the table.
 	Why string
+	// SharedMemory: the runner passes data between ranks through /dev/shm,
+	// so a dispatcher gives it DefaultSharedMemorySize there instead of the
+	// runtime's own. Docker, podman and nerdctl give a container 64 MB, and a
+	// pod gets the same from its sandbox. NCCL and RCCL put each intra-node
+	// SHM connection's buffers in a /dev/shm file of about 9.6 MB, so a
+	// four-GPU node fills 64 MB during communicator setup ("failed to extend
+	// /dev/shm/nccl-... No space left on device") and the collective never
+	// runs. Open MPI's sm BTL, which hpl-mxp's ranks on one node talk over,
+	// keeps its segments there too.
+	SharedMemory bool
 }
 
 // NonRootUID is the uid (and gid) every runner Dockerfile in runners/ ends on.
@@ -24,6 +37,27 @@ const NonRootUID int64 = 65532
 
 // ScratchPath is the one writable path a read-only-root runner gets.
 const ScratchPath = "/tmp"
+
+// SharedMemoryPath is where a SharedMemory runner's shared memory is mounted.
+const SharedMemoryPath = "/dev/shm"
+
+// DefaultSharedMemorySize is the /dev/shm a SharedMemory kind gets when its
+// test does not set spec.runner.sharedMemorySize: 8 GiB.
+//
+// It is a ceiling, not a reservation. tmpfs pages exist only once written,
+// and they are charged to the container's memory as they are written, on
+// either dispatcher. The figure covers an eight-GPU node: NCCL's ring and tree
+// set up to 32 channels, each rank holds about two SHM connections per
+// channel, and each connection's file is about 9.6 MB, so 8 ranks x 32 x 2 x
+// 9.6 MB is about 4.9 GB. A node that needs more sets the field.
+const DefaultSharedMemorySize int64 = 8 << 30
+
+// SharedMemoryRunnerHeadroom is what a memory limit must leave above
+// /dev/shm for the runner itself (CUDA/HIP context, host buffers, the Go
+// wrapper). A Memory emptyDir counts against the pod's memory limit, so a
+// limit below the shm size plus this is refused at plan time
+// (pkg/plan.RefuseMemoryLimitBelowSharedMemory).
+const SharedMemoryRunnerHeadroom int64 = 1 << 30
 
 // gpuRuntime is the reason shared by every kind whose runner loads a vendor GPU
 // runtime or drives a vendor tool this project does not build.
@@ -80,14 +114,14 @@ var postures = map[contract.TestKind]Posture{
 	contract.KindXPUDiag:      {NonRoot: true, Why: gpuRuntime},
 	contract.KindThermalSoak:  {NonRoot: true, Why: gpuRuntime},
 	contract.KindPowerSwing:   {NonRoot: true, Why: gpuRuntime},
-	contract.KindNCCL:         {NonRoot: true, Why: gpuRuntime},
+	contract.KindNCCL:         {NonRoot: true, Why: gpuRuntime, SharedMemory: true},
 	contract.KindGPUDirect:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindMemoryBW:     {NonRoot: true, Why: gpuRuntime},
 	contract.KindClockProbe:   {NonRoot: true, Why: gpuRuntime},
 	contract.KindGemmSweep:    {NonRoot: true, Why: gpuRuntime},
 	contract.KindVRAMPattern:  {NonRoot: true, Why: gpuRuntime},
 	contract.KindRVSDiag:      {NonRoot: true, Why: gpuRuntime},
-	contract.KindHPLMxP:       {NonRoot: true, Why: gpuRuntime},
+	contract.KindHPLMxP:       {NonRoot: true, Why: gpuRuntime, SharedMemory: true},
 	contract.KindPCIeLinkSoak: {NonRoot: true, Why: gpuRuntime},
 	// Also loads the HOST's libcufile, whose logging and config paths are the
 	// host's, not this project's.
@@ -97,6 +131,26 @@ var postures = map[contract.TestKind]Posture{
 
 // PostureFor returns a kind's row, and the zero Posture for a kind with none.
 func PostureFor(kind contract.TestKind) Posture { return postures[kind] }
+
+// SharedMemorySize is the size, in bytes, of the /dev/shm a test's runner gets
+// from either dispatcher, and 0 when the runtime's own default stands.
+//
+// spec.runner.sharedMemorySize wins on any kind, a custom one included, so a
+// third-party NCCL runner can ask for it. Otherwise a SharedMemory kind gets
+// DefaultSharedMemorySize. A size that is not positive is refused at plan
+// time (pkg/plan.RefuseInvalidSharedMemorySize), so it never reaches here.
+func SharedMemorySize(spec *api.BurnInTestSpec) int64 {
+	if spec == nil {
+		return 0
+	}
+	if r := spec.Runner; r != nil && r.SharedMemorySize != nil && r.SharedMemorySize.Value() > 0 {
+		return r.SharedMemorySize.Value()
+	}
+	if PostureFor(spec.Kind).SharedMemory {
+		return DefaultSharedMemorySize
+	}
+	return 0
+}
 
 // Postures returns a copy of the whole table.
 func Postures() map[contract.TestKind]Posture {

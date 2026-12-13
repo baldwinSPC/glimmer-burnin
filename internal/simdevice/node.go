@@ -33,10 +33,17 @@ const (
 	// leaves ACTIVE, or, on a node with no InfiniBand, the Ethernet
 	// interface's carrier_down_count rises. It lands when Advance is called.
 	DegradedLink Fault = "degraded-link"
+	// Straggler is one device behind its peers under load: the LAST visible
+	// device reads, for every figure its runner prints a peer spread of, the
+	// value a throttled board reads (half the healthy figure where the unit
+	// has no throttled value), while its peers read healthy. The runner's
+	// worst-device fold therefore reports the straggler, and the peer spread
+	// is large. A node with one visible device has no peers and is unaffected.
+	Straggler Fault = "straggler"
 )
 
 // Faults is every fault, for tables.
-var Faults = []Fault{LostDevice, ECCUncorrected, Throttle, DegradedLink}
+var Faults = []Fault{LostDevice, ECCUncorrected, Throttle, DegradedLink, Straggler}
 
 // Node is one simulated machine, written under Root.
 type Node struct {
