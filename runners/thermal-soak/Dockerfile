@@ -2,9 +2,9 @@
 # load on the accelerator for the whole requested duration and assert that it
 # neither throttles to protect itself nor starts returning different answers.
 #
-# It shares its entire implementation with the gpu-burn runner (soak_core.cuh,
-# nvml_dynamic.h are byte-identical copies; see the header comments for why they
-# are copies rather than a shared path).  The two kinds differ only in their
+# It shares its entire implementation with the gpu-burn runner (soak_core.cuh
+# and nvml_dynamic.h, one copy each in runners/common, taken with COPY
+# --from=common, #693).  The two kinds differ only in their
 # stdout vocabulary and in which question decides the exit code.
 #
 # Licensing note — this is why the build is multi-stage.  The CUDA toolchain is
@@ -108,7 +108,7 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
 # The image must carry device code for every part in the catalog; which sm_*
 # targets a build really has is otherwise checked by nobody.  The target list
 # lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/thermal_soak
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.

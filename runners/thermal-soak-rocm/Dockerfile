@@ -4,10 +4,8 @@
 # duration budget, sampling temperature, power and clocks from sysfs, and asks:
 # does it stay at clock, and cool enough not to trip a protective throttle?
 #
-# The engine lives in soak_core_rocm.h, shared BYTE-IDENTICALLY with the other
-# soak runner; runners/sharedsource_test.go fails if the two copies drift.  It
-# is duplicated because each runner is its own Docker build context and COPY
-# cannot reach outside it.
+# The engine lives in soak_core_rocm.h, shared with the other ROCm soak
+# runners: one copy, in runners/common, taken with COPY --from=common (#693).
 #
 # PLATFORM: linux/amd64 ONLY, deliberately — same reasoning as the other -rocm
 # runners.  ci.yml excludes the arm64 matrix leg; publish-runner.yml needs
@@ -50,7 +48,8 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY thermal_soak_rocm.cc rocm_targets check_offload.sh thermal_ceiling.h /src/
+COPY thermal_soak_rocm.cc thermal_ceiling.h /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common soak_core_rocm.h gemm_index.h device_fold.h device_handles.h gfx_offload.h hang_watch.h load_ramp.h hwmon_temp.h amd_health.h hwmon_labels.h vram_budget.h ecc_gate.h amd_ras.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the

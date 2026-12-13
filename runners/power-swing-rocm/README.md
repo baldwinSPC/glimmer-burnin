@@ -8,9 +8,8 @@ enough, or a PSU that sags when the board ramps. A sustained soak is not aimed
 at that instant at all. [`../power-swing/README.md`](../power-swing/README.md)
 is the full design; this image is its port.
 
-Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`thermal-soak-rocm` and `gpu-burn-rocm` (`runners/sharedsource_test.go` fails
-if the copies drift). The duty cycle was added to that engine the same way it
+Its engine is `soak_core_rocm.h`, one copy in `runners/common` shared with
+`thermal-soak-rocm` and `gpu-burn-rocm` (#693). The duty cycle was added to that engine the same way it
 was added to the NVIDIA one: a trailing `DutyCycle *` defaulting to null, so
 the two kinds that never pass one take none of its branches and print none of
 its keys.
@@ -33,9 +32,9 @@ operator derived from the request.
 ## Group scope: one step across a rack
 
 At `scope: Group` every target node is one rank and the ranks meet at the
-start barrier in `rack_barrier.h`, a byte-identical copy of the CUDA image's
-(`runners/thermal-soak/soak_contract_test.go` and
-`runners/sharedsource_test.go` fail if the copies drift). Each rank sets its
+start barrier in `rack_barrier.h`, the same file the CUDA image takes from
+`runners/common` (`runners/thermal-soak/soak_contract_test.go` and
+`runners/sharedsource_test.go` fail if either image stops taking it). Each rank sets its
 devices up and holds them idle; rank 0 measures every rank's clock against its
 own and releases them all at one instant on each rank's own clock. The duty
 cycle then starts there, and its later edges are counted from that grid rather
@@ -58,7 +57,7 @@ the first device would start on the grid.
 `BURNIN_POWER_SWING_MODE=pulse` runs the millisecond step train
 (`pulse_train_rocm.h`), the CUDA image's pulse mode ported: the same
 `BURNIN_POWER_PULSE_*` variables, the same grid, the same start barrier at
-Group scope and the same verdict order, all from a byte-identical
+Group scope and the same verdict order, all from the shared
 `pulse_core.h`. Each step is a kernel that holds every compute unit in an FMA
 chain, timed on the device's wall clock (`wall_clock64`). Any mode but `soak`
 or `pulse` is an Error.

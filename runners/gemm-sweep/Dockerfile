@@ -117,8 +117,7 @@ COPY gemm_sweep.cu /src/gemm_sweep.cu
 # runners/cxxtests_test.go).
 COPY --from=common precision.h /src/precision.h
 # Shared across every runner that iterates devices (docs/dev/multi-device.md);
-# duplicated because each runner is its own Docker build context and COPY
-# cannot leave one. runners/devicefold_test.go refuses drift between copies.
+# one copy, in runners/common, taken through the named build context (#693).
 COPY --from=common device_fold.h /src/device_fold.h
 COPY --from=common load_envelope.h nvml_dynamic.h mem_health.h ecc_gate.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
@@ -164,7 +163,7 @@ RUN ldd /out/gemm_sweep | tee /out/ldd.txt \
 # These two pin ONE arch-specific target on purpose, so the check is that the
 # binary carries exactly that target; the catalog parts it does not cover are
 # printed, and the runtime gate turns them into an Error naming the target.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/gemm_sweep "$(cat /out/cuda_arch)"
 
 # ── both sides of the SM120-MMA guard get compiled, every build ───────────────

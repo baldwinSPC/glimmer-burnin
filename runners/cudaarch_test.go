@@ -4,7 +4,6 @@
 package runners
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +20,9 @@ import (
 // inspects the finished binary with cuobjdump at build time; these tests keep it
 // identical everywhere, keep every CUDA Dockerfile calling it, and exercise its
 // coverage rules with a stub cuobjdump, since no CI host has a CUDA toolchain.
+//
+// The script lives once, in runners/common (#693); each CUDA Dockerfile takes it
+// with COPY --from=common, so there are no copies to keep identical.
 
 const archScript = "assert-cuda-arch.sh"
 
@@ -54,29 +56,21 @@ func TestEveryCUDADockerfileAssertsArchitectureCoverage(t *testing.T) {
 	if len(cuda) < 8 {
 		t.Fatalf("found only %d CUDA runner Dockerfiles; the detection has rotted", len(cuda))
 	}
-	var want []byte
 	for d, body := range cuda {
-		script, err := os.ReadFile(filepath.Join(d, archScript))
-		if err != nil {
-			t.Errorf("%s compiles CUDA device code but has no %s: %v", d, archScript, err)
-			continue
+		if !commonFiles(d)[archScript] {
+			t.Errorf("%s compiles CUDA device code but its Dockerfile does not COPY --from=common %s",
+				d, archScript)
 		}
-		if want == nil {
-			want = script
-		} else if !bytes.Equal(want, script) {
-			t.Errorf("%s/%s differs from the other copies. It is one shared list; "+
-				"edit one copy and `cp` it over the rest.", d, archScript)
-		}
-		if !strings.Contains(body, "COPY "+archScript) || !strings.Contains(body, "sh /"+archScript) {
+		if !strings.Contains(body, "sh /"+archScript) {
 			t.Errorf("%s/Dockerfile builds CUDA code but never runs %s on the result", d, archScript)
 		}
 	}
-	// And no copy is left behind in a runner that does not build CUDA code.
+	// And no runner that builds no CUDA code takes the script.
 	for _, d := range runnerDirs(t) {
 		if _, ok := cuda[d]; ok {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(d, archScript)); err == nil {
+		if statRunnerFile(t, d, archScript) == nil {
 			t.Errorf("%s carries %s but its Dockerfile builds no CUDA device code", d, archScript)
 		}
 	}
@@ -113,7 +107,7 @@ func runArchScript(t *testing.T, env []string, targets ...string) (string, int) 
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
-	script, _ := filepath.Abs(filepath.Join("clockprobe", archScript))
+	script, _ := filepath.Abs(filepath.Join(commonDir, archScript))
 	binPath := ""
 	for _, e := range env {
 		if v, ok := strings.CutPrefix(e, "BIN="); ok {

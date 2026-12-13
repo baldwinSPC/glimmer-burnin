@@ -171,7 +171,7 @@ RUN set -e; \
 COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 # hplmxp_core.h is the CUDA-free maths (unit-tested by cxxtest/ under `make
 # test`); device_fold.h and nvml_dynamic.h are shared with the other NVIDIA
-# runners and runners/sharedsource_test.go refuses drift between the copies.
+# runners through runners/common.
 COPY hpl_mxp.cu hplmxp_core.h /src/
 COPY --from=common device_fold.h nvml_dynamic.h /src/
 
@@ -207,7 +207,7 @@ RUN set -eu; \
 
 # The image must carry device code for every part in the catalog; the target
 # list lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/hpl-mxp-solver
 
 # Every cubin the image claims is really in the binary, and the PTX fallback

@@ -50,12 +50,11 @@ a fleet can chart them as a single series. Two independently written heaters
 would have produced two different numbers under one metric name, which is the
 exact failure `pkg/contract`'s naming rules exist to prevent.
 
-`soak_core.cuh` and `nvml_dynamic.h` are **byte-identical copies** in both runner
-directories, because the publish workflow builds each runner with its own
-directory as the Docker build context and `COPY` cannot reach outside a build
-context. `TestSharedSoakSourcesAreIdentical` in
-[`soak_contract_test.go`](soak_contract_test.go) fails if the copies drift.
-Edit one, copy it to the other.
+`soak_core.cuh` and `nvml_dynamic.h` live once, in
+[`../common`](../common), and both runners take them with `COPY --from=common`
+through the named build context `common=runners/common` (#693). Edit the one
+copy there; [`soak_contract_test.go`](soak_contract_test.go) checks that every
+soak runner still takes it.
 
 ---
 
@@ -318,13 +317,13 @@ At open, the descriptor is positioned at the ring buffer's **current tail**
 (`lseek(fd, 0, SEEK_END)`, the same "start from now" operation `dmesg` uses),
 so an Xid that happened *before* this soak — last week, or during the previous
 test in the profile — is never counted against this soak's window.
-[`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h) is the implementation, shared
-byte-identically by all four soak-family runners and unit-tested without a GPU
-in [`kmsg/kmsg_watch_test.cc`](kmsg/kmsg_watch_test.cc).
+[`kmsg/kmsg_watch.h`](../common/kmsg/kmsg_watch.h) is the implementation, one
+copy in `runners/common` shared by all four soak-family runners and unit-tested
+without a GPU in [`kmsg/kmsg_watch_test.cc`](../common/kmsg/kmsg_watch_test.cc).
 
 **Fatal events are classified and attributed by PCI address.** Beyond counting,
 the watch classifies each line with the signature table in
-[`kmsg/kernsig_table.h`](kmsg/kernsig_table.h), generated from `pkg/kernsig` by
+[`kmsg/kernsig_table.h`](../common/kmsg/kernsig_table.h), generated from `pkg/kernsig` by
 `go run ./hack/kernsigstamp` (the same table host-health uses). A line the table
 classes fatal (for example Xid 48, 79 or 95, an amdgpu ring timeout, RAS poison,
 critical temperature) on a device this run exercised is a **runner-level Fail**.

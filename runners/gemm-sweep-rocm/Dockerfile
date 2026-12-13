@@ -4,9 +4,9 @@
 # part's own matrix instructions: WMMA on RDNA3/3.5, MFMA on CDNA.  See
 # gemm_sweep_rocm.cc and ../gemm-sweep.
 #
-# precision.h, load_envelope.h, device_fold.h and gfx_offload.h are byte-identical
-# copies of other runners' files (runners/sharedsource_test.go fails if they
-# drift).  They are copies because each runner is its own Docker build context.
+# precision.h, load_envelope.h, device_fold.h and gfx_offload.h are shared with
+# other runners: one copy each, in runners/common, taken with COPY --from=common
+# (#693).
 #
 # PLATFORM: linux/amd64 ONLY, deliberately — same reasoning as the other -rocm
 # runners.  ci.yml excludes the arm64 matrix leg and publish-runner.yml
@@ -52,7 +52,8 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY gemm_sweep_rocm.cc gfx_precision.h rocm_targets check_offload.sh /src/
+COPY gemm_sweep_rocm.cc gfx_precision.h /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common precision.h tile_layout.h load_envelope.h device_fold.h gfx_offload.h amd_health.h amd_ras.h /src/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the
 # binary is then asked what code it actually carries: check_offload.sh fails the

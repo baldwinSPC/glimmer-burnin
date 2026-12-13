@@ -29,9 +29,11 @@ import (
 // answer (#646). Its first slice is pkg/engine: the phase rules below now run
 // through one engine.Outcome in both dispatchers, and engine_test.go runs
 // pkg/engine/enginetest's table through this package's path. The repeat/retry
-// and segment rules are pkg/engine's Loop too, and engine_loop_test.go runs
-// enginetest's loop table through runTest; the rows below stay as this
-// package's own record of them.
+// and segment rules are pkg/engine's Loop too, asked once per attempt by
+// engine.Complete, and runTest drives its attempts through engine.Driver over
+// a containerLauncher (launcher.go), as the operator drives its Node-scope pods
+// over a podLauncher. engine_loop_test.go runs enginetest's loop table through
+// runTest; the rows below stay as this package's own record of them.
 
 // fakeRuntime replays scripted executions, so the engine can be exercised with
 // no container runtime present.

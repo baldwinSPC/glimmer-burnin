@@ -4,10 +4,9 @@
 # PCIe) peer link of the node for the whole duration budget, verifies every
 # word that crosses, and judges each directed link.  See README.md.
 #
-# The engine (p2p_soak.h) is byte-identical with runners/p2p-link-soak;
-# device_fold.h, gfx_offload.h, amd_health.h and kmsg/ are byte-identical
-# copies of the ROCm soak family's.  runners/sharedsource_test.go and
-# runners/thermal-soak/soak_contract_test.go fail if any copy drifts.
+# The engine (p2p_soak.h) is shared with runners/p2p-link-soak, and
+# device_fold.h, gfx_offload.h, amd_health.h and kmsg/ with the ROCm soak
+# family: one copy each, in runners/common, taken with COPY --from=common (#693).
 #
 # PLATFORM: linux/amd64 ONLY, deliberately — the same reasoning as the other
 # -rocm runners.  ci.yml excludes the arm64 leg and publish-runner.yml lists
@@ -47,7 +46,8 @@ RUN set -eu; \
       exit 1; \
     }
 
-COPY p2p_link_soak_rocm.cc xgmi_ras.h rocm_targets check_offload.sh /src/
+COPY p2p_link_soak_rocm.cc xgmi_ras.h /src/
+COPY --from=common rocm_targets check_offload.sh /src/
 COPY --from=common p2p_soak.h amd_ras.h amd_health.h gfx_offload.h device_fold.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 # The offload list is rocm_targets unless GPU_TARGETS overrides it, and the

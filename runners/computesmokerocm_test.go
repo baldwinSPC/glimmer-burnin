@@ -36,7 +36,7 @@ func TestComputeSmokeRocmBuildsItsCdnaPath(t *testing.T) {
 	targets := strings.Fields(m[1])
 	if len(targets) == 0 {
 		targets = readRocmTargets(t, "compute-smoke-rocm")
-		source = "compute-smoke-rocm/rocm_targets " + strconv.Quote(strings.Join(targets, " "))
+		source = "common/rocm_targets " + strconv.Quote(strings.Join(targets, " "))
 	}
 	has := func(want string) bool {
 		for _, t := range targets {

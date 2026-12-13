@@ -8,8 +8,12 @@
 // differently, fails there.
 //
 // LoopCases is the attempt-loop table: sequences of executions that each
-// dispatcher feeds through its real loop (completeAttempt, runTest), checking
-// the verdict, the bookkeeping and every attempt's trigger.
+// dispatcher feeds through its real loop (completeAttempt and the operator's
+// podLauncher, runTest's containerLauncher), checking the verdict, the
+// bookkeeping and every attempt's trigger.
+//
+// Fake is a scripted Launcher, Ledger and Recorder with no I/O, for testing
+// engine.Driver's own sequence in both of the shapes the real launchers take.
 package enginetest
 
 import (
