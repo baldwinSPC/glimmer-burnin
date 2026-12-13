@@ -12,7 +12,13 @@
 //
 // Faults are injected per node: a lost device, an uncorrected ECC count, a
 // thermally throttled board, a fabric link that drops during the observation
-// window.
+// window, one device straggling behind its peers.
+//
+// Peer spreads (sustainedClockSpreadPct and the like) are printed where the
+// runner prints them, computed as device_fold.h's spreadOf would from the
+// simulated per-device figures: n/a on one device, 0.00 across identical
+// healthy devices, and large under a Straggler. They are as synthesised as
+// every other figure here.
 //
 // WHAT THIS IS NOT. Nothing here runs a kernel. Device runners (the CUDA and
 // HIP soak, smoke and bandwidth kernels) are out of scope, and so is the C++

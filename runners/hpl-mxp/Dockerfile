@@ -170,9 +170,11 @@ RUN set -e; \
 
 COPY --from=mpi-build /opt/ompi/ /opt/ompi/
 # hplmxp_core.h is the CUDA-free maths (unit-tested by cxxtest/ under `make
-# test`); device_fold.h and nvml_dynamic.h are shared with the other NVIDIA
-# runners through runners/common.
-COPY hpl_mxp.cu hplmxp_core.h /src/
+# test`) and hplmxp_watch.h the CUDA-free NVML half of `watch` (driven against a
+# stand-in libnvidia-ml by runners/hplmxpwatch_test.go); device_fold.h and
+# nvml_dynamic.h are shared with the other NVIDIA runners through
+# runners/common.
+COPY hpl_mxp.cu hplmxp_core.h hplmxp_watch.h /src/
 COPY --from=common device_fold.h nvml_dynamic.h /src/
 
 # The gencode this binary is built with, recorded for its probe's own check
