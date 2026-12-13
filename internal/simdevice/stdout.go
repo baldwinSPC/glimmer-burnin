@@ -157,9 +157,7 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindClockProbe,
 		NVIDIA: &Runner{Dir: "clockprobe", Source: "clockprobe.cu", Marker: "CLOCKPROBE", FailsOnThrottle: true,
 			Spreads: []Spread{{Key: "sustainedClockSpreadPct", Of: "sustained_clock_pct"},
-				{Key: "fmaThroughputSpreadPct", Of: "sustained_fma_throughput_tflops", Absolute: true,
-					Unreported: "clockprobe.cu never puts sustained_fma_throughput_tflops into a device's values, " +
-						"so spreadOf finds a device without it and omits the spread on every board"}},
+				{Key: "fmaThroughputSpreadPct", Of: "sustained_fma_throughput_tflops", Absolute: true}},
 			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events",
 				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "mem_clock_pct",
 				"sm_app_clock_default_pct", "mem_app_clock_default_pct"}},

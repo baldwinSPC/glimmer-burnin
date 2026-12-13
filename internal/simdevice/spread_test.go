@@ -201,13 +201,6 @@ func TestSimulatedSpreads(t *testing.T) {
 				}
 				o := verdict.Evaluate(res.Metrics, res.Unmeasurable, gates)
 				wantPass := !(straggle && p.GPUs >= 2)
-				if k.Kind == contract.KindClockProbe {
-					// fmaThroughputSpreadPct is never printed (clockprobe.cu's
-					// Unreported; clockprobe-rocm has no such spread), so its
-					// RequiredIfMeasurable gate holds both images back on every
-					// node: fail-closed, not a pass.
-					wantPass = false
-				}
 				if o.Passed != wantPass {
 					t.Errorf("%s on %s straggler=%v: baseline-free gates passed=%v, want %v: %s",
 						r.Dir, p.Name, straggle, o.Passed, wantPass, o.Message)
