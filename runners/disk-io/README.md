@@ -64,10 +64,32 @@ refusal depends on why:
 
 - a **non-Linux platform** has no `O_DIRECT` at all, so the runner **skips**
   (`DISK_IO_SKIP`) before touching anything;
-- a **filesystem that refuses `O_DIRECT`** (tmpfs, an overlay) is an **Error**
-  (exit 3): the declared directory is not on a block device, which is a
-  configuration fault, not evidence that this node's disks are outside
-  acceptance.
+- a **target that is not on a block device** is an **Error** (exit 3), refused
+  before a byte is written: the declared directory is the wrong place, which is
+  a configuration fault, not evidence that this node's disks are outside
+  acceptance. See below.
+
+### RAM-backed and non-block targets are refused by type, not by the open
+
+This runner used to rely on the `O_DIRECT` open failing on tmpfs. **Since Linux
+6.6 tmpfs accepts `O_DIRECT`**, and on a 6.8 kernel a tmpfs target *passed* at
+RAM speed (9.4M random-read IOPS) — memory certified as a drive. So before
+measuring, the runner identifies the target with `statfs` and the directory's
+device number (`fsbacking.go`) and refuses, with `DISK_IO_ERROR` and nothing
+measured:
+
+| target | why |
+|---|---|
+| tmpfs (and devtmpfs), ramfs | memory |
+| overlay | a container filesystem, possibly over tmpfs; a hostPath of the node's disk is never one |
+| any filesystem on an anonymous device (major 0): NFS, FUSE, 9p, CIFS, hugetlbfs, … | no block device behind it on this node |
+| a filesystem over a `zram*` or `ram*` (brd) block device | memory with a block device's name; detected through `/sys/dev/block` when readable |
+| a target whose filesystem cannot be identified at all | refused rather than measured on trust |
+
+btrfs, ZFS and bcachefs give their mounts anonymous device numbers by design
+and are block-backed, so they are measured. A filesystem this does not name
+but that sits on a real block device (ext4, xfs, f2fs, LVM, md) is measured.
+Not detected: a loop device whose backing file is itself on tmpfs.
 
 ## Contract
 
@@ -187,8 +209,9 @@ meaningfully above `ioLatencyUs` (500us vs 167us).
 
 Not yet verified on real hardware: the free-space refusal against an
 actually-near-full volume, cleanup after a SIGKILL mid-write, a non-4KiB-
-multiple block size being refused, and the Error on a filesystem that refuses
-O_DIRECT outright (tmpfs/overlay) — this fleet's disks all take it. See #242.
+multiple block size being refused, and the filesystem refusal above re-run on
+a real tmpfs, overlay and zram target on a 6.6+ kernel (the finding that
+prompted it came from a 6.8 kernel, where tmpfs passed). See #242.
 
 ## Random reads (#545)
 

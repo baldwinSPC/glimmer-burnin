@@ -86,6 +86,10 @@ func isDirectory(p string) bool {
 // freeSpace is the seam for the free-space read, which only exists on Linux.
 var freeSpace = freeBytes
 
+// targetFS is the seam for identifying a target's filesystem (fsbacking.go),
+// which also only exists on Linux.
+var targetFS = identifyFS
+
 // config is what every directory is measured with.
 type config struct {
 	sizeMB, blockKB int
@@ -273,6 +277,17 @@ func measureDir(dir string, cfg config, window time.Duration) outcome {
 	o := outcome{dir: dir, depth: cfg.depth}
 	target, err := targetFile(dir)
 	if err != nil {
+		return o.stop(exitError, "%v", err)
+	}
+
+	// Before anything else about the target: a directory on tmpfs takes
+	// O_DIRECT since Linux 6.6, so nothing later would tell it from a disk.
+	id, err := targetFS(dir)
+	if err != nil {
+		return o.stop(exitError, "could not identify the filesystem of %s: %v — the write is refused rather "+
+			"than measured on trust that it is a disk", dir, err)
+	}
+	if err := backingCheck(dir, id); err != nil {
 		return o.stop(exitError, "%v", err)
 	}
 

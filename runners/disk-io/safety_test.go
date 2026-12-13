@@ -132,6 +132,7 @@ func TestALeftoverFileSurvivesTheRefusal(t *testing.T) {
 	t.Setenv("DISK_IO_SIZE_MB", "1")
 	t.Setenv("DISK_IO_BLOCK_KB", "64")
 	t.Setenv("BURNIN_DURATION_SECONDS", "5")
+	onADisk(t)
 	code := run()
 
 	if code != exitError {
@@ -176,6 +177,7 @@ func TestATargetTheRunnerCannotCreateIsAnErrorAndNotAFailedDisk(t *testing.T) {
 	t.Setenv("DISK_IO_SIZE_MB", "1")
 	t.Setenv("DISK_IO_BLOCK_KB", "64")
 	t.Setenv("BURNIN_DURATION_SECONDS", "5")
+	onADisk(t)
 	code := run()
 
 	if code == exitFail {
@@ -251,6 +253,7 @@ func TestAReadThatNeverReachedTheDeviceIsAnErrorNotAFailedDisk(t *testing.T) {
 	t.Setenv("DISK_IO_SIZE_MB", "1")
 	t.Setenv("DISK_IO_BLOCK_KB", "64")
 	t.Setenv("BURNIN_DURATION_SECONDS", "30")
+	onADisk(t)
 
 	code := run()
 
