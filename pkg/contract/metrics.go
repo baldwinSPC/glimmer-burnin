@@ -949,6 +949,111 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// Run configuration and build facts a runner prints before it looks for a
+	// device: inputs echoed back, never measurements of the part. Each is
+	// Evidence so a run that found no device may carry it.
+	"sampleIntervalMs": {
+		Name: "sampleIntervalMs", Unit: UnitMilliseconds,
+		Description:  "the telemetry sampling cadence the runner was configured with (after clamping), echoed back; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"progressIntervalS": {
+		Name: "progressIntervalS", Unit: UnitSeconds,
+		Description:  "how often a soak prints a progress snapshot, as configured (after clamping); a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"soakMemoryFraction": {
+		Name: "soakMemoryFraction", Unit: UnitNone,
+		Description:  "the fraction of device memory a soak was configured to fill with operands (BURNIN_SOAK_MEMORY_FRACTION; 0, the default, means a single operand set); a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempCeilingC": {
+		Name: "tempCeilingC", Unit: UnitCelsius,
+		Description:  "the edge-temperature ceiling thermal-soak judges the part against: from THERMAL_SOAK_MAX_TEMP_C, or the part class's default, echoed back so a verdict can be read against its bar; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempCeilingClass": {
+		Name: "tempCeilingClass", Unit: UnitNone,
+		Description:  "the part class whose default temperature ceilings thermal-soak-rocm applied (\"none\" when no visible device matched a class); a label for tempCeilingC",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"tempCeilingSource": {
+		Name: "tempCeilingSource", Unit: UnitNone,
+		Description:  "where tempCeilingC came from: \"env\" (THERMAL_SOAK_MAX_TEMP_C), \"class\" (the part class's default) or \"fallback\" (no class matched); a label for tempCeilingC",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"swingOnSeconds": {
+		Name: "swingOnSeconds", Unit: UnitNone,
+		Description:  "the on-phase length of each power-swing cycle, in seconds, as configured; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"swingOffSeconds": {
+		Name: "swingOffSeconds", Unit: UnitNone,
+		Description:  "the off-phase length of each power-swing cycle, in seconds, as configured; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"swingRampWindowS": {
+		Name: "swingRampWindowS", Unit: UnitSeconds,
+		Description:  "how long after each power-swing ramp starts counts as post-ramp (BURNIN_POWER_SWING_RAMP_WINDOW_S, after clamping), echoed back; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"bufferMib": {
+		Name: "bufferMib", Unit: UnitNone,
+		Description:  "the per-buffer size, in MiB, memory-bw-rocm was configured to copy; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"copyPasses": {
+		Name: "copyPasses", Unit: UnitNone,
+		Description:  "how many copy passes memory-bw-rocm was configured to time per direction; a configured input, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"transferSizeBytes": {
+		Name: "transferSizeBytes", Unit: UnitNone,
+		Description:  "the bytes moved per timed copy, as configured; a configured input that makes bandwidth figures comparable, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"m": {
+		Name: "m", Unit: UnitNone,
+		Description:  "the M dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"n": {
+		Name: "n", Unit: UnitNone,
+		Description:  "the N dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"k": {
+		Name: "k", Unit: UnitNone,
+		Description:  "the K dimension of compute-smoke's fixed self-check GEMM, compiled into the image; a build fact, not a measurement",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"builtGfxTargets": {
+		Name: "builtGfxTargets", Unit: UnitNone,
+		Description:  "the gfx targets this ROCm runner IMAGE was compiled for (\"gfx90a gfx942\"), the ROCm analog of builtCudaArch; a property of the image, not of the part it landed on",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvbandwidthRef": {
+		Name: "nvbandwidthRef", Unit: UnitNone,
+		Description:  "the nvbandwidth git tag memory-bw's image was built from, the provenance of every number it publishes; a property of the image, not of the part",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"clockFloorPct": {
 		Name: "clockFloorPct", Unit: UnitPercent,
 		Description:  "the sustained-clock floor the runner was configured with, echoed back so a verdict can be read against the bar it was judged by; a configured input, not a measurement",
