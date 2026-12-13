@@ -200,3 +200,122 @@ func TestMakeDeployExists(t *testing.T) {
 			"cluster along with them. A verdict is worth more than a tidy uninstall.")
 	}
 }
+
+// readmeSection returns the body of a "## " section of the chart README, from
+// its heading up to the next one.
+func readmeSection(t *testing.T, readme, heading string) string {
+	t.Helper()
+	i := strings.Index(readme, "\n"+heading+"\n")
+	if i < 0 {
+		t.Fatalf("the chart README has no %q section", heading)
+	}
+	body := readme[i+1+len(heading):]
+	if j := strings.Index(body, "\n## "); j >= 0 {
+		body = body[:j]
+	}
+	return body
+}
+
+// shellCommands returns the commands in the sh fences of doc, with backslash
+// continuations joined onto one line.
+func shellCommands(doc string) []string {
+	var cmds []string
+	var cur strings.Builder
+	in := false
+	pending := false
+	for _, line := range strings.Split(doc, "\n") {
+		switch {
+		case strings.HasPrefix(line, "```sh"):
+			in = true
+			continue
+		case strings.HasPrefix(line, "```"):
+			in = false
+			continue
+		}
+		if !in {
+			continue
+		}
+		if pending {
+			cur.WriteString(" ")
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasSuffix(trimmed, "\\") {
+			cur.WriteString(strings.TrimSpace(strings.TrimSuffix(trimmed, "\\")))
+			pending = true
+			continue
+		}
+		cur.WriteString(trimmed)
+		pending = false
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			cmds = append(cmds, s)
+		}
+		cur.Reset()
+	}
+	return cmds
+}
+
+// argAfter returns the word following flag in words, or "".
+func argAfter(words []string, flag string) string {
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == flag {
+			return words[i+1]
+		}
+	}
+	return ""
+}
+
+// The CRD upgrade commands in the chart README must be runnable as written.
+//
+// The README once pointed kubectl at a directory URL on a stale tag, which
+// kubectl cannot apply and which described CRDs from another release. This
+// checks each documented command against what the chart actually ships: a local
+// path must exist, a version must be this chart's, and a tag must be its tag.
+func TestTheCRDUpgradeCommandsAreValid(t *testing.T) {
+	chart := read(t, "deploy/charts/glimmer-burnin/Chart.yaml")
+	version := field(t, chart, "version:")
+	appVersion := strings.Trim(field(t, chart, "appVersion:"), `"`)
+	if appVersion != "v"+version {
+		t.Fatalf("Chart.yaml has version %s and appVersion %s; the README commands "+
+			"are written for version %s, whose tag is v%s", version, appVersion, version, version)
+	}
+
+	cmds := shellCommands(readmeSection(t, read(t, "deploy/charts/glimmer-burnin/README.md"), "## CRDs and upgrades"))
+	var applies, checkouts int
+	for _, cmd := range cmds {
+		words := strings.Fields(cmd)
+		if strings.Contains(cmd, "kubectl apply") {
+			applies++
+			path := argAfter(words, "-f")
+			switch {
+			case path == "":
+				t.Errorf("the README's kubectl apply has no -f argument: %q", cmd)
+			case strings.Contains(path, "://"):
+				t.Errorf("the README applies the URL %q. kubectl apply -f takes a file or a "+
+					"local directory, not a directory URL, so this command fails as written.", path)
+			case path == "-":
+				// Standard input is not a path to check.
+			default:
+				if path != "deploy/charts/glimmer-burnin/crds/" {
+					t.Errorf("the README applies %q; the CRDs the chart ships are in deploy/charts/glimmer-burnin/crds/", path)
+				}
+				info, err := os.Stat(filepath.Join("..", "..", path))
+				if err != nil || !info.IsDir() {
+					t.Errorf("the README applies %q, which is not a directory in this checkout (%v)", path, err)
+				}
+			}
+		}
+		if strings.Contains(cmd, "helm show crds") {
+			t.Errorf("the README documents %q, but this release line publishes no chart to a registry", cmd)
+		}
+		if strings.HasPrefix(cmd, "git checkout ") {
+			checkouts++
+			if got := words[len(words)-1]; got != "v"+version {
+				t.Errorf("the README checks out tag %s; Chart.yaml is version %s, tag v%s", got, version, version)
+			}
+		}
+	}
+	if applies == 0 || checkouts == 0 {
+		t.Fatalf("the CRD upgrade section documents %d apply and %d checkout command(s); "+
+			"this guard expects both forms and is not reading them", applies, checkouts)
+	}
+}

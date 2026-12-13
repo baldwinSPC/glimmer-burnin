@@ -325,6 +325,31 @@ jobs:
           # with them. The samples are validated against a real apiserver in
           # test/envtest, where no controller is watching.
 
+      # The chart README's CRD upgrade command, run as written. It once named a
+      # directory URL that kubectl cannot apply, and the static check of its
+      # words in hack/chart cannot tell whether an apiserver accepts it. The line
+      # is read from the README rather than restated here, so the command a
+      # reader copies is the command CI ran. Over the CRDs applied above it is an
+      # upgrade in place: server-side apply taking fields over from client-side
+      # apply, which is the case --force-conflicts is there for.
+      - name: Run the chart README's CRD upgrade command
+        run: |
+          set -euo pipefail
+          readme=deploy/charts/glimmer-burnin/README.md
+          line='^kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/$'
+          if [ "$(grep -cE "$line" "$readme" || true)" != 1 ]; then
+            echo "::error::$readme must document exactly one line matching $line; update this step with the README"
+            exit 1
+          fi
+          cmd=$(grep -E "$line" "$readme")
+          echo "+ $cmd"
+          # Word-split on purpose rather than eval'd: the whole line is matched above.
+          # shellcheck disable=SC2086
+          $cmd
+          for f in deploy/charts/glimmer-burnin/crds/*.yaml; do
+            kubectl wait --for=condition=Established --timeout=120s -f "$f"
+          done
+
       - name: Build and load the operator image
         run: |
           set -euo pipefail
