@@ -542,9 +542,28 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 
 	switch spec.GPUAccess {
 	case GPUNvidia:
-		if r.GPUFlagStyle == GPUFlagCDI {
+		// GPUCount devices 0..N-1, or the board. The plugin's choice of WHICH
+		// N is not reproducible here, and needs not be: the runner reads
+		// identity (PCI bus ID) per device, so the record says which ran.
+		switch {
+		case spec.GPUCount > 0 && r.GPUFlagStyle == GPUFlagCDI:
+			for i := 0; i < spec.GPUCount; i++ {
+				args = append(args, "--device", "nvidia.com/gpu="+strconv.Itoa(i))
+			}
+		case spec.GPUCount > 0:
+			ids := make([]string, spec.GPUCount)
+			for i := range ids {
+				ids[i] = strconv.Itoa(i)
+			}
+			// docker reads --gpus as CSV, so a list is quoted inside the value.
+			v := "device=" + strings.Join(ids, ",")
+			if len(ids) > 1 {
+				v = `"` + v + `"`
+			}
+			args = append(args, "--gpus", v)
+		case r.GPUFlagStyle == GPUFlagCDI:
 			args = append(args, "--device", "nvidia.com/gpu=all")
-		} else {
+		default:
 			args = append(args, "--gpus", "all")
 		}
 	case GPUAMD:

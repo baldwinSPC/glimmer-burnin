@@ -136,6 +136,7 @@ func fakeFree(t *testing.T) {
 	orig := freeSpace
 	freeSpace = func(string) (uint64, error) { return 1 << 40, nil }
 	t.Cleanup(func() { freeSpace = orig })
+	onADisk(t)
 }
 
 func TestMeasureDirPassesACleanDirectoryAndLeavesNothingBehind(t *testing.T) {

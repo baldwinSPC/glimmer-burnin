@@ -97,7 +97,9 @@ PASS on a pod handed one card, which is the case that gate exists to fail. So:
   driver or an unreadable allocation leaves the hardware unjudged.
 - The runner reports both figures: `deviceCount` (measured) and
   `devicesVisible` (what the runtime showed). Absent the variable entirely —
-  bare metal, where `--gpus all` genuinely IS the allocation — the runner
+  bare metal running a test whose limit covers the board, where `--gpus all`
+  genuinely IS the allocation (a smaller limit is isolated to that many
+  devices and does get the variable; `pkg/localrun` isolateGPUs) — the runner
   iterates every visible device and says so; that fallback is safe there
   specifically, and it is why the CSV is only ever ABSENT or COMPLETE, never
   partial. Set-but-EMPTY is not a state the operator produces, so the header

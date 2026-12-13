@@ -212,3 +212,58 @@ func acceleratorShortfallFromEnv(visible int, limitNames ...string) (string, err
 	limits, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
 	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, limitNames...)
 }
+
+// The rule for an AMD display GPU with no RAS block: is it the node's
+// accelerator, or a display GPU beside the accelerators? fingerprint-probe's
+// acceleratorCount and host-health's AMD counters both decide it here, and
+// pkg/hostinfo's copy is held to fingerprint-probe's by its conformance test.
+//
+// The shape is an amdgpu-bound function of display class, 0x0300 (VGA) or 0x0380
+// (other display), that exposes no ras/ directory. That is the integrated GPU on
+// a Ryzen or EPYC package (#600; a Ryzen 9950X3D beside four RTX PRO 6000 read
+// acceleratorCount=5), and it is also an APU that IS the node's accelerator,
+// such as gfx1151 Strix Halo. An Instinct part is never the shape: it is class
+// 0x1200, or display class with a ras/ directory.
+//
+// Which of the two it is depends only on the rest of the node. Beside an NVIDIA
+// GPU it is not an accelerator: this project runs one vendor's accelerators per
+// node, and an integrated GPU counted beside them is a device no runner
+// measures. On a node positively established to have no NVIDIA hardware it is
+// the accelerator. Anything between, where NVIDIA was neither seen nor ruled
+// out, is undetermined, and a caller must not turn that into a number.
+
+// displayGPURole is what the rule says about one function of the shape.
+type displayGPURole int
+
+const (
+	// displayGPUAccelerator: an APU on a node with no NVIDIA hardware.
+	displayGPUAccelerator displayGPURole = iota
+	// displayGPUBesideNVIDIA: an integrated GPU on a node whose accelerators
+	// are NVIDIA's. Not an accelerator.
+	displayGPUBesideNVIDIA
+	// displayGPUUndetermined: NVIDIA was neither seen nor ruled out.
+	displayGPUUndetermined
+)
+
+// amdDisplayGPUShape reports whether a PCI function is the shape the rule
+// covers. class is the sysfs class file ("0x030000"), driver the bound
+// module's name, and hasRAS whether the device directory holds ras/.
+func amdDisplayGPUShape(class, driver string, hasRAS bool) bool {
+	c := strings.ToLower(strings.TrimSpace(class))
+	return driver == "amdgpu" && !hasRAS && (strings.HasPrefix(c, "0x0300") || strings.HasPrefix(c, "0x0380"))
+}
+
+// amdDisplayGPURoleOn decides a function of the shape. nvidiaGPUOnBus is an
+// NVIDIA GPU function seen on the PCI bus; nvidiaAbsent is the positive finding
+// that the node has none (every PCI vendor file read, none NVIDIA's, and no
+// nvidia or nvgpu module loaded). Seeing one wins over a contradictory absence.
+func amdDisplayGPURoleOn(nvidiaGPUOnBus, nvidiaAbsent bool) displayGPURole {
+	switch {
+	case nvidiaGPUOnBus:
+		return displayGPUBesideNVIDIA
+	case nvidiaAbsent:
+		return displayGPUAccelerator
+	default:
+		return displayGPUUndetermined
+	}
+}

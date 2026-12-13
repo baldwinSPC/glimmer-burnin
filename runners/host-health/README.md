@@ -97,8 +97,9 @@ is reported separately as `amdBadPagesReserved`, `amdBadPagesPending` and
 **Unjudged nodes.** If NVIDIA GPUs are present on the PCI bus
 (`nvidia_pci_gpus`) but NVML cannot read them, or the closing NVML sample fails
 after the opening one succeeded, the runner exits 3 (Error): the node is unknown,
-not healthy. An integrated AMD display GPU (PCI class 0x0300 with no RAS block)
-is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
+not healthy. An integrated AMD display GPU (PCI class 0x0300 or 0x0380 with no
+RAS block; the same rule fingerprint-probe's `acceleratorCount` uses, from
+`zz_runnerlib.go`) is set aside (`amd_integrated_gpus_ignored`) and never stands in for the node's
 accelerator, except on a node positively established to have **no NVIDIA
 hardware**: every PCI function's vendor read and none is `0x10de`, no `nvidia`
 or `nvgpu` module in `/sys/module`, and nvidia-smi absent or seeing no devices.

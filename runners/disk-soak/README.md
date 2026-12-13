@@ -32,6 +32,14 @@ It is meant to run inside a mixed-load stage beside a GPU soak, `cpu-soak` and
 No `O_DIRECT` on the platform is a skip: a soak through the page cache would
 load memory, not the device.
 
+A target that is not on a block device is refused (exit 3) before the file is
+created, by `disk-io`'s filesystem check (`fsbacking.go`, byte-identical in
+both runners): tmpfs, ramfs, overlay, any filesystem on an anonymous device
+(NFS, FUSE, …; btrfs, ZFS and bcachefs excepted), and a filesystem over a
+zram or brd RAM disk. Since Linux 6.6 tmpfs accepts `O_DIRECT`, so the open no
+longer refuses it; without the check a soak there verifies RAM for the whole
+window and reports a healthy disk. See `disk-io`'s README for the table.
+
 ## Contract
 
 | exit | marker | meaning |
@@ -39,7 +47,7 @@ load memory, not the device.
 | 0 | `DISK_SOAK_PASS` | every complete pass wrote and verified |
 | 1 | `DISK_SOAK_FAIL: …` | an I/O error after the device was reached, or a block read back wrong |
 | 2 | `DISK_SOAK_SKIP: …` | no declared path, or no `O_DIRECT` |
-| 3 | `DISK_SOAK_ERROR: …` | refused (leftover file, no headroom, a relative `DISK_SOAK_PATH`, a `DISK_SOAK_BLOCK_KB` that is not a multiple of 4 KiB or exceeds `DISK_SOAK_SIZE_MB`), an open failure, or no complete pass fit the window |
+| 3 | `DISK_SOAK_ERROR: …` | refused (a RAM-backed or non-block target, leftover file, no headroom, a relative `DISK_SOAK_PATH`, a `DISK_SOAK_BLOCK_KB` that is not a multiple of 4 KiB or exceeds `DISK_SOAK_SIZE_MB`), an open failure, or no complete pass fit the window |
 
 ### Metrics
 

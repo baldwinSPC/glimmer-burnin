@@ -42,6 +42,9 @@ const (
 
 func main() { os.Exit(run()) }
 
+// targetFS is the seam for identifying the target's filesystem (fsbacking.go).
+var targetFS = identifyFS
+
 func fin(code int, format string, args ...any) int {
 	msg := fmt.Sprintf(format, args...)
 	switch code {
@@ -86,6 +89,17 @@ func run() int {
 	total -= total % uint64(block)
 	if total == 0 {
 		return fin(exitError, "a %d MiB file holds no whole %d KiB block", sizeMB, blockKB)
+	}
+
+	// Before anything else about the target: a directory on tmpfs takes
+	// O_DIRECT since Linux 6.6, so the soak would verify RAM and call it a disk.
+	id, err := targetFS(dir)
+	if err != nil {
+		return fin(exitError, "could not identify the filesystem of %s: %v — the write is refused rather than "+
+			"soaked on trust that it is a disk", dir, err)
+	}
+	if err := backingCheck(dir, id); err != nil {
+		return fin(exitError, "%v", err)
 	}
 
 	free, err := freeBytes(dir)

@@ -899,97 +899,98 @@ var conformanceMatrix = map[string]conformance{
 	//
 	// None of these can be built for their device on a CI host, so none has
 	// black-box exec cases. What the host-side unit tests (cxxtests_test.go)
-	// cover is named here;
-	// every other case runs on the host harness (hostharness_*_test.go).
+	// cover is named here; a CUDA or ROCm runner's (gpuRow) built image is
+	// also run with no GPU in CI (imagestage_test.go); every other case runs
+	// on the host harness (hostharness_*_test.go).
 
-	"clockprobe": cxxRow(map[caseID][]string{
+	"clockprobe": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"clockprobe-rocm": cxxRow(map[caseID][]string{
+	"clockprobe-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"clockprobe-rocm/sysfs_clocks_test.cc", amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"compute-smoke": cxxRow(map[caseID][]string{
+	"compute-smoke": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke/arch_match_test.cc"},
 	}),
-	"compute-smoke-rocm": cxxRow(map[caseID][]string{
+	"compute-smoke-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"compute-smoke-rocm/gfx_gate_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"compute-smoke-sm10x": cxxRow(map[caseID][]string{
+	"compute-smoke-sm10x": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke-sm10x/arch_match_test.cc"},
 	}),
 	"cpu-bench": cxxRow(nil),
-	"gemm-sweep": cxxRow(map[caseID][]string{
+	"gemm-sweep": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
 	}),
-	"gemm-sweep-rocm": cxxRow(map[caseID][]string{
+	"gemm-sweep-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"gemm-sweep-rocm/gfx_precision_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"gpudirect-storage": cxxRow(map[caseID][]string{
+	"gpudirect-storage": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"gpu-burn": cxxRow(map[caseID][]string{
+	"gpu-burn": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"gpu-burn-rocm": cxxRow(map[caseID][]string{
+	"gpu-burn-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"memory-bw": cxxRow(map[caseID][]string{
+	"memory-bw": gpuRow(map[caseID][]string{
 		caseFewerDevices:    {"common/device_fold_test.cc"},
 		caseTruncatedOutput: {"memory-bw/scan_test.cc"},
 	}),
-	"memory-bw-rocm": cxxRow(map[caseID][]string{
+	"memory-bw-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"nccl-rocm": cxxRow(map[caseID][]string{
+	"nccl-rocm": gpuRow(map[caseID][]string{
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"p2p-link-soak": cxxRow(map[caseID][]string{
+	"p2p-link-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"p2p-link-soak-rocm": cxxRow(map[caseID][]string{
+	"p2p-link-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"pcie-link-soak": cxxRow(map[caseID][]string{
+	"pcie-link-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
-	"pcie-link-soak-rocm": cxxRow(map[caseID][]string{
+	"pcie-link-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
-	"power-swing": cxxRow(map[caseID][]string{
+	"power-swing": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"power-swing-rocm": cxxRow(map[caseID][]string{
+	"power-swing-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"vram-pattern": cxxRow(map[caseID][]string{
+	"vram-pattern": gpuRow(map[caseID][]string{
 		caseFewerDevices:   {"common/device_fold_test.cc"},
 		caseFaultMidWindow: {"common/vram_pattern_test.cc:testAbsorbAndSummarize"},
 	}),
-	"vram-pattern-rocm": cxxRow(map[caseID][]string{
+	"vram-pattern-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseFaultMidWindow:    {"common/vram_pattern_test.cc:testAbsorbAndSummarize", amdRASTest},
 		caseCounterUnreadable: {amdRASTest},
 	}),
-	"thermal-soak": cxxRow(map[caseID][]string{
+	"thermal-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"thermal-soak-rocm": cxxRow(map[caseID][]string{
+	"thermal-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 }
@@ -1011,6 +1012,18 @@ func cxxRow(covered map[caseID][]string) conformance {
 		}
 	}
 	return row
+}
+
+// gpuRow is cxxRow for a CUDA or ROCm runner: its built image is run on the
+// CI host, which has no GPU, so "no device" is delegated to the image stage
+// (imagestage_test.go) as well as to anything the host-side tests cover.
+func gpuRow(covered map[caseID][]string) conformance {
+	all := map[caseID][]string{}
+	for id, refs := range covered {
+		all[id] = refs
+	}
+	all[caseNoDevice] = append(append([]string{}, covered[caseNoDevice]...), imageStageRef)
+	return cxxRow(all)
 }
 
 func dcgmEnv(dcgmi string) map[string]string {
@@ -1197,6 +1210,26 @@ func fakeEDACAndKmsg(t *testing.T, c *caseDirs) {
 	}
 }
 
+// requireTmpfsAt skips a case unless dir is a tmpfs mount, read from
+// /proc/self/mounts rather than through the runner's own statfs probe.
+func requireTmpfsAt(dir string) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, _ *caseDirs) {
+		b, err := os.ReadFile("/proc/self/mounts")
+		if err != nil {
+			t.Skipf("no /proc/self/mounts: %v", err)
+		}
+		fstype := ""
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) >= 3 && f[1] == dir {
+				fstype = f[2]
+			}
+		}
+		if fstype != "tmpfs" {
+			t.Skipf("%s is not a tmpfs mount on this host (%q)", dir, fstype)
+		}
+	}
+}
+
 func appendLine(path, line string) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -1311,6 +1344,28 @@ func init() {
 		marker:   `^DISK_SOAK_ERROR: could not use `,
 		absent:   []string{"ioErrors", "diskSoakPasses", "diskSoakVerifyErrors"},
 	})
+
+	// disk-io and disk-soak: a declared path on tmpfs. Since Linux 6.6 tmpfs
+	// accepts O_DIRECT, so the open no longer refuses it, and a disk-io run
+	// there measured RAM and passed. The filesystem check refuses it before a
+	// byte is written, and nothing measured may be printed. Runs against the
+	// real /dev/shm, so only where that is a tmpfs mount.
+	for kind, absent := range map[string][]string{
+		"disk-io":   {"ioErrors", "nvmeSmartDrives"},
+		"disk-soak": {"ioErrors", "diskSoakPasses", "diskSoakVerifyErrors"},
+	} {
+		prefix := strings.ToUpper(strings.ReplaceAll(kind, "-", "_"))
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is RAM-backed (tmpfs)",
+			env: map[string]string{prefix + "_PATH": "/dev/shm", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup:    requireTmpfsAt("/dev/shm"),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed`,
+			absent:   absent,
+		})
+	}
 
 	// The memory runners skip only a node too small to test with no cgroup
 	// limit in force; a floor larger than any machine makes every node that.
