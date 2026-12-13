@@ -4,9 +4,8 @@ The AMD runner image for the **`gpu-burn`** TestKind, selected per node with
 `imagesByVendor`. It holds a heavy SGEMM for the whole duration budget and asks:
 **does the part still get the RIGHT ANSWER while it is that hot?**
 
-Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`thermal-soak-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go`
-fails if the copies drift; the duty cycle is a trailing parameter this runner
+Its engine is `soak_core_rocm.h`, one copy in `runners/common` shared with
+`thermal-soak-rocm` and `power-swing-rocm` (#693; the duty cycle is a trailing parameter this runner
 never passes).
 
 ## ECC where there is some, `n/a` where there is none
@@ -47,8 +46,8 @@ driver-acknowledged damage, and a miscompare with `xid_count=0` is the true
 silent-corruption case, which on an ECC-less part is worth being able to state
 precisely.
 
-Shared implementation ([`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h), byte-identical
-across all four soak-family runners), same opt-in grant (`/dev/kmsg` mount +
+Shared implementation ([`kmsg/kmsg_watch.h`](../common/kmsg/kmsg_watch.h), one
+copy in `runners/common` for all four soak-family runners), same opt-in grant (`/dev/kmsg` mount +
 `privileged: true` + `runAsUser: 0`), same honest degradation
 (`xid_source=none`, `xid_count` **omitted**, never a fabricated zero). The
 pattern-narrowness reasoning and the no-`last_xid_code` decision are in

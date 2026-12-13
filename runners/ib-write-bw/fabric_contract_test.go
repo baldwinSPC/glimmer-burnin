@@ -167,13 +167,6 @@ var fabricFiles = []fabricFile{
 			"undeclared until then.",
 	},
 	{
-		name:     "assert-no-copyleft.sh",
-		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricSoakDir},
-		reason: "the build-time assertion that the perftest tree carries no GPL-only dependency. " +
-			"The three perftest-based runners all fetch that tree; nccl builds NCCL, which is " +
-			"BSD-3-Clause and asserted separately in its own Dockerfile.",
-	},
-	{
 		name:     "rendezvous.go",
 		sharedBy: []string{ibWriteBWDir, gpudirectDir, fabricBWDir},
 		reason: "the server/client control channel. nccl's copy is a DELIBERATE fork: perftest runs " +
@@ -362,6 +355,28 @@ func assertNoTwoCopiesAgree(t *testing.T, f fabricFile) {
 // remedy. A rewrite that keeps the mechanism but drops the message leaves the
 // next person with "Couldn't create CQ" and a bisect, which is precisely the
 // cost this file was written to stop paying.
+// TestPerftestRunnersAssertNoCopyleft holds the build-time assertion that the
+// perftest tree carries no GPL-only dependency. The script lives once, in
+// runners/common (#693); the three perftest-based runners all fetch that tree,
+// so each must take the script and run it. nccl builds NCCL, which is
+// BSD-3-Clause and asserted separately in its own Dockerfile.
+func TestPerftestRunnersAssertNoCopyleft(t *testing.T) {
+	const script = "assert-no-copyleft.sh"
+	for _, dir := range []string{ibWriteBWDir, gpudirectDir, fabricSoakDir} {
+		df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(df), "COPY --from=common "+script+" /"+script) ||
+			!strings.Contains(string(df), "RUN sh /"+script+" ") {
+			t.Errorf("%s/Dockerfile must COPY --from=common %s and run it on the perftest tree", dir, script)
+		}
+		if _, err := os.Stat(filepath.Join(dir, script)); err == nil {
+			t.Errorf("%s/%s is a per-runner copy; the one copy is runners/common/%s", dir, script, script)
+		}
+	}
+}
+
 func TestEveryFabricMemlockKeepsTheContainerdLesson(t *testing.T) {
 	required := []struct {
 		substr string

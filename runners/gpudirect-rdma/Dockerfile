@@ -81,7 +81,7 @@ RUN set -e; \
 
 # The copyleft guard.  DO NOT resolve a failure here by installing pciutils-dev;
 # read the script's header first.
-COPY assert-no-copyleft.sh /assert-no-copyleft.sh
+COPY --from=common assert-no-copyleft.sh /assert-no-copyleft.sh
 RUN sh /assert-no-copyleft.sh /src
 
 # CUDA is enabled by SETTING CUDA_H_PATH, not by a --enable-cuda flag: in

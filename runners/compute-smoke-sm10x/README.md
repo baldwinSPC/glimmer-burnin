@@ -77,7 +77,7 @@ cluster, the builder's auto kernel schedule) and the kernel family constant
 flipped (`kKernelFamilyMajor = 10` in `arch_match.h`). The reference comparison,
 tolerance, exit contract and multi-device iteration are unchanged.
 `arch_match.h` is a declared divergence in `runners/sharedsource_test.go`;
-`device_fold.h` is byte-identical to every other copy. `compute-smoke` itself is
+`device_fold.h` is the one copy in `runners/common`. `compute-smoke` itself is
 untouched, so its pinned image still matches its source.
 
 `arch_match_test.cc` runs under `make test` with no Docker, CUDA or GPU, and

@@ -77,7 +77,7 @@ func TestEveryBuiltCDNAArchHasThermalCeilings(t *testing.T) {
 			if strings.TrimSpace(list) == "" {
 				// Empty is the shared rocm_targets list, which is what the
 				// image then builds.
-				shared, err := os.ReadFile(filepath.Join(d, "rocm_targets"))
+				shared, err := readRunnerSource(t, d, "rocm_targets")
 				if err != nil {
 					t.Errorf("%s: GPU_TARGETS is empty and there is no rocm_targets to build from: %v", d, err)
 					continue

@@ -90,7 +90,7 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
    describes.
 5. The `-rocm` runners **only after** they are rebuilt with `GPU_TARGETS`
    naming the device's own `gfx` target. The shared default list
-   (`rocm_targets`, byte-identical in every `-rocm` runner) does not include
+   (`runners/common/rocm_targets`, taken by every `-rocm` runner) does not include
    `gfx1250`; a part whose target is not in the list gets no device code (HIP
    has no JIT fallback), and the runner reports an error (hardware unjudged),
    never a measurement. `runners/common/gfx_offload_test.cc` holds

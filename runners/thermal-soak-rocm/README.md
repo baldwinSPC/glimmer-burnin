@@ -5,9 +5,8 @@ The AMD runner image for the **`thermal-soak`** TestKind, selected per node with
 duration budget and asks: **did the part stay at clock, and cool enough not to
 trip a protective throttle?**
 
-Its engine is `soak_core_rocm.h`, shared **byte-identically** with
-`gpu-burn-rocm` and `power-swing-rocm` (`runners/sharedsource_test.go` fails
-if the copies drift). power-swing-rocm's duty cycle is an optional trailing
+Its engine is `soak_core_rocm.h`, one copy in `runners/common` shared with
+`gpu-burn-rocm` and `power-swing-rocm` (#693). power-swing-rocm's duty cycle is an optional trailing
 parameter this runner never passes, so none of its branches or `swing_*` keys
 apply here.
 Two kinds, two assertion sets, one implementation — so both kinds'
@@ -90,8 +89,8 @@ need every device on the node to answer; see `amd_health.h`.
 
 What AMD **can** measure is a driver-logged catastrophic fault. This runner
 reads its own `/dev/kmsg` over exactly the window it is soaking — the shared
-[`kmsg/kmsg_watch.h`](kmsg/kmsg_watch.h), byte-identical with both NVIDIA soak
-runners, positioned at the ring buffer's tail at start so nothing from before
+[`kmsg/kmsg_watch.h`](../common/kmsg/kmsg_watch.h), the same copy both NVIDIA
+soak runners take from `runners/common`, positioned at the ring buffer's tail at start so nothing from before
 the window is counted — and reports the count as `xid_count` → `xidEvents`.
 "Xid" is NVIDIA's word; the *severity class* the metric name means is
 vendor-independent, and on this hardware the count is of **amdgpu GPU-reset and

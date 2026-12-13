@@ -14,12 +14,16 @@ import (
 	"testing"
 )
 
-// Several runners still carry byte-identical copies of the same source file.
+// Several Go runners still carry byte-identical copies of the same source file.
 //
-// The shared C++ headers have moved to runners/common, one copy each, reached
-// through a BuildKit named context (sharedtree_test.go, #693). What is still
-// copied — the Go sources each image builds into a throwaway module from its
-// own directory, and the build scripts — is guarded here until it moves too.
+// The shared C++ headers and build scripts live in runners/common, one copy
+// each, reached through a BuildKit named context (sharedtree_test.go, #693).
+// What is still copied is Go: each runner is a main package of the root module,
+// and each image builds a throwaway module from the runner's own directory, so
+// a Go file cannot be taken from runners/common without the runner losing it
+// from its package. Those copies are guarded here. Shared .h names are still
+// swept too, because two runners may each own a header of the same name on
+// purpose (arch_match.h below).
 //
 // pins_test.go already cites this duplication as the precedent for accepting
 // other duplication — and until now NOTHING CHECKED IT. Four files were copied
@@ -93,10 +97,10 @@ func TestSharedRunnerSourcesDoNotDrift(t *testing.T) {
 				continue
 			}
 			// Only source files can be shared; a Dockerfile or README is
-			// per-runner by nature and differs legitimately everywhere.
-			if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".cuh") &&
-				!strings.HasSuffix(name, ".h") && !strings.HasSuffix(name, ".sh") &&
-				name != "rocm_targets" {
+			// per-runner by nature and differs legitimately everywhere. A
+			// shared header or build script has one copy, in runners/common,
+			// and sharedtree_test.go fails a runner that grows its own.
+			if !strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, ".h") {
 				continue
 			}
 

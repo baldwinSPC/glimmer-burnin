@@ -189,7 +189,7 @@ RUN set -eu; \
 # reports what a node can actually run.  It must contain every target NCCL was
 # built for; the catalog parts that gencode leaves out are listed in the log, not
 # failed on, because a single gencode is this runner's documented default.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN set -eu; \
     targets="$(grep -oE 'code=sm_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt | sed 's/^code=//' | tr '\n' ' ')"; \
     test -n "${targets}" || { echo "nccl: no code=sm_XX in NCCL_GENCODE '$(cat /opt/nccl/lib/gencode.txt)'" >&2; exit 1; }; \

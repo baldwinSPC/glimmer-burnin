@@ -99,7 +99,7 @@ RUN mkdir -p /out && /usr/local/cuda/bin/nvcc \
 # The image must carry device code for every part in the catalog; which sm_*
 # targets a build really has is otherwise checked by nobody.  The target list
 # lives in assert-cuda-arch.sh, shared byte for byte by every CUDA runner.
-COPY assert-cuda-arch.sh /assert-cuda-arch.sh
+COPY --from=common assert-cuda-arch.sh /assert-cuda-arch.sh
 RUN sh /assert-cuda-arch.sh /out/clockprobe
 
 # Fail the build rather than ship an image that silently drags in an NVIDIA .so.
