@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -220,9 +221,20 @@ func TestConformanceKeysAreKeysTheRunnerPrints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !dirHasGoSources(t, dir) {
+			// A C++ runner prints through its own sources and the headers
+			// its Dockerfile takes from runners/common.
+			paths = nil
+			for _, f := range runnerSourceFiles(t, dir) {
+				switch filepath.Ext(f) {
+				case ".cu", ".cuh", ".cc", ".h", ".cpp", ".hpp":
+					paths = append(paths, f)
+				}
+			}
+		}
 		var src strings.Builder
 		for _, p := range paths {
-			if strings.HasSuffix(p, "_test.go") {
+			if strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, "_test.cc") {
 				continue
 			}
 			b, err := os.ReadFile(p)
@@ -231,8 +243,13 @@ func TestConformanceKeysAreKeysTheRunnerPrints(t *testing.T) {
 			}
 			src.Write(b)
 		}
+		cxx := !dirHasGoSources(t, dir)
 		for _, k := range keys {
-			if !strings.Contains(src.String(), `"`+k+`"`) {
+			// A C++ runner usually prints a key inside its format string:
+			// "key=%.2f\n", or a later key of the same line.
+			printed := strings.Contains(src.String(), `"`+k+`"`) ||
+				(cxx && regexp.MustCompile(`[^A-Za-z0-9_]`+regexp.QuoteMeta(k)+`=`).MatchString(src.String()))
+			if !printed {
 				t.Errorf("runners/%s: the matrix asserts on %q, which no longer appears in the runner's sources — "+
 					"rename it here, or the assertion checks a key nothing prints", dir, k)
 			}

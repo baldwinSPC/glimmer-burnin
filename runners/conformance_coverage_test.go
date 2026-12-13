@@ -106,7 +106,12 @@ func countWant(entry conformance, v runner.Verdict, needMarker bool) int {
 // against the stand-in driver (soakharness_test.go): its Error cases are judged
 // for measurands, and its unread counters for omission rather than n/a.
 func hostHarnessRan(entry conformance) bool {
-	return contains(entry.delegated[caseTelemetryMissing], soakHarnessTest)
+	for _, refs := range entry.delegated {
+		if contains(refs, soakHarnessTest) || contains(refs, hostHarnessTest) {
+			return true
+		}
+	}
+	return false
 }
 
 func errorCell(entry conformance, isGo bool) coverageCell {
