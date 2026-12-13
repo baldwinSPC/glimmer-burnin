@@ -326,6 +326,14 @@ func AnnotationReleaseHoldKey() string { return identity.Key("release-hold") }
 // Deprecated: use AnnotationReleaseHoldKey(); correct only for the default label domain.
 const AnnotationReleaseHold = "burnin.glimmer.ai/release-hold"
 
+// AnnotationHoldReleasedKey is written on a NODE by the operator when it clears
+// a failure hold, in the same update. Its value is the Run of the hold it
+// cleared ("<namespace>/<name>/<uid>"). It is the durable record that a human
+// released that run's hold, so a later pass of the same run (a retried
+// cleanup, or one working from a stale view of the run) does not place the
+// hold again and silently undo the release. A later release overwrites it.
+func AnnotationHoldReleasedKey() string { return identity.Key("hold-released") }
+
 // FailureHoldRecord is the value of AnnotationFailureHoldKey().
 type FailureHoldRecord struct {
 	// Run is "<namespace>/<name>/<uid>" of the run that held the node.
