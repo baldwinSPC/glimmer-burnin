@@ -61,12 +61,23 @@ import (
 
 // memoryPeersDir is the kernel's generic registration point for peer-memory
 // providers. Its ABSENCE is the strongest single signal that no provider exists.
-const memoryPeersDir = "/sys/kernel/mm/memory_peers"
+var memoryPeersDir = filepath.Join(FabricSysfsRoot(), "kernel", "mm", "memory_peers")
 
 // nvidiaGPUDir is where the NVIDIA driver publishes one directory per GPU it has
 // bound. It is present in a container that was given a GPU by the NVIDIA
 // Container Toolkit.
-const nvidiaGPUDir = "/proc/driver/nvidia/gpus"
+var nvidiaGPUDir = filepath.Join(procRoot(), "driver", "nvidia", "gpus")
+
+// procRoot is /proc unless BURNIN_PROC_ROOT names a fixture tree, and sysfs
+// paths are under FabricSysfsRoot (BURNIN_FABRIC_SYSFS): the seams a test uses
+// to stage a node with a GPU and a peer-memory provider. A pod never sets
+// either, so the runner reads the node itself.
+func procRoot() string {
+	if v := strings.TrimSpace(os.Getenv("BURNIN_PROC_ROOT")); v != "" {
+		return v
+	}
+	return "/proc"
+}
 
 // applicability is the result of looking, in enough detail that the SKIP message
 // can say what was looked at rather than merely what was concluded.
@@ -180,10 +191,10 @@ func gpuModel(informationPath string) string {
 // rather than /sys/module because a builtin module has no /sys/module entry on
 // some kernels, and both are checked for the same reason.
 func moduleLoaded(name string) bool {
-	if _, err := os.Stat("/sys/module/" + name); err == nil {
+	if _, err := os.Stat(filepath.Join(FabricSysfsRoot(), "module", name)); err == nil {
 		return true
 	}
-	b, err := os.ReadFile("/proc/modules")
+	b, err := os.ReadFile(filepath.Join(procRoot(), "modules"))
 	if err != nil {
 		return false
 	}

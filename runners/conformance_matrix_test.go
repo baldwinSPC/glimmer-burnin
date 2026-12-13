@@ -140,11 +140,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "tests the one fabric domain fi_info resolves; there is no device budget",
 		},
-		gaps: map[caseID]string{
-			caseFaultMidWindow: "fabtests is first exec'd after a provider and a peer are found; " + needsDeviceSimulation,
-			caseTimeout:        needsDeviceSimulation,
-			caseSIGTERM:        "the measurement window opens only with a provider and a live peer; " + needsDeviceSimulation,
-		},
 	},
 
 	"hpl-mxp": {
@@ -174,7 +169,6 @@ var conformanceMatrix = map[string]conformance{
 		gaps: map[caseID]string{
 			caseTelemetryMissing:  "power and temperature come from NVML inside the solver binary; " + needsDeviceSimulation,
 			caseCounterUnreadable: needsDeviceSimulation,
-			caseSIGTERM:           "the solve window opens only after the solver finds a GPU; " + needsDeviceSimulation,
 		},
 	},
 
@@ -214,11 +208,6 @@ var conformanceMatrix = map[string]conformance{
 				"hpl-mxp-rocm/control_test.go:TestGatherWorkersNamesTheMissingRank",
 				"hpl-mxp-rocm/control_test.go:TestAWorkerThatLosesRankZeroErrors",
 			},
-		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing: "the hwmon watcher reads /sys/class/drm with no override; " + needsDeviceSimulation,
-			caseToolNotFound:     "mpirun and rochplmxp are first exec'd after a render node is found; " + needsDeviceSimulation,
-			caseSIGTERM:          "the solve window opens only with an accelerator; " + needsDeviceSimulation,
 		},
 	},
 
@@ -407,7 +396,6 @@ var conformanceMatrix = map[string]conformance{
 			caseToolNotFound:     "drives no external tool",
 		},
 		gaps: map[caseID]string{
-			caseFaultMidWindow: "an I/O error mid-pass needs a faulting block device; " + needsDeviceSimulation,
 			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
 				"no SIGTERM handling exists to test",
 		},
@@ -449,10 +437,6 @@ var conformanceMatrix = map[string]conformance{
 		},
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "soaks the one port that reaches the peer; there is no device budget",
-		},
-		gaps: map[caseID]string{
-			caseToolNotFound: "ib_write_bw is first exec'd after the Pair rendezvous and an RDMA port; " + needsDeviceSimulation,
-			caseSIGTERM:      "the soak window opens only with an RDMA port and a peer; " + needsDeviceSimulation,
 		},
 	},
 
@@ -514,13 +498,6 @@ var conformanceMatrix = map[string]conformance{
 		delegated: map[caseID][]string{
 			caseTruncatedOutput: {"ib-write-bw/perftest_test.go:TestParseBandwidthWithNoTable"},
 			caseFewerDevices:    {"ib-write-bw/rdma_test.go:TestSelectPortRefusesWhenNothingIsActive"},
-		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing: "reads no telemetry beyond perftest's own report; " + needsDeviceSimulation,
-			caseToolNotFound:     "perftest is first exec'd after a GPU, an RDMA port and a peer are found; " + needsDeviceSimulation,
-			caseFaultMidWindow:   needsDeviceSimulation,
-			caseTimeout:          needsDeviceSimulation,
-			caseSIGTERM:          needsDeviceSimulation,
 		},
 	},
 
@@ -675,12 +652,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseTelemetryMissing: "reads no telemetry beyond perftest's own report",
 		},
-		gaps: map[caseID]string{
-			caseToolNotFound:   "perftest is first exec'd after an RDMA port and a peer are found; " + needsDeviceSimulation,
-			caseFaultMidWindow: needsDeviceSimulation,
-			caseTimeout:        needsDeviceSimulation,
-			caseSIGTERM:        needsDeviceSimulation,
-		},
 	},
 
 	"memory-retention": {
@@ -793,11 +764,6 @@ var conformanceMatrix = map[string]conformance{
 		},
 		notApplicable: map[caseID]string{
 			caseTelemetryMissing: "reads no telemetry beyond the harness's own report",
-		},
-		gaps: map[caseID]string{
-			caseToolNotFound: "the harness is first exec'd after a GPU is found; " + needsDeviceSimulation,
-			caseTimeout:      needsDeviceSimulation,
-			caseSIGTERM:      needsDeviceSimulation,
 		},
 	},
 
