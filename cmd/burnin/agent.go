@@ -33,6 +33,7 @@ func runAgent(args []string) error {
 	fs.StringVar(&cfg.StateDir, "state-dir", nodeagent.DefaultStateDir, "where the last snapshot is persisted, to survive a reboot or lock-up")
 	fs.DurationVar(&cfg.Interval, "interval", nodeagent.DefaultInterval, "sampling interval")
 	fs.StringVar(&cfg.KmsgPath, "kmsg", nodeagent.DefaultKmsg, "kernel log device")
+	fs.StringVar(&cfg.NVMeDevRoot, "nvme-dev-root", nodeagent.DefaultNVMeDevRoot, "where the NVMe controllers' device nodes are, for GET /v1/nvme/smart (in a pod: the host's /dev, mounted)")
 	fs.IntVar(&cfg.MaxLevel, "kmsg-level", nodeagent.DefaultMaxLevel, "keep kernel records at this syslog level or more severe (4 = warning)")
 	fs.IntVar(&cfg.Keep, "kmsg-keep", nodeagent.DefaultKeep, "how many kernel records to keep")
 	fs.StringVar(&cfg.Host.SysfsRoot, "sysfs", "", "sysfs root (default /sys)")
@@ -43,7 +44,9 @@ func runAgent(args []string) error {
 
 Captures the kernel log, the device inventory, a continuous telemetry sample
 and a heartbeat, persists the last sample across a reboot, and serves it as
-JSON on a unix socket (GET /v1/snapshot, GET /healthz). It also runs the
+JSON on a unix socket (GET /v1/snapshot, GET /healthz). For runners that
+hold no grant of their own it serves the kernel log (GET /v1/kmsg) and each
+NVMe controller's SMART log (GET /v1/nvme/smart). It also runs the
 node-telemetry sampler and serves per-test windows of it (POST /v1/windows,
 POST /v1/windows/{id}/close, GET /v1/windows/{id}/series). Runs until SIGTERM.
 

@@ -44,9 +44,12 @@ type Config struct {
 	StateDir  string
 	Interval  time.Duration
 	KmsgPath  string
-	MaxLevel  int
-	Keep      int
-	Host      hostinfo.Options
+	// NVMeDevRoot is where the NVMe controllers' character devices are
+	// (nvme.go). Empty means DefaultNVMeDevRoot.
+	NVMeDevRoot string
+	MaxLevel    int
+	Keep        int
+	Host        hostinfo.Options
 
 	// TelemetryInterval is the node-telemetry sampler's period, the series
 	// test windows are cut from (window.go). Zero means
@@ -62,6 +65,9 @@ type Config struct {
 	Now  func() time.Time
 	SMI  func(ctx context.Context) (map[string]smiReading, error)
 	Kmsg io.Reader
+	// ReadSmartLog reads one controller's SMART log page from its device
+	// path; nil is the NVMe admin ioctl.
+	ReadSmartLog func(devPath string) ([]byte, error)
 	// Collectors replaces every registered node-telemetry collector.
 	Collectors []nodetelemetry.Collector
 }
@@ -78,6 +84,12 @@ func (c *Config) defaults() {
 	}
 	if c.KmsgPath == "" {
 		c.KmsgPath = DefaultKmsg
+	}
+	if c.NVMeDevRoot == "" {
+		c.NVMeDevRoot = DefaultNVMeDevRoot
+	}
+	if c.ReadSmartLog == nil {
+		c.ReadSmartLog = readSmartLog
 	}
 	if c.MaxLevel <= 0 {
 		c.MaxLevel = DefaultMaxLevel
@@ -110,6 +122,9 @@ type Agent struct {
 	windows *windows
 	// kmsgMu serialises GET /v1/kmsg drains (kmsgread.go).
 	kmsgMu sync.Mutex
+	// nvmeMu serialises GET /v1/nvme/smart reads (nvme.go): one admin
+	// command at a time per agent.
+	nvmeMu sync.Mutex
 
 	mu   sync.Mutex
 	snap Snapshot
@@ -252,12 +267,14 @@ func persist(dir string, s Snapshot) error {
 //	GET /healthz      200 while samples are fresh, 503 once three intervals
 //	                  pass without one
 //	GET /v1/kmsg      the kernel log, drained afresh (kmsgread.go)
+//	GET /v1/nvme/smart one NVMe controller's SMART log page (nvme.go)
 //
 // and the test-window API in window.go.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a.windows.register(mux)
 	mux.HandleFunc("GET /v1/kmsg", a.serveKmsg)
+	mux.HandleFunc("GET /v1/nvme/smart", a.serveNVMeSmart)
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(a.Snapshot())

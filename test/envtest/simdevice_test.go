@@ -19,8 +19,9 @@ import (
 
 // #771: the operator, from plan to verdict, on a simulated node of every
 // supported part. The node carries what that part's device plugin publishes
-// (labels under the vendor's domain, the vendor's extended resource); the
-// NodeFingerprint reconciler reads the vendor off it; the run resolves that
+// (labels under the vendor's domain, the vendor's extended resource) and NFD's
+// PCI label for it; the NodeFingerprint reconciler reads the vendor (and the
+// catalogued part) off them; the run resolves that
 // vendor's image and requests the board; the pod "prints" what a soak on that
 // board would; and the thresholds and the fold's deviceCount decide.
 //
@@ -37,6 +38,9 @@ func TestTheOperatorJudgesEverySimulatedPart(t *testing.T) {
 			nodeName := nodeName(t, p.Name)
 			node := newNode(t, nodeName)
 			for k, v := range p.Labels() {
+				node.Labels[k] = v
+			}
+			for k, v := range p.NFDLabels() {
 				node.Labels[k] = v
 			}
 			if err := admin.Update(context.Background(), node); err != nil {

@@ -444,15 +444,16 @@ var defaults = map[contract.TestKind]image{
 }
 
 // Published ROCm siblings for linux/amd64. The image labels identify
-// 368e986, which records the five runner measurements on gfx1151. RCCL
-// has its own build and no public pin here.
+// 368e986, which records the five runner measurements on gfx1151. Each
+// is pinned to the index digest recorded when it was published (#531).
+// RCCL has its own build and no public pin here.
 var vendorDefaults = map[string]map[contract.TestKind]string{
 	"amd": {
-		contract.KindComputeSmoke: "ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-rocm:v0.1.0",
-		contract.KindClockProbe:   "ghcr.io/baldwinspc/glimmer-burnin-clockprobe-rocm:v0.1.0",
-		contract.KindMemoryBW:     "ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0",
-		contract.KindGPUBurn:      "ghcr.io/baldwinspc/glimmer-burnin-gpu-burn-rocm:v0.1.0",
-		contract.KindThermalSoak:  "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak-rocm:v0.1.0",
+		contract.KindComputeSmoke: "ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-rocm:v0.1.0@sha256:d95500204bc07be5bc374e31e728d623098377a80611582f3141500ba0550ddb",
+		contract.KindClockProbe:   "ghcr.io/baldwinspc/glimmer-burnin-clockprobe-rocm:v0.1.0@sha256:4f761140c54eba8f5219fadbc4cd5599ac088abe4c3c30a2ab0fd797d2ee50f6",
+		contract.KindMemoryBW:     "ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.1.0@sha256:0721476e8f1e25b1727e2e61ed48cf82abe6c55b005f8e991971f81970d35352",
+		contract.KindGPUBurn:      "ghcr.io/baldwinspc/glimmer-burnin-gpu-burn-rocm:v0.1.0@sha256:f5b4e064501ec1760638dd2b4529ffb0191548a4c044f3e5fa31c7281ae4db21",
+		contract.KindThermalSoak:  "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak-rocm:v0.1.0@sha256:6849b2566cb70eaeb734774c4c0414172e56030add4cc9ccabd82ea8fdaedeae",
 	},
 }
 

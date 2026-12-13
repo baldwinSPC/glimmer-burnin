@@ -282,6 +282,15 @@ annotated tag
 (`git ls-remote https://github.com/ROCm/ROCmValidationSuite 'refs/tags/rocm-7.2.4^{}'`),
 not the tag object's id (`fe54196e…`).
 
+**Not on the shared ROCm line yet.** The `-rocm` runners build on ROCm 7.14;
+rvs-diag stays on 7.2.4 because ROCmValidationSuite has published no tag for
+7.14, and RVS builds only at a real tag of the same release as its base image.
+`runners/rocm_targets_test.go` lists rvs-diag by name and records this hold:
+it fails if the image drifts to any third release, if the three args above
+disagree, or if the base loses its digest pin. Moving it (#992) means a
+`rocm-7.14.x` RVS tag, the shared `ROCM_IMAGE`, the runtime collected from the
+devel image instead of apt (apt stops at 7.2.4), and deleting the hold.
+
 Besides the pins and the licence assertions above, the build asserts that
 **every key the reader depends on appears in RVS's own result schema**
 (`docs/schemas/<module>.schema`) at the pinned commit — the analogue of
