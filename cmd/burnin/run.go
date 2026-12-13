@@ -134,9 +134,10 @@ SOAKS THAT OUTLIVE THE SESSION
 
     burnin status DIR
 
-  says whether the run is running, stopped, finished or DEAD: its session's
-  process is gone (or is another process now, or the host rebooted) while the
-  journal still has an attempt in flight. A dead run is resumed.
+  says whether the run is running, stopped, finished or DEAD: the journal
+  still has its session open, but no process holds the lock every session
+  keeps on DIR (the kernel drops it however a session ends). A dead run is
+  resumed.
 
 VARIANTS
 

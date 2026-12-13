@@ -94,10 +94,6 @@ type sessionEntry struct {
 	// "stopped: <why>". Empty on a session that ended without a word — the
 	// host went down, or the process was killed.
 	End string `json:"end,omitempty"`
-	// ProcStart is the session process's start time in clock ticks since
-	// boot (/proc/PID/stat), so a pid the kernel has since given to another
-	// process is not taken for the session. 0 where there is none to read.
-	ProcStart uint64 `json:"procStart,omitempty"`
 	// Unit is the systemd unit a detached session runs in.
 	Unit string `json:"unit,omitempty"`
 	// UserUnit says Unit is in the user's systemd manager, not the system's.
@@ -348,7 +344,7 @@ func (j *fileJournal) startSession(host hostFacts, note *resumeNote) error {
 	j.session = len(j.st.Sessions) + 1
 	j.seq = 0
 	entry := sessionEntry{N: j.session, PID: os.Getpid(), BootID: bootID(), StartedAt: started,
-		ProcStart: procStartTime(os.Getpid()), Unit: detachedUnit()}
+		Unit: detachedUnit()}
 	// launchUnit puts every non-root run in the user's own manager.
 	entry.UserUnit = entry.Unit != "" && os.Geteuid() != 0
 	rec := sessionRecord{N: entry.N, PID: entry.PID, BootID: entry.BootID, StartedAt: started, Host: host, Resumed: note}

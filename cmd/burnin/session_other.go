@@ -17,5 +17,3 @@ func sessionLive(string) (bool, error) {
 func newSession() *syscall.SysProcAttr { return nil }
 
 func survivesHangup() {}
-
-func processExists(int) (exists, known bool) { return false, false }

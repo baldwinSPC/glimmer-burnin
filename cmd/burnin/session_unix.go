@@ -84,14 +84,3 @@ func survivesHangup() {
 		}()
 	})
 }
-
-// processExists says whether pid names a process; known is false where that
-// cannot be told.
-func processExists(pid int) (exists, known bool) {
-	if pid <= 0 {
-		return false, true
-	}
-	err := syscall.Kill(pid, 0)
-	// EPERM: it exists, and belongs to someone else.
-	return err == nil || errors.Is(err, syscall.EPERM), true
-}

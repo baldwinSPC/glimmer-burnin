@@ -1,10 +1,11 @@
+//go:build unix
+
 package main
 
 import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,39 +27,23 @@ func writeStatusJournal(t *testing.T, st journalState) string {
 	return dir
 }
 
-// deadPID is the pid of a process that has exited and been reaped.
-func deadPID(t *testing.T) int {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := exec.Command(exe, "-test.run=^$")
-	if err := c.Run(); err != nil {
-		t.Fatal(err)
-	}
-	return c.Process.Pid
-}
-
 var started = time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
 
-func TestStatusReportsADeadPIDAsDied(t *testing.T) {
-	if _, known := processExists(1); !known {
-		t.Skip("this platform cannot tell whether a pid is alive")
-	}
-	pid := deadPID(t)
+// A journal whose open session holds no lock: what a SIGKILLed session, or one
+// torn down with its scope, leaves.
+func TestStatusReportsASessionWithoutItsLockAsDied(t *testing.T) {
 	dir := writeStatusJournal(t, journalState{RunUID: "u",
-		Sessions: []sessionEntry{{N: 1, PID: pid, BootID: bootID(), StartedAt: started}},
+		Sessions: []sessionEntry{{N: 1, PID: 4242, BootID: bootID(), StartedAt: started}},
 		InFlight: &localrun.InFlight{Test: "soak", Segment: 1, Attempt: 1}})
 	st, err := statusOf(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if st.State != runDied {
-		t.Fatalf("a session whose pid is gone, with an attempt in flight, is %q: %s", st.State, st.Line)
+		t.Fatalf("a session holding no lock, with an attempt in flight, is %q: %s", st.State, st.Line)
 	}
-	for _, want := range []string{"session 1", "died after", "without finishing", "during segment 1 of soak",
-		"run `burnin resume " + dir + "`"} {
+	for _, want := range []string{"session 1 (pid 4242) died after", "without finishing", "during segment 1 of soak",
+		"no process holds the directory's lock", "run `burnin resume " + dir + "`"} {
 		if !strings.Contains(st.Line, want) {
 			t.Errorf("status line lacks %q: %s", want, st.Line)
 		}
@@ -70,17 +55,17 @@ func TestStatusReportsADeadPIDAsDied(t *testing.T) {
 	}
 }
 
-func TestStatusReportsALiveSessionAsRunning(t *testing.T) {
-	if _, known := processExists(1); !known {
-		t.Skip("this platform cannot tell whether a pid is alive")
-	}
-	me := os.Getpid()
+func TestStatusReportsASessionHoldingItsLockAsRunning(t *testing.T) {
 	dir := writeStatusJournal(t, journalState{RunUID: "u",
-		Sessions: []sessionEntry{{N: 2, PID: me, BootID: bootID(), ProcStart: procStartTime(me), StartedAt: started,
-			Unit: "burnin-u.service"}}})
+		Sessions: []sessionEntry{{N: 2, PID: 4242, BootID: bootID(), StartedAt: started, Unit: "burnin-u.service"}}})
+	unlock, err := lockDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
 	st, err := statusOf(dir)
 	if err != nil || st.State != runRunning {
-		t.Fatalf("a live session is %q (%v): %s", st.State, err, st.Line)
+		t.Fatalf("a session holding its lock is %q (%v): %s", st.State, err, st.Line)
 	}
 	out, _, err := captureOutput(t, func() error { return runStatusCmd([]string{dir}) })
 	if err != nil || !strings.Contains(out, "systemctl stop burnin-u.service") {
@@ -88,20 +73,14 @@ func TestStatusReportsALiveSessionAsRunning(t *testing.T) {
 	}
 }
 
-func TestStatusReportsAReusedPIDOrANewBootAsDied(t *testing.T) {
-	me := os.Getpid()
-	start := procStartTime(me)
-	if start == 0 || bootID() == "" {
-		t.Skip("no /proc here to read a process's start time or the boot id from")
+func TestStatusSaysADeadSessionsHostRebooted(t *testing.T) {
+	if bootID() == "" {
+		t.Skip("no boot id to read here")
 	}
-	for name, s := range map[string]sessionEntry{
-		"another process": {N: 1, PID: me, BootID: bootID(), ProcStart: start + 1, StartedAt: started},
-		"rebooted":        {N: 1, PID: me, BootID: "an-earlier-boot", ProcStart: start, StartedAt: started},
-	} {
-		st, err := statusOf(writeStatusJournal(t, journalState{RunUID: "u", Sessions: []sessionEntry{s}}))
-		if err != nil || st.State != runDied {
-			t.Errorf("%s: state %q (%v): %s", name, st.State, err, st.Line)
-		}
+	st, err := statusOf(writeStatusJournal(t, journalState{RunUID: "u",
+		Sessions: []sessionEntry{{N: 1, PID: 1, BootID: "an-earlier-boot", StartedAt: started}}}))
+	if err != nil || st.State != runDied || !strings.Contains(st.Line, "rebooted") {
+		t.Errorf("rebooted: state %q (%v): %s", st.State, err, st.Line)
 	}
 }
 

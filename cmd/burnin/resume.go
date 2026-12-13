@@ -106,11 +106,7 @@ func runResume(args []string) error {
 		// This process holds the lock the last session held until it went,
 		// however it went: the session is dead whatever its pid says now.
 		last := res.j.st.Sessions[n-1]
-		why := sessionGone(last)
-		if why == "" {
-			why = "it no longer holds the directory's lock"
-		}
-		fmt.Fprintf(os.Stderr, "burnin: %s; resuming it\n", diedAccount(res.j, last, why))
+		fmt.Fprintf(os.Stderr, "burnin: %s; resuming it\n", diedAccount(res.j, last, deathCause(last)))
 	}
 	fmt.Fprintf(os.Stderr, "burnin: resuming %s as session %d: %s\n", dir, len(res.j.st.Sessions)+1, res.cause)
 	for _, c := range res.note.HostChanges {

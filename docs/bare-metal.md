@@ -417,12 +417,13 @@ processes by group or cgroup kills the run; use the init system's own service
 manager for a run that must outlive that.
 
 **`burnin status DIR` says whether a run is running, stopped, finished or
-dead.** A session is *dead* when the journal still has it open, but its process
-is gone, its pid now belongs to another process (a different start time), or the
-host has rebooted since (a different boot id):
+dead.** A session is *dead* when the journal still has it open but no process
+holds the lock every session keeps on its results directory. The kernel drops
+that lock however a session ends (SIGKILL, a crash, a reboot), so a reused pid
+cannot pass for the session. The exited-container sweep uses the same check:
 
 ```text
-burnin: died: session 1 (pid 4242) died after 2026-12-12T09:14:03Z without finishing during segment 1 of soak (pid 4242 is gone); run `burnin resume /var/lib/burnin/soak1`
+burnin: died: session 1 (pid 4242) died after 2026-12-12T09:14:03Z without finishing during segment 1 of soak (no process holds the directory's lock any more); run `burnin resume /var/lib/burnin/soak1`
 ```
 
 It exits 0 for running or finished and 1 for stopped or dead. `burnin resume`
