@@ -96,8 +96,15 @@ FLAGS
                     sealed --results-dir into ATTESTATION.dsse.json and every
                     --sink-url delivery into its Burnin-Attestation header
                     (check with "burnin verify --key PUB.pem DIR")
-  --detach          run in the background, in a session of its own, so a
-                    dropped SSH connection does not end it (needs --results-dir)
+  --detach          run in the background, so neither a dropped SSH connection
+                    nor the end of the login, tmux or SSH session that started
+                    it ends it (needs --results-dir). Where systemd is PID 1 the
+                    run is a transient unit, burnin-<run-uid>.service: a system
+                    unit for root, else a unit in your user manager, which
+                    systemd stops at logout unless linger is enabled
+                    (loginctl enable-linger). Without systemd it is setsid: free
+                    of the terminal, not of whatever kills the session's
+                    processes
   --log FILE        where a detached run writes its output
                     (default: <results-dir>.log)
   --max-interruptions N
@@ -124,10 +131,13 @@ SOAKS THAT OUTLIVE THE SESSION
   HostInterrupted interruption, the time the host sat idle is recorded as a gap
   (continuity: maxLoadGapSeconds, loadDutyPct), and a host whose accelerators
   or architecture changed is refused. A hangup (SIGHUP) does not stop a run.
-  To run under systemd instead of --detach:
 
-    systemd-run --unit burnin-soak --collect --same-dir \
-      burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1
+    burnin status DIR
+
+  says whether the run is running, stopped, finished or DEAD: the journal
+  still has its session open, but no process holds the lock every session
+  keeps on DIR (the kernel drops it however a session ends). A dead run is
+  resumed.
 
 VARIANTS
 
@@ -513,6 +523,10 @@ func runRunWith(args []string, res *resumeRun) error {
 	} else {
 		if id, err = NewRunIdentity(node); err != nil {
 			return exitWith(exitError, err)
+		}
+		if uid := detachedRunUID(); uid != "" {
+			// The id the launcher named this run's systemd unit after.
+			id.run.UID = uid
 		}
 		if journalled {
 			if journal, err = openFreshJournal(f.resultsDir, resolved, id, node, args, int32(f.maxInterruptions)); err != nil {

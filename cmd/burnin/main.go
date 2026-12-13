@@ -48,6 +48,7 @@ COMMANDS
   plan estimate  wall-clock, node-hours and energy for a profile
   run        execute a profile on this machine
   resume     continue a run after a reboot, a crash or a stop
+  status     say whether a journalled run is running, stopped, dead or finished
   merge      fold every rank's record into one collective verdict
   report     render a run's results as a document
   library    build the per-model baseline library from sealed runs
@@ -103,6 +104,8 @@ func main() {
 		err = runRun(append([]string{"--dry-run"}, os.Args[2:]...))
 	case "resume":
 		err = runResume(os.Args[2:])
+	case "status":
+		err = runStatusCmd(os.Args[2:])
 	case "merge":
 		err = runMerge(os.Args[2:])
 	case "report":
