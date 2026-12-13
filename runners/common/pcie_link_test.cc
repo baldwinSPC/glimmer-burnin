@@ -332,6 +332,18 @@ void testAerUnreadableAtOneEndIsNotReported() {
   bd.observe(readEnd(e2.deviceDir));
   bp.observe(readEnd(e2.portDir));
   check(reportCorrectable(bd, bp), "a port with no AER files leaves the device end's total reportable");
+
+  // A device end with no AER files: the port's count alone is not the link's.
+  FakeSysfs fs3;
+  const std::string d3 = fs3.addDevice("0000:00:01.0", "0000:04:00.0");
+  fs3.aer("devices/pci0000:00/0000:00:01.0", 0, 0, 0);
+  const Endpoints e3 = resolveEndpoints(fs3.root, "0000:04:00.0");
+  AerTally cd, cp;
+  cd.observe(readEnd(e3.deviceDir));
+  cp.observe(readEnd(e3.portDir));
+  check(!reportCorrectable(cd, cp) && !reportUncorrectable(cd, cp),
+        "an unread device end is not reported from the port's count");
+  (void)d3;
 }
 
 // ── the verdict ─────────────────────────────────────────────────────────────

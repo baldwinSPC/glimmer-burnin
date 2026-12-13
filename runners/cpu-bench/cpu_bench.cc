@@ -388,6 +388,11 @@ long long availableMemory() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  // BURNIN_HOST_ROOT is prepended to every /sys path the sensors read, so a
+  // test can point them at a fixture tree (runners/hostharness_cpubench_test.go).
+  // Unset in a pod: the host's own /sys.
+  const char *hostRootEnv = std::getenv("BURNIN_HOST_ROOT");
+  const std::string hostRoot = hostRootEnv != nullptr ? hostRootEnv : "";
 #if defined(__x86_64__)
   // The amd64 build targets x86-64-v3. A part without FMA would die on an
   // illegal instruction, which reads as a crash rather than a reason.
@@ -416,7 +421,7 @@ int main() {
   for (int c = 0; c < CPU_SETSIZE; ++c) {
     if (!CPU_ISSET(c, &allowed)) continue;
     cpus.push_back(c);
-    const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(c);
+    const std::string base = hostRoot + "/sys/devices/system/cpu/cpu" + std::to_string(c);
     const std::string cap = readFile(base + "/cpu_capacity");
     caps.push_back({c, cap.empty() ? -1 : std::atol(cap.c_str())});
     for (int idx = 0; idx < 8; ++idx) {
@@ -457,10 +462,10 @@ int main() {
 #else
   const bool aarch64 = false;
 #endif
-  const cpubench::EnergyReading energy0 = cpubench::readPackageEnergy("");
-  const cpubench::ThrottleCounts throttle0 = cpubench::readThrottle("", cpus);
+  const cpubench::EnergyReading energy0 = cpubench::readPackageEnergy(hostRoot);
+  const cpubench::ThrottleCounts throttle0 = cpubench::readThrottle(hostRoot, cpus);
   burnin::kmsg::Watch kmsgWatch;
-  const std::string mceReportingPath = cpubench::errorReportingPath("", aarch64);
+  const std::string mceReportingPath = cpubench::errorReportingPath(hostRoot, aarch64);
   cpubench::MachineCheckTally mce;
   cpubench::FreqWindow freq;
   // Written by the sampling thread only, read after it is joined.
@@ -471,11 +476,11 @@ int main() {
   std::thread tempThread([&] {
     while (sampling.load()) {
       double c = 0;
-      temp.add(cpubench::cpuTempC("", aarch64, &c, &tempSource), c);
+      temp.add(cpubench::cpuTempC(hostRoot, aarch64, &c, &tempSource), c);
       double w = 0;
-      if (!energy0.ok) gracePower.add(cpubench::gracePower("", &w), w);
+      if (!energy0.ok) gracePower.add(cpubench::gracePower(hostRoot, &w), w);
       const std::vector<int> loaded = loadedCpus();
-      if (!loaded.empty()) freq.add(cpubench::readCurFreq("", loaded));
+      if (!loaded.empty()) freq.add(cpubench::readCurFreq(hostRoot, loaded));
       kmsgWatch.Collect([&](const burnin::kmsg::Record &r) { mce.observe(r.msg); });
       for (int i = 0; i < 10 && sampling.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -495,7 +500,7 @@ int main() {
     const char *powerSource = "none";
     cpubench::Reading power = cpubench::Reading::kUnreadable;
     if (energy0.ok) {
-      if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(""), &uj)) {
+      if (wall > 0 && cpubench::energyDeltaUj(energy0, cpubench::readPackageEnergy(hostRoot), &uj)) {
         powerW = static_cast<double>(uj) / 1e6 / wall;
         powerSource = "energy_counter";
         power = cpubench::Reading::kOk;
@@ -528,7 +533,7 @@ int main() {
 
     // Thermal throttle: events between the first read and this one.
     unsigned long long coreEv = 0, pkgEv = 0;
-    switch (cpubench::throttleDelta(throttle0, cpubench::readThrottle("", cpus), &coreEv, &pkgEv)) {
+    switch (cpubench::throttleDelta(throttle0, cpubench::readThrottle(hostRoot, cpus), &coreEv, &pkgEv)) {
       case cpubench::Reading::kOk:
         std::printf("cpuCoreThrottleEventsDelta=%llu\n", coreEv);
         std::printf("cpuPackageThrottleEventsDelta=%llu\n", pkgEv);
@@ -549,7 +554,7 @@ int main() {
       double lo = 0, med = 0, pct = -1;
       bool first = true;
       std::map<int, double> maxMHz;
-      const bool haveMax = cpubench::readMaxFreqMHz("", cpus, &maxMHz);
+      const bool haveMax = cpubench::readMaxFreqMHz(hostRoot, cpus, &maxMHz);
       for (const auto &kv : fs.medianMHz) {
         const double smin = fs.minMHz.at(kv.first);
         std::printf("cpuFreqSocket%dMinMHz=%.0f\n", kv.first, smin);
@@ -587,7 +592,7 @@ int main() {
       if (cpubench::correctedPerHour(mce.corrected, wall, &perHour)) std::printf("cpuMceCorrectedPerHour=%.1f\n", perHour);
       std::set<int> podSockets;
       for (int c : cpus) {
-        const int pkg = cpubench::packageOf("", c);
+        const int pkg = cpubench::packageOf(hostRoot, c);
         if (pkg >= 0) podSockets.insert(pkg);
       }
       for (int sk : mce.sockets(podSockets)) {
@@ -612,7 +617,7 @@ int main() {
 
   // One worker set per NUMA node, when there is more than one with usable CPUs.
   // Each such phase takes an equal slice of the flat phase's window.
-  std::vector<cpubench::NumaNode> nodes = cpubench::numaNodes("", cpus);
+  std::vector<cpubench::NumaNode> nodes = cpubench::numaNodes(hostRoot, cpus);
   const bool perNode = nodes.size() >= 2;
   std::printf("numaNodes=%zu\n", nodes.size());
   const double fmaSlice = perNode ? w.fmaAll / (1 + nodes.size()) : w.fmaAll;
@@ -682,7 +687,7 @@ int main() {
   }
 
   // Populated modules and channels. n/a means unreadable, never "none installed".
-  const cpubench::MemoryPopulation pop = cpubench::readMemoryPopulation("");
+  const cpubench::MemoryPopulation pop = cpubench::readMemoryPopulation(hostRoot);
   std::printf("memoryChannelSource=%s\n", sanitizeValue(pop.source).c_str());
   if (pop.ok) std::printf("memoryDimmsPopulated=%d\n", pop.dimms);
   else std::printf("memoryDimmsPopulated=n/a\n");

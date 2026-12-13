@@ -119,7 +119,6 @@ func caseAccounted(row conformance, id caseID) bool {
 	return len(row.delegated[id]) > 0 || row.notApplicable[id] != "" || row.gaps[id] != ""
 }
 
-
 func TestEveryRegisteredRunnerHasAConformanceSuite(t *testing.T) {
 	reg := liveRunnerRegistry(t)
 	if len(reg.dirs) < 20 || len(reg.kinds) < 20 || len(reg.images) == 0 {

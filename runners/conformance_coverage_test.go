@@ -29,12 +29,10 @@ import (
 //     that prints n/a, is an unread counter shown to be omitted rather than
 //     declared n/a?
 //
-// A Go runner must answer all five; the only excuse is a stated gap waiting on
-// simulated devices (#771), and only for the first two. A C++/CUDA/HIP runner
-// cannot be executed on a CI host as its image builds it, so its Error, Skip
-// and n/a columns are gaps until #771 — except where its host build runs
-// against the stand-in driver (soakharness_test.go: the CUDA soak family,
-// whose MIG Skip, Error and unread-counter cases are executed there).
+// Every runner must answer all five. A C++/CUDA/HIP runner cannot be executed
+// on a CI host as its image builds it, so its Error, Skip and n/a columns are
+// answered by its host build against the stand-in runtimes and driver
+// (hostharness_test.go, soakharness_test.go), which every C++ runner has.
 // Run with -v to print the table.
 
 type coverageCell struct {
@@ -61,7 +59,7 @@ func TestFailClosedCoverageTable(t *testing.T) {
 		row := []string{dir}
 		for i, c := range cells {
 			row = append(row, c.text)
-			if isGo && !c.ok {
+			if !c.ok {
 				t.Errorf("runners/%s: %q is not covered (%s)", dir, names[i], c.text)
 			}
 		}
@@ -87,7 +85,7 @@ func dispositionCell(entry conformance, id caseID, isGo bool) coverageCell {
 	case entry.notApplicable[id] != "":
 		return coverageCell{"n/a: " + entry.notApplicable[id], true}
 	case entry.gaps[id] != "":
-		return coverageCell{"gap (#771)", !isGo || strings.Contains(entry.gaps[id], needsDeviceSimulation)}
+		return coverageCell{"gap: " + entry.gaps[id], false}
 	}
 	return coverageCell{"unaccounted", false}
 }
@@ -119,7 +117,7 @@ func errorCell(entry conformance, isGo bool) coverageCell {
 		return coverageCell{"delegated (host build, stand-in driver)", true}
 	}
 	if !isGo {
-		return coverageCell{"gap (#771)", false}
+		return coverageCell{"not on the host harness", false}
 	}
 	if len(entry.measurands) == 0 {
 		return coverageCell{"no measurands named", false}
@@ -138,7 +136,7 @@ func skipCell(t *testing.T, dir string, entry conformance, isGo bool) coverageCe
 		return coverageCell{"delegated (host build, stand-in driver)", true}
 	}
 	if !isGo {
-		return coverageCell{"gap (#771)", false}
+		return coverageCell{"not on the host harness", false}
 	}
 	if n := countWant(entry, runner.VerdictSkip, true); n > 0 {
 		return coverageCell{fmt.Sprintf("executed (%d)", n), true}
@@ -151,7 +149,7 @@ func naCell(t *testing.T, dir string, entry conformance, isGo bool) coverageCell
 		return coverageCell{"delegated (host build, stand-in driver); unread vs n/a executed", true}
 	}
 	if !isGo {
-		return coverageCell{"gap (#771)", false}
+		return coverageCell{"not on the host harness", false}
 	}
 	judged := countWant(entry, runner.VerdictError, false) + countWant(entry, runner.VerdictSkip, false)
 	if judged == 0 || len(entry.measurands) == 0 {

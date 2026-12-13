@@ -24,8 +24,8 @@ import (
 //
 // A NEW RUNNER NEEDS A ROW HERE, and CI fails until it has one. For a Go
 // runner, start with what can be executed against fakes; for a C++/CUDA/HIP
-// runner, name the host-side *_test.cc that covers a decision and declare the
-// rest a gap until #771's simulated devices exist.
+// runner, name the host-side *_test.cc that covers a decision and register the
+// runner with the host harness (hostharness_test.go), which closes the rest.
 var conformanceMatrix = map[string]conformance{
 	// ---------------------------------------------------------------- Go ---
 
@@ -166,10 +166,7 @@ var conformanceMatrix = map[string]conformance{
 				"hpl-mxp/control_test.go:TestAWorkerThatLosesRankZeroErrors",
 			},
 		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing:  "power and temperature come from NVML inside the solver binary; " + needsDeviceSimulation,
-			caseCounterUnreadable: needsDeviceSimulation,
-		},
+		// telemetry source missing and counter unreadable: hplmxpwatch_test.go.
 	},
 
 	"hpl-mxp-rocm": {
@@ -900,9 +897,10 @@ var conformanceMatrix = map[string]conformance{
 
 	// ---------------------------------------------------- C++ / CUDA / HIP ---
 	//
-	// None of these can be built on a CI host, so nothing here is executed.
-	// What the host-side harness (runners/cxxtests_test.go) covers is named;
-	// the rest waits on simulated devices (#771).
+	// None of these can be built for their device on a CI host, so none has
+	// black-box exec cases. What the host-side unit tests (cxxtests_test.go)
+	// cover is named here;
+	// every other case runs on the host harness (hostharness_*_test.go).
 
 	"clockprobe": cxxRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
@@ -1004,12 +1002,12 @@ var conformanceMatrix = map[string]conformance{
 const amdRASTest = "common/amd_ras_test.cc:gpu_vram_bad_pages"
 
 // cxxRow is a C++/CUDA/HIP runner's row: what the host-side tests cover, and
-// every other required case a gap until devices can be simulated.
+// every other required case a gap until the host harness runs it.
 func cxxRow(covered map[caseID][]string) conformance {
 	row := conformance{delegated: covered, gaps: map[caseID]string{}}
 	for _, id := range requiredCases {
 		if len(covered[id]) == 0 {
-			row.gaps[id] = "C++ entry logic needs a GPU to reach; " + needsDeviceSimulation
+			row.gaps[id] = notOnTheHostHarness
 		}
 	}
 	return row

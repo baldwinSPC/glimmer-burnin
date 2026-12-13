@@ -6,6 +6,7 @@ package runners
 import (
 	"os"
 	"path/filepath"
+	"testing"
 	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
@@ -123,6 +124,35 @@ func init() {
 			want:   []runner.Verdict{runner.VerdictFail}, marker: `^CPU_BENCH_FAIL: `,
 		},
 	}
+	// The sensors read a fixture tree through BURNIN_HOST_ROOT. Neither tree
+	// holds a /sys/devices/system/cpu, so the thermal-throttle counters cannot
+	// be read on any CPU and are omitted; the machine check keeps the run from
+	// settling Pass on kernels that really ran.
+	cases = append(cases,
+		hostCase{
+			id: caseTelemetryMissing, name: "no sensor interface under /sys at all",
+			setup:  func(t *testing.T, c *caseDirs) { c.mkdir(t, "host/sys") },
+			env:    map[string]string{"BURNIN_HOST_ROOT": "{dir}/host"},
+			during: mceAfter(time.Second),
+			want:   []runner.Verdict{runner.VerdictFail}, marker: `^cpuTempSource=none$`,
+			absent: []string{"cpuThrottleEventsDelta", "cpuCoreThrottleEventsDelta", "cpuPackageThrottleEventsDelta"},
+		},
+		hostCase{
+			id: caseCounterUnreadable, name: "a CPU temperature sensor and a RAPL counter that cannot be read",
+			setup: func(t *testing.T, c *caseDirs) {
+				c.file(t, "host/sys/class/hwmon/hwmon0/name", "k10temp\n")
+				c.file(t, "host/sys/class/hwmon/hwmon0/temp1_input", "garbage\n")
+				c.file(t, "host/sys/class/thermal/thermal_zone0/type", "acpitz\n")
+				c.file(t, "host/sys/class/thermal/thermal_zone0/temp", "garbage\n")
+				c.file(t, "host/sys/class/powercap/intel-rapl:0/name", "package-0\n")
+				c.file(t, "host/sys/class/powercap/intel-rapl:0/energy_uj", "garbage\n")
+			},
+			env:    map[string]string{"BURNIN_HOST_ROOT": "{dir}/host"},
+			during: mceAfter(time.Second),
+			want:   []runner.Verdict{runner.VerdictFail},
+			absent: []string{"cpuPackageTempPeakC", "cpuPackagePowerW", "cpuThrottleEventsDelta"},
+		},
+	)
 	registerHostRunner(hostRunner{
 		dir: dir, kind: "cpu-bench", plain: true, sources: []string{"cpu_bench.cc"},
 		extraFiles: map[string]string{"sched.h": schedStandIn},
@@ -131,10 +161,4 @@ func init() {
 	}, "fmaSingleCoreGflops", "fmaAllCoreGflops", "fmaCoreMinGflops", "hostStreamTriadGBs", "hostStreamCopyGBs")
 	declareNotApplicable(dir, caseFewerDevices, "cpu-bench takes whatever CPUs its affinity mask holds and is "+
 		"allocated no device count, so there is no budget for the node to fall short of")
-	const fixedPaths = "cpu-bench reads its CPU sensors (RAPL, thermal zones, hwmon, thermal_throttle, cpufreq, " +
-		"the machine-check sysfs node) from fixed /sys paths with no root override, so the host harness cannot " +
-		"stage them; the kernel log, its one redirectable source, is also its only fault channel, so a case " +
-		"without it would legitimately Pass"
-	markNeedsHardware(dir, caseTelemetryMissing, fixedPaths)
-	markNeedsHardware(dir, caseCounterUnreadable, fixedPaths)
 }

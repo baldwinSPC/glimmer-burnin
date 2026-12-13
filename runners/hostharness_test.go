@@ -516,14 +516,3 @@ func declareNotApplicable(dir string, id caseID, reason string) {
 	row.notApplicable[id] = reason
 	conformanceMatrix[dir] = row
 }
-
-// markNeedsHardware restates a gap as one only real hardware can close, with
-// the reason. Nothing a host can simulate may be left here.
-func markNeedsHardware(dir string, id caseID, reason string) {
-	row := conformanceMatrix[dir]
-	if row.gaps == nil {
-		row.gaps = map[caseID]string{}
-	}
-	row.gaps[id] = reason + "; " + needsHardware
-	conformanceMatrix[dir] = row
-}

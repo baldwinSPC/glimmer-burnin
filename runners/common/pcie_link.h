@@ -377,15 +377,17 @@ struct AerTally {
 };
 
 // reportCorrectable and reportUncorrectable say whether a link's AER total,
-// summed over its two ends, may be printed: some end read it, and no end that
-// exposes it failed a read. A sum over only the end that answered would be a
-// count of part of the link, which a gate would read as all of it.
+// summed over its two ends, may be printed: the DEVICE's end — the part under
+// test — was read, and no end that exposes the counter failed a read. A sum
+// over the upstream port alone, or over the end that answered while the other
+// failed, would be a count of part of the link, which a gate would read as all
+// of it. A port that exposes no AER files at all is not a failed read.
 inline bool reportCorrectable(const AerTally &dev, const AerTally &port) {
-  return (dev.haveCorrectable() || port.haveCorrectable()) && !dev.cor.broken && !port.cor.broken;
+  return dev.haveCorrectable() && !dev.cor.broken && !port.cor.broken;
 }
 inline bool reportUncorrectable(const AerTally &dev, const AerTally &port) {
-  return (dev.haveUncorrectable() || port.haveUncorrectable()) && !dev.nonfatal.broken && !dev.fatal.broken &&
-         !port.nonfatal.broken && !port.fatal.broken;
+  return dev.haveUncorrectable() && !dev.nonfatal.broken && !dev.fatal.broken && !port.nonfatal.broken &&
+         !port.fatal.broken;
 }
 
 // ── the bandwidth series ───────────────────────────────────────────────────
