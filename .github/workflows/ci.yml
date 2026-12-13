@@ -103,7 +103,7 @@ jobs:
       - name: Install envtest control plane
         run: |
           set -euo pipefail
-          assets=$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24 use 1.36.2 -p path)
+          assets=$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25 use 1.37.0 -p path)
           echo "KUBEBUILDER_ASSETS=${assets}" >> "$GITHUB_ENV"
           echo "envtest assets: ${assets}"
 
@@ -384,10 +384,10 @@ jobs:
     env:
       # The node image is pinned, so the Kubernetes version e2e runs on is a fact
       # of this file (and docs/compatibility.md, which a test checks against it)
-      # rather than whatever kind's default is. kind v0.30.0's own default is this
+      # rather than whatever kind's default is. kind v0.33.0's own default is this
       # image; take a replacement and its digest from that kind release's notes.
-      KIND_VERSION: v0.30.0
-      KIND_NODE_IMAGE: kindest/node:v1.34.0@sha256:7416a61b42b1662ca6ca89f02028ac133a309a2a30ba309614e8ec94d976dc5a
+      KIND_VERSION: v0.33.0
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
       KIND_CLUSTER: glimmer-burnin-e2e
       E2E_IMG: glimmer-burnin:e2e
       E2E_RUNNER_IMAGE: busybox:1.37.0
