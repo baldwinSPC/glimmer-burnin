@@ -329,13 +329,16 @@ devices::DeviceReport toReport(const DeviceResult &r) {
     rep.values["pcie_link_degraded_samples"] = static_cast<double>(r.link.degradedSamples);
     rep.values["pcie_link_samples"] = static_cast<double>(r.link.samples);
   }
-  const bool cor = r.aerDev.haveCorrectable() || r.aerPort.haveCorrectable();
+  // A count is the LINK's: pl::reportCorrectable/reportUncorrectable omit it
+  // unless the device's end was read and no end that exposes AER failed, so a
+  // gate on it fails closed rather than reading part of the link as all of it.
+  const bool cor = pl::reportCorrectable(r.aerDev, r.aerPort);
   if (cor) {
     const double n = static_cast<double>(r.aerDev.correctable() + r.aerPort.correctable());
     rep.values["pcie_aer_correctable"] = n;
     if (r.loadedSeconds > 0) rep.values["pcie_aer_correctable_per_hour"] = n / (r.loadedSeconds / 3600.0);
   }
-  if (r.aerDev.haveUncorrectable() || r.aerPort.haveUncorrectable()) {
+  if (pl::reportUncorrectable(r.aerDev, r.aerPort)) {
     rep.values["pcie_aer_uncorrectable"] = static_cast<double>(r.aerDev.uncorrectable() + r.aerPort.uncorrectable());
   }
   return rep;

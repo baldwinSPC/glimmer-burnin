@@ -39,12 +39,22 @@ var (
 	rochplmxpVersion = "unknown"
 )
 
+// Where the node's devices and the image's tools are. BURNIN_SYSFS_ROOT (the
+// name host-health and amd_ras.h use) and BURNIN_DEV_ROOT relocate /sys and
+// /dev, and the BURNIN_HPL_MXP_* names stand fakes in for the benchmark and
+// Open MPI, so a test can stage a node with render nodes and no hwmon, a tool
+// that is absent, or a solve that never returns
+// (runners/conformance_devicesim_test.go). A pod sets none of them, and the
+// runner reads the node and runs what its image carries.
+var (
+	devDRI      = filepath.Join(envOr("BURNIN_DEV_ROOT", "/dev"), "dri")
+	sysDRM      = filepath.Join(envOr("BURNIN_SYSFS_ROOT", "/sys"), "class", "drm")
+	kfdTopology = filepath.Join(envOr("BURNIN_SYSFS_ROOT", "/sys"), "class", "kfd", "kfd", "topology", "nodes")
+	benchmark   = envOr("BURNIN_HPL_MXP_BENCHMARK", "/opt/rochplmxp/bin/rochplmxp")
+	ompiPrefix  = envOr("BURNIN_HPL_MXP_OMPI_PREFIX", "/opt/ompi")
+)
+
 const (
-	devDRI           = "/dev/dri"
-	sysDRM           = "/sys/class/drm"
-	kfdTopology      = "/sys/class/kfd/kfd/topology/nodes"
-	benchmark        = "/opt/rochplmxp/bin/rochplmxp"
-	ompiPrefix       = "/opt/ompi"
 	workDir          = "/tmp/hpl-mxp"
 	residualThresh   = "16.0"
 	defaultDurationS = 300

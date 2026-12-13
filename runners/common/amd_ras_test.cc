@@ -266,6 +266,26 @@ int main() {
 		      "bad pages: no card keeps a list is n/a");
 	}
 
+	// ── a block one card cannot answer for is omitted, not summed over the rest ──
+	{
+		const fs::path r = root / "partial";
+		const fs::path a = card(r, "card0", "renderD128", "0000:31:00.0");
+		const fs::path b = card(r, "card1", "renderD129", "0000:32:00.0");
+		gfx942(a, 0, 0, 0, 0);
+		gfx942(b, 0, 0, 0, 0);
+		const CardRas startA = ReadCard(a), startB = ReadCard(b);
+		write(b / "ras" / "umc_err_count", "Query currently inaccessible\n");
+		NodeDelta n = Fold({{"a", Diff(startA, ReadCard(a))}, {"b", Diff(startB, ReadCard(b))}});
+		std::string out = capture(n);
+		check(out.find("amd_ras_umc_") == std::string::npos,
+		      "partial: a block one card could not read is omitted, never the other card's sum");
+		check(has(out, "amd_ras_gfx_ue_window=0"), "partial: blocks every card read are still printed");
+		// A rise the readable card measured still fails the node.
+		gfx942(a, 1, 0, 0, 0);
+		n = Fold({{"a", Diff(startA, ReadCard(a))}, {"b", Diff(startB, ReadCard(b))}});
+		check(Judge(n, nullptr), "partial: a ue rise on a readable card still fails");
+	}
+
 	// ── no render nodes visible: every amdgpu card counts ───────────────────
 	{
 		const fs::path r = root / "nodri";
