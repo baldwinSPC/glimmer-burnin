@@ -29,15 +29,36 @@ func buffered(t *testing.T) {
 
 const block = 64 * 1024
 
+// fakeClock replaces soakNow with a clock that ticks 1ms per read, so every
+// pass takes measurable time, and returns its epoch and a function that jumps
+// it forward. Pass counts are then fixed by the code, not by the machine.
+func fakeClock(t *testing.T) (epoch time.Time, jump func(time.Duration)) {
+	t.Helper()
+	epoch = time.Unix(1_000_000, 0)
+	var elapsed time.Duration
+	original := soakNow
+	soakNow = func() time.Time { elapsed += time.Millisecond; return epoch.Add(elapsed) }
+	t.Cleanup(func() { soakNow = original })
+	return epoch, func(d time.Duration) { elapsed += d }
+}
+
 func TestSoakRunsCompletePassesUntilTheDeadline(t *testing.T) {
 	buffered(t)
+	// The clock jumps past the deadline once the third pass has been written.
+	epoch, jump := fakeClock(t)
+	deadline := epoch.Add(time.Hour)
+
 	path := filepath.Join(t.TempDir(), soakFileName)
-	r := soak(path, 4*block, block, time.Now().Add(200*time.Millisecond), nil)
+	r := soak(path, 4*block, block, deadline, func(pass int) {
+		if pass == 3 {
+			jump(2 * time.Hour)
+		}
+	})
 	if r.err != nil || !r.created {
 		t.Fatalf("err=%v created=%v", r.err, r.created)
 	}
-	if r.passes < 2 {
-		t.Errorf("passes = %d in 200ms of 256 KiB passes, want several", r.passes)
+	if r.passes != 2 {
+		t.Errorf("passes = %d, want 2: pass 3 is cut by the deadline before its read-back completes and is not counted", r.passes)
 	}
 	if r.verifyErrors != 0 || r.ioErrors != 0 {
 		t.Errorf("verifyErrors=%d ioErrors=%d on a healthy file", r.verifyErrors, r.ioErrors)
@@ -76,8 +97,15 @@ func TestSoakCatchesStaleAndCorruptBlocks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			buffered(t)
+			epoch, jump := fakeClock(t)
 			path := filepath.Join(t.TempDir(), soakFileName)
-			r := soak(path, 4*block, block, time.Now().Add(300*time.Millisecond), func(pass int) { damage(path, pass) })
+			// Pass 3 is cut by the deadline, so exactly passes 1 and 2 are verified.
+			r := soak(path, 4*block, block, epoch.Add(time.Hour), func(pass int) {
+				damage(path, pass)
+				if pass == 3 {
+					jump(2 * time.Hour)
+				}
+			})
 			if r.verifyErrors != 1 {
 				t.Errorf("verifyErrors = %d, want exactly the one damaged block", r.verifyErrors)
 			}
@@ -87,11 +115,12 @@ func TestSoakCatchesStaleAndCorruptBlocks(t *testing.T) {
 
 func TestSoakRefusesAFileItDidNotCreate(t *testing.T) {
 	buffered(t)
+	epoch, _ := fakeClock(t)
 	path := filepath.Join(t.TempDir(), soakFileName)
 	if err := os.WriteFile(path, []byte("someone else's"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := soak(path, 4*block, block, time.Now().Add(time.Second), nil)
+	r := soak(path, 4*block, block, epoch.Add(time.Hour), nil)
 	if !r.exists || r.created || r.reached {
 		t.Fatalf("exists=%v created=%v reached=%v, want a refusal that touched nothing", r.exists, r.created, r.reached)
 	}
@@ -104,8 +133,9 @@ func TestSoakRefusesAFileItDidNotCreate(t *testing.T) {
 // short for one pass yields no floor at all — never a floor of zero.
 func TestACutPassIsNotCounted(t *testing.T) {
 	buffered(t)
+	epoch, _ := fakeClock(t)
 	path := filepath.Join(t.TempDir(), soakFileName)
-	r := soak(path, 4*block, block, time.Now(), nil)
+	r := soak(path, 4*block, block, epoch, nil) // the clock has already ticked past it
 	if r.passes != 0 || r.writeFloorMBs != 0 || r.readFloorMBs != 0 {
 		t.Errorf("passes=%d write=%v read=%v, want nothing counted", r.passes, r.writeFloorMBs, r.readFloorMBs)
 	}
