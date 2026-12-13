@@ -1294,7 +1294,8 @@ const (
 	advanceHarvested
 )
 
-// advance moves one (test, node) execution forward by exactly one step.
+// advance moves one (test, node) execution forward by exactly one step: one
+// engine.Driver.Step over the execution's podLauncher (launcher.go).
 func (r *BurnInRunReconciler) advance(
 	ctx context.Context,
 	run *burninv1alpha1.BurnInRun,
@@ -1306,220 +1307,20 @@ func (r *BurnInRunReconciler) advance(
 	busy map[string]bool,
 	w *wave,
 ) (advanceState, advanceEffect, error) {
-	var none advanceEffect
-	nodes := []string{node}
-
-	res := resultFor(run, t.Name, node)
-	if res != nil && res.Phase.IsTerminal() {
-		return advanceDone, none, nil
+	l := &podLauncher{r: r, run: run, p: p, index: index, t: t, node: node, launch: launch, busy: busy, w: w}
+	progress, err := engine.Driver{Ledger: l, Launcher: l, Rules: engine.OperatorRules}.Step(ctx)
+	if err != nil {
+		return advancePending, l.effect, err
 	}
-
-	attempt, opened := nextAttempt(res)
-	name := podName(run, index, node, attempt)
-
-	var pod corev1.Pod
-	key := types.NamespacedName{Namespace: run.Namespace, Name: name}
-	err := r.Get(ctx, key, &pod)
-	if apierrors.IsNotFound(err) && opened {
-		// THE ATTEMPT IS OPEN, so this run has seen its pod start, and the pod
-		// is gone — issue #617. A drain, a taint eviction or the pod GC took it.
-		// Launching again here re-created the same pod under the same attempt:
-		// the soak restarted from zero with no Error, no retry budget spent and
-		// the original StartedAt. The informer is asked a second time through
-		// the uncached reader first, so a cache that merely lags is not mistaken
-		// for a deletion.
-		err = r.uncached().Get(ctx, key, &pod)
-		if apierrors.IsNotFound(err) {
-			r.completeAttempt(ctx, run, p, t, nodes, attempt, name, nil, runner.Result{
-				Verdict: runner.VerdictError,
-				Message: podVanishedMessage,
-			})
-			return advanceHarvested, advanceEffect{dirty: true}, nil
-		}
+	switch progress {
+	case engine.Settled:
+		return advanceDone, l.effect, nil
+	case engine.Pending:
+		return advancePending, l.effect, nil
+	case engine.InFlight:
+		return advanceRunning, l.effect, nil
 	}
-	switch {
-	case apierrors.IsNotFound(err):
-		if !launch {
-			return advancePending, none, nil
-		}
-		if paused, changed := r.pauseSegment(ctx, run, res, nodes); paused {
-			return advancePending, advanceEffect{dirty: changed}, nil
-		}
-		// The facility interlock. This is the single place a run can add load
-		// to the room, and the cap is enforced here rather than by slicing the
-		// target list up front so that it is honoured across tests, across
-		// repeats, and across a controller restart — the count comes from the
-		// pods that actually exist, not from a wave index nobody persisted.
-		oob := isOutOfBand(&t.Spec) // off-node, no cordon, no slot: see oob.go
-		if !oob && !w.admits(busy, nodes) {
-			return advancePending, none, nil
-		}
-		// Admitted: a soak resumed from an earlier run opens its result now.
-		r.resumeSoak(ctx, run, t, nodes)
-		newPod, buildErr := podForTest(run, index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
-		withNodeAgent(newPod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt) // see nodeagent.go
-		r.expectAccelerators(ctx, node, newPod)
-		setRunNodeCount(newPod, len(p.Targets))
-		if buildErr != nil {
-			// Unbuildable pod (no image for the kind): machinery error, and
-			// asking again cannot fix it.
-			r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
-				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
-			return advanceHarvested, advanceEffect{dirty: true}, nil
-		}
-		// Segment N runs on its own operands and compares its reference against the
-		// last segment that used the same ones. Prepended so
-		// an explicit spec.runner.env still wins.
-		if carry := segmentRunnerEnv(string(run.UID), &t.Spec, res); len(carry) > 0 && len(newPod.Spec.Containers) > 0 {
-			c := &newPod.Spec.Containers[0]
-			c.Env = append(carry, c.Env...)
-		}
-		if oob {
-			refusal, oobErr := r.prepareOutOfBand(ctx, run, p, t, newPod)
-			if oobErr != nil {
-				return advancePending, none, oobErr
-			}
-			if refusal != "" {
-				r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil,
-					runner.Result{Verdict: runner.VerdictError, Message: refusal})
-				return advanceHarvested, advanceEffect{dirty: true}, nil
-			}
-		}
-		// #686: the shared wall-clock schedule, for a synchronised power-swing
-		// test only. See powersync.go.
-		if syncErr := r.stampPowerSync(ctx, run, p, t, node, newPod); syncErr != nil {
-			return advancePending, none, syncErr
-		}
-		// #761: start jitter, the facility ceiling and the load ramp. See
-		// loadshaping.go. An out-of-band test loads no node, so it is not
-		// gated or counted against the ceiling.
-		var gate launchGate
-		if !oob {
-			var gateErr error
-			gate, gateErr = r.gateLaunch(ctx, run, t, nodes, attempt, newPod)
-			if gateErr != nil || gate.wait > 0 {
-				return advancePending, gate.effect(), gateErr
-			}
-		}
-		// Hold the node BEFORE the pod exists, so nothing else can be scheduled
-		// beside a burn-in that is about to saturate it.
-		cordoned := false
-		if !oob {
-			var cordonErr error
-			if cordoned, cordonErr = r.cordonNode(ctx, run, node, &t.Spec); cordonErr != nil {
-				return advancePending, none, cordonErr
-			}
-		}
-		// Cordoned, so nothing new lands; now what was already there. See
-		// drain.go.
-		proceed, state, effect, drainErr := r.drainBeforeLoad(ctx, run, p, t, nodes, attempt, busy, cordoned)
-		if !proceed {
-			return state, effect, drainErr
-		}
-		cordoned = effect.dirty
-		if ownErr := controllerutil.SetControllerReference(run, newPod, r.Scheme); ownErr != nil {
-			return advancePending, advanceEffect{dirty: cordoned}, ownErr
-		}
-		if createErr := r.Create(ctx, newPod); createErr != nil && !apierrors.IsAlreadyExists(createErr) {
-			return advancePending, advanceEffect{dirty: cordoned}, createErr
-		}
-		if !oob {
-			busy[node] = true
-		}
-		return advanceRunning, advanceEffect{dirty: cordoned || gate.dirty}, nil
-	case err != nil:
-		return advancePending, none, err
-	}
-
-	if podLive(&pod) && !isOutOfBand(&t.Spec) {
-		busy[node] = true
-	}
-
-	// An out-of-band pod runs OFF its node by design (oob.go), so only its
-	// label can say which node it is about.
-	if !podOnNode(&pod, node) && !(isOutOfBand(&t.Spec) && pod.Labels[labelNode()] == node) {
-		// Issue #627: the name resolved to some OTHER execution's pod. Nothing
-		// it reports is about this node, so it is neither harvested nor killed;
-		// this attempt is closed as an Error and the next one gets a new name.
-		r.completeAttempt(ctx, run, p, t, nodes, attempt, "", nil, runner.Result{
-			Verdict: runner.VerdictError,
-			Message: collisionMessage(&pod, node),
-		})
-		return advanceHarvested, advanceEffect{dirty: true}, nil
-	}
-
-	if interruptedByDeletion(&pod) {
-		// Deleted from outside while this attempt was running — issue #617.
-		// Whatever it says next is a runner being stopped, not a measurement.
-		// The Error spends retry budget, and a soak re-runs the same segment.
-		msg := podInterruptedMessage
-		if d := interruptionDetail(&pod); d != "" {
-			msg += " [" + d + "]"
-		}
-		r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, runner.Result{
-			Verdict: runner.VerdictError,
-			Message: msg,
-		})
-		return advanceHarvested, advanceEffect{dirty: true}, nil
-	}
-
-	_, terminated, _, _ := podOutcome(&pod)
-	if !terminated {
-		// activeDeadlineSeconds only starts once the pod is bound to a node;
-		// an unschedulable pod (typo'd node name, missing toleration) has no
-		// deadline at all and would wedge the run in Running forever.
-		if r.podOverdue(&pod, &t.Spec) {
-			// Recorded now, destroyed by step once the record is durable.
-			overdue := pod
-			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, runner.Result{
-				Verdict: runner.VerdictError,
-				Message: fmt.Sprintf("pod never completed within its window (last phase %q) — unschedulable target or stuck image pull; no verdict%s",
-					pod.Status.Phase, pendingDetail(&pod)),
-			})
-			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&overdue}}, nil
-		}
-		if !podStarted(&pod) {
-			// Scheduled but not executing. Nothing has been tested yet, so no
-			// result is opened and StartedAt stays unset.
-			return advanceRunning, none, nil
-		}
-		if verdict, ended := r.liveVerdict(ctx, t, nodes, &pod); ended {
-			// Recorded now, destroyed by step once the record is durable —
-			// the overdue rule, for a node lost or a runner hung under load.
-			stalled := pod
-			r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, verdict)
-			return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}, nil
-		}
-		_, opened := r.beginAttempt(run, t, nodes, attempt, &pod)
-		checkpointed := r.checkpoint(ctx, run, t, node, &pod)
-		return advanceRunning, advanceEffect{dirty: opened || checkpointed, checkpointed: checkpointed}, nil
-	}
-
-	// Terminated. Open the result if we never observed the pod running — the
-	// execution plainly happened and must not be recorded as having no start.
-	r.beginAttempt(run, t, nodes, attempt, &pod)
-
-	parsed, logErr := r.harvestPod(ctx, t, &pod)
-	if logErr != nil && parsed.Verdict == runner.VerdictPass && len(t.Spec.Thresholds) > 0 &&
-		missingThresholdMetric(parsed, t.Spec.Thresholds) {
-		// The exit code says pass but the metrics are gone and thresholds
-		// exist. Fail-closed evaluation would blame the hardware for a log
-		// fetch failure; the honest verdict is Error, machinery's fault.
-		parsed.Verdict = runner.VerdictError
-		parsed.Message = fmt.Sprintf("runner logs unavailable (%v) — thresholds cannot be evaluated; no verdict", logErr)
-	}
-	kept := passedAttempts(resultFor(run, t.Name, node))
-	r.completeAttempt(ctx, run, p, t, nodes, attempt, pod.Name, &pod, parsed)
-	// After completeAttempt, which is what guarantees the result exists — and
-	// before the pod is deleted, because a container's log is the only copy of
-	// its stdout and the kubelet reclaims it with the pod.
-	r.harvestArtifacts(ctx, run, t.Name, nodes, pod.Name, parsed.Artifacts)
-	return advanceHarvested, advanceEffect{
-		dirty: true,
-		reap: segmentPodsToReap(run.Namespace, kept, resultFor(run, t.Name, node), func(a int32) []string {
-			return []string{podName(run, index, node, a)}
-		}),
-	}, nil
+	return advanceHarvested, l.effect, nil
 }
 
 // podVanishedMessage and podInterruptedMessage are the two ways issue #617
@@ -1822,6 +1623,37 @@ func (r *BurnInRunReconciler) completeAttempt(
 	pod *corev1.Pod,
 	parsed runner.Result,
 ) {
+	// Neither half can fail: both write the run's status in memory, and the
+	// pass persists it.
+	_, _ = engine.Complete(ctx, &attemptBook{
+		r: r, run: run, p: p, t: t, nodes: nodes,
+		attempt: attempt, podName: podName, pod: pod, parsed: parsed,
+	}, engine.OperatorRules)
+}
+
+// attemptBook is completeAttempt as pkg/engine's Recorder: Record is the
+// operator's evidence for one attempt, Act what each Step does with it.
+type attemptBook struct {
+	r       *BurnInRunReconciler
+	run     *burninv1alpha1.BurnInRun
+	p       *plan
+	t       plannedTest
+	nodes   []string
+	attempt int32
+	podName string
+	pod     *corev1.Pod
+	parsed  runner.Result
+
+	// Set by Record for Act.
+	res *burninv1alpha1.TestResult
+	now metav1.Time
+	ev  attemptEvidence
+	msg string
+}
+
+// Record writes the attempt into the result and says what it established.
+func (b *attemptBook) Record(ctx context.Context) (engine.Loop, engine.Executed, error) {
+	r, run, t, nodes, attempt, podName, pod, parsed := b.r, b.run, b.t, b.nodes, b.attempt, b.podName, b.pod, b.parsed
 	res, _ := r.beginAttempt(run, t, nodes, attempt, pod)
 	// Before settle, which delivers: the completion envelope must already name
 	// the image that produced it. Pair and Group callers note their other
@@ -1882,9 +1714,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 	// attemptEvidence, which CLEARS any violations left by an earlier errored
 	// attempt — a retry that then passes must not keep the gates its predecessor
 	// missed.
-	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
-		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
-	}
+	b.res, b.now, b.ev, b.msg = res, now, ev, message
 
 	// What the attempt means for the test is pkg/engine's decision (Loop.Next),
 	// shared with pkg/localrun. What stays here is this dispatcher's evidence:
@@ -1908,16 +1738,25 @@ func (r *BurnInRunReconciler) completeAttempt(
 			proven = verdict.InterruptedFaults(parsed.Metrics, t.Spec.Thresholds)
 		}
 	}
-	step := loopOf(run, t, res).Next(engine.Executed{
+	return loopOf(run, t, res), engine.Executed{
 		Attempt:     attempt,
 		Phase:       phase,
 		Message:     message,
 		Proven:      proven,
 		Interrupted: interruptionCause(message) != "",
-	}, engine.OperatorRules)
+	}, nil
+}
+
+// Act applies the loop's decision to the result Record wrote.
+func (b *attemptBook) Act(ctx context.Context, step engine.Step) error {
+	r, run, p, t, nodes, parsed := b.r, b.run, b.p, b.t, b.nodes, b.parsed
+	res, now, ev := b.res, b.now, b.ev
+	settle := func(final burninv1alpha1.RunPhase, msg string, metrics map[string]string, ev attemptEvidence) {
+		r.settleResult(ctx, run, p, res, nodes, now, final, msg, metrics, ev, parsed.PerNode)
+	}
 	applyLoop(res, step)
 	if step.Charged {
-		continuityOf(res).LastInterruption = message
+		continuityOf(res).LastInterruption = b.msg
 	}
 
 	switch step.Reason {
@@ -1939,7 +1778,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 			concluded := step.Loop.Conclude(final, msg)
 			applyLoop(res, concluded)
 			settle(concluded.Final, concluded.Message, res.AggregatedMetrics, aggEv)
-			return
+			return nil
 		}
 		res.Message = step.Message
 
@@ -1949,7 +1788,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 
 	case engine.RepeatsDone:
 		settle(step.Final, step.Message, parsed.Metrics, ev)
-		return
+		return nil
 
 	case engine.AttemptFailed, engine.AttemptSkipped:
 		// A failed segment's verdict is the runner's own assertion about the
@@ -1959,7 +1798,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 
 	case engine.DevicesLost:
 		settle(step.Final, step.Message, res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
-		return
+		return nil
 
 	case engine.FaultsProven:
 		metrics, unmeasurable := parsed.Metrics, ev.unmeasurable
@@ -1971,7 +1810,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 			violations:   step.Violations,
 			unmeasurable: unmeasurable,
 		})
-		return
+		return nil
 
 	case engine.SegmentInterrupted, engine.ErrorRetry:
 		// The cluster took this segment (paid for from the soak's
@@ -1981,7 +1820,7 @@ func (r *BurnInRunReconciler) completeAttempt(
 		// RepeatsCompleted and SegmentsCompleted are untouched and the next
 		// attempt re-runs THE SAME segment index.
 		res.Message = step.Message
-		return
+		return nil
 
 	case engine.SoakKeptOnError:
 		// AN ERROR AT THE END DOES NOT DISCARD THE SOAK.
@@ -1998,12 +1837,13 @@ func (r *BurnInRunReconciler) completeAttempt(
 		// Violations and NotEvaluated are deliberately NOT carried across — a
 		// segmented soak gates only at the end, so there are none to carry.
 		settle(step.Final, step.Message, res.AggregatedMetrics, attemptEvidence{unmeasurable: res.Unmeasurable})
-		return
+		return nil
 
 	default: // engine.Errored
 		settle(step.Final, step.Message, parsed.Metrics, ev)
 	}
 	recount(run)
+	return nil
 }
 
 // settleResult writes a terminal phase and its evidence onto a result and

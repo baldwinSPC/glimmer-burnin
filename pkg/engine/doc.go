@@ -8,7 +8,7 @@
 // and a divergence would surface as a node that passes on one path and fails
 // on the other.
 //
-// It holds two things, both pure (#646):
+// It holds three things (#646):
 //
 //   - The ATTEMPT VERDICT (outcome.go): Outcome turns one runner execution into
 //     a phase, a message and structured evidence, and Gate applies thresholds,
@@ -20,11 +20,21 @@
 //     what the open test says meanwhile. Trigger names why an attempt runs, and
 //     Load keeps a soak's continuity record.
 //
-// What stays in each dispatcher is its I/O and its storage: launching a pod or
-// a container, reading its output, persisting the result (a TestResult in
-// status, a journal), and folding a soak window's metrics into an aggregate of
-// the dispatcher's own shape. Each one copies its counters into a Loop, asks
-// Next, and acts on the Step it gets back.
+//   - The DRIVER (driver.go): Driver runs one test's attempts over a Launcher
+//     — observe, start, harvest, Complete (Record, Loop.Next, Act), clean up.
+//     The operator is reconcile-driven and calls Step once per pass, which
+//     never does more than one attempt's transition; the CLI calls Run, which
+//     blocks to the verdict. internal/controller's podLauncher (one pod per
+//     attempt, Node scope) and pkg/localrun's containerLauncher (one container,
+//     run to its end by Start) are the two implementations. The operator's
+//     Pair, Group and cycle units, which drive several pods or phases per
+//     attempt, close their attempts through the same Complete.
+//
+// What stays in each dispatcher is its I/O and its storage, behind those
+// interfaces: launching a pod or a container, reading its output, persisting
+// the result (a TestResult in status, a journal), and folding a soak window's
+// metrics into an aggregate of the dispatcher's own shape. Each one's Recorder
+// copies its counters into a Loop and acts on the Step Complete gets back.
 //
 // Where the two still differ, the difference is named in one value per
 // dispatcher (Wording for words, Rules for the loop) rather than in two copies
