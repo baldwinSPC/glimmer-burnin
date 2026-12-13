@@ -100,3 +100,73 @@ func TestStatusOfStoppedAndFinishedRuns(t *testing.T) {
 		t.Error("a directory without a journal had a status")
 	}
 }
+
+// ─── the unit's ActiveState counts as running ────────────────────────────────
+
+func stubSystemctl(t *testing.T, state string, err error, argv *[]string) {
+	t.Helper()
+	old := execOutput
+	t.Cleanup(func() { execOutput = old })
+	execOutput = func(name string, args ...string) ([]byte, error) {
+		if name != "systemctl" {
+			t.Errorf("unexpected command %s %q", name, args)
+		}
+		if argv != nil {
+			*argv = args
+		}
+		return []byte(state + "\n"), err
+	}
+}
+
+func TestStatusTakesAUnitSystemdCountsAsUpForRunning(t *testing.T) {
+	for _, state := range []string{"active", "activating", "reloading", "deactivating"} {
+		for _, open := range []bool{true, false} {
+			sess := sessionEntry{N: 1, PID: 4242, BootID: bootID(), StartedAt: started, Unit: "burnin-u.service", UserUnit: true}
+			if !open {
+				sess.End = "stopped: x" // a resume's unit starting under the run's name
+			}
+			dir := writeStatusJournal(t, journalState{RunUID: "u", Sessions: []sessionEntry{sess}})
+			var argv []string
+			stubSystemctl(t, state, nil, &argv)
+			st, err := statusOf(dir)
+			if err != nil || st.State != runRunning || !strings.Contains(st.Line, state) {
+				t.Errorf("%s (open=%v): status = %q (%v): %s", state, open, st.State, err, st.Line)
+			}
+			if want := []string{"--user", "show", "--property=ActiveState", "--value", "--", "burnin-u.service"}; strings.Join(argv, " ") != strings.Join(want, " ") {
+				t.Errorf("systemctl was asked %q; want %q", argv, want)
+			}
+		}
+	}
+}
+
+func TestStatusFallsBackToTheLockWhenSystemdCannotSay(t *testing.T) {
+	sess := sessionEntry{N: 1, PID: 4242, BootID: bootID(), StartedAt: started, Unit: "burnin-u.service"}
+	for name, c := range map[string]struct {
+		state string
+		err   error
+	}{"inactive": {"inactive", nil}, "failed": {"failed", nil}, "systemctl missing": {"", errors.New("not found")}} {
+		dir := writeStatusJournal(t, journalState{RunUID: "u", Sessions: []sessionEntry{sess}})
+		var argv []string
+		stubSystemctl(t, c.state, c.err, &argv)
+		if st, err := statusOf(dir); err != nil || st.State != runDied {
+			t.Errorf("%s: a lockless session is %q (%v): %s", name, st.State, err, st.Line)
+		}
+		if contains(argv, "--user") {
+			t.Errorf("a system unit was asked about in the user manager: %q", argv)
+		}
+	}
+}
+
+func TestStatusDoesNotAskSystemdAboutASessionWithoutAUnit(t *testing.T) {
+	dir := writeStatusJournal(t, journalState{RunUID: "u",
+		Sessions: []sessionEntry{{N: 1, PID: 4242, BootID: bootID(), StartedAt: started}}})
+	old := execOutput
+	t.Cleanup(func() { execOutput = old })
+	execOutput = func(name string, args ...string) ([]byte, error) {
+		t.Errorf("systemctl asked for a session that ran in no unit: %s %q", name, args)
+		return nil, errors.New("no")
+	}
+	if st, err := statusOf(dir); err != nil || st.State != runDied {
+		t.Errorf("status = %q (%v)", st.State, err)
+	}
+}

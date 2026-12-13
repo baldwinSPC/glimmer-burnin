@@ -166,6 +166,12 @@ func startDetached(args []string, resultsDir, logPath string) error {
 			return exitWith(exitError, err)
 		}
 	}
+	// The id names the unit, so it must be what mintUID makes: a tampered
+	// journal's is refused, not handed to systemd-run.
+	if !runUIDPattern.MatchString(uid) {
+		return exitWith(exitError, fmt.Errorf("the journal in %s holds a run id (%q) that is not one burnin minted; "+
+			"it will not name a systemd unit after it", resultsDir, uid))
+	}
 	env := []string{detachedEnv + "=1", detachedUIDEnv + "=" + uid}
 
 	var l *launched
@@ -265,6 +271,9 @@ func launchUnit(args []string, uid, logPath string, env []string) (*launched, er
 	if err != nil {
 		return nil, err
 	}
+	if strings.ContainsAny(logPath, "\n\x00") {
+		return nil, fmt.Errorf("the log path %q holds a newline or NUL, which a systemd unit property cannot carry", logPath)
+	}
 	l := &launched{unit: "burnin-" + uid + ".service", user: geteuid() != 0}
 	var a []string
 	if l.user {
@@ -282,6 +291,10 @@ func launchUnit(args []string, uid, logPath string, env []string) (*launched, er
 	}
 	for _, k := range forwardedEnv {
 		if v, ok := os.LookupEnv(k); ok {
+			if strings.ContainsAny(v, "\n\x00") {
+				return nil, fmt.Errorf("%s holds a newline or NUL, which a systemd unit's environment cannot carry; "+
+					"fix it before starting a detached run", k)
+			}
 			a = append(a, "--setenv="+k+"="+v)
 		}
 	}

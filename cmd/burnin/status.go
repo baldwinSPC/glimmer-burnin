@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -93,6 +94,22 @@ func statusOf(dir string) (runStatus, error) {
 		}
 		return t.UTC().Format(time.RFC3339)
 	}
+	why := ""
+	if !j.st.Finished && last.End == "" {
+		if why, err = sessionGone(abs, last); err != nil {
+			return runStatus{}, err
+		}
+	}
+	// The lock is taken only once burnin is up and dropped before its unit has
+	// finished, so a unit systemd still counts as up is a running session even
+	// where the lock says otherwise: a resume's unit starting (it reuses the
+	// run's unit name), or the old one being torn down.
+	if !j.st.Finished && (last.End != "" || why != "") && last.Unit != "" {
+		if state, ok := unitRunning(last); ok {
+			line := fmt.Sprintf("running: systemd unit %s is %s (session %d, pid %d)", last.Unit, state, last.N, last.PID)
+			return runStatus{State: runRunning, Session: &last, Line: line}, nil
+		}
+	}
 	switch {
 	case j.st.Finished:
 		return runStatus{State: runFinished, Session: &last, Line: fmt.Sprintf(
@@ -101,10 +118,6 @@ func statusOf(dir string) (runStatus, error) {
 		return runStatus{State: runStopped, Session: &last, Line: fmt.Sprintf(
 			"stopped: session %d ended (%s) at %s without finishing; run `burnin resume %s`",
 			last.N, last.End, at(last.EndedAt), abs)}, nil
-	}
-	why, err := sessionGone(abs, last)
-	if err != nil {
-		return runStatus{}, err
 	}
 	if why != "" {
 		return runStatus{State: runDied, Session: &last, Line: "died: " + diedAccount(j, last, why) + "; run `burnin resume " + abs + "`"}, nil
@@ -120,6 +133,27 @@ func statusOf(dir string) (runStatus, error) {
 		line += "; running " + j.inFlightWhat()
 	}
 	return runStatus{State: runRunning, Session: &last, Line: line}, nil
+}
+
+// unitRunning asks systemd for the ActiveState of the unit s ran in, and says
+// whether that is one in which the unit may still be running burnin: active,
+// activating, reloading, or deactivating (KillMode=mixed teardown). When
+// systemctl cannot say, the lock alone decides.
+func unitRunning(s sessionEntry) (state string, running bool) {
+	args := []string{"show", "--property=ActiveState", "--value", "--", s.Unit}
+	if s.UserUnit {
+		args = append([]string{"--user"}, args...)
+	}
+	out, err := execOutput("systemctl", args...)
+	if err != nil {
+		return "", false
+	}
+	state = strings.TrimSpace(string(out))
+	switch state {
+	case "active", "activating", "reloading", "deactivating":
+		return state, true
+	}
+	return state, false
 }
 
 // diedAccount is the account of a session that ended without a word.

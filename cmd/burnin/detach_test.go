@@ -245,3 +245,47 @@ func TestOnlyALauncherMintedRunUIDIsTaken(t *testing.T) {
 		t.Errorf("a malformed run id was taken: %q", got)
 	}
 }
+
+func TestADetachRefusesAJournalWithATamperedRunUID(t *testing.T) {
+	f := installFakeSystemd(t, 0, false)
+	f.dir = t.TempDir()
+	st := journalState{Version: 1, RunUID: "x --property=ExecStartPre=/bin/evil",
+		Sessions: []sessionEntry{{N: 1, PID: 1, End: "stopped: x"}}}
+	b, _ := json.Marshal(st)
+	if err := os.WriteFile(filepath.Join(f.dir, journalName), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := captureOutput(t, func() error { return startDetached([]string{"resume", f.dir}, f.dir, "") })
+	if err == nil || !strings.Contains(err.Error(), "run id") {
+		t.Errorf("a tampered run id was not refused with a clear error: %v", err)
+	}
+	if f.runArgv != nil {
+		t.Errorf("a tampered run id reached systemd-run: %q", f.runArgv)
+	}
+}
+
+func TestADetachRefusesNewlinesInWhatItHandsSystemd(t *testing.T) {
+	cases := map[string]func(t *testing.T) (logPath string){
+		"setenv value with a newline": func(t *testing.T) string {
+			t.Setenv("DOCKER_HOST", "unix:///x\nExecStartPre=/bin/evil")
+			return filepath.Join(t.TempDir(), "a.log")
+		},
+		"log path with a newline": func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "a\nb.log")
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := installFakeSystemd(t, 0, false)
+			f.dir = filepath.Join(t.TempDir(), "results")
+			logPath := setup(t)
+			_, _, err := captureOutput(t, func() error { return startDetached([]string{"run"}, f.dir, logPath) })
+			if err == nil || !strings.Contains(err.Error(), "newline or NUL") {
+				t.Errorf("err = %v; want a newline-or-NUL refusal", err)
+			}
+			if f.runArgv != nil {
+				t.Errorf("systemd-run was called: %q", f.runArgv)
+			}
+		})
+	}
+}
