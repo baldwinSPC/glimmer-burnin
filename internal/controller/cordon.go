@@ -717,10 +717,13 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			// A failed node this run is NOT stamping — released by a wave before
 			// the policy kept it, or by an operator version that had none — is
 			// still owed its hold. One that another run stamps is that run's,
-			// and one already held is done.
+			// one already held is done, and one whose hold from THIS run a
+			// human has released is not owed it again: re-holding it would
+			// silently undo the release.
 			if holdOnRelease(run, failed, meta.Name) &&
 				meta.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] == "" &&
-				meta.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] == "" {
+				meta.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] == "" &&
+				!holdReleasedFor(meta.Annotations, owner) {
 				node := &corev1.Node{}
 				if err := r.uncached().Get(ctx, types.NamespacedName{Name: meta.Name}, node); err != nil {
 					if apierrors.IsNotFound(err) {
@@ -729,8 +732,9 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 					return changed, err
 				}
 				if node.Annotations[burninv1alpha1.AnnotationCordonOwnerKey()] != "" ||
-					node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] != "" {
-					// Stamped or held since the list; the fresh read decides.
+					node.Annotations[burninv1alpha1.AnnotationFailureHoldKey()] != "" ||
+					holdReleasedFor(node.Annotations, owner) {
+					// Stamped, held or released since the list; the fresh read decides.
 					continue
 				}
 				orig := node.DeepCopy()

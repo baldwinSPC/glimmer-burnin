@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -264,8 +265,13 @@ func TestAFailureHoldIsUndoneExactly(t *testing.T) {
 	if _, ok := node.Labels["verdict"]; ok {
 		t.Error("label survived the release")
 	}
-	if len(node.Annotations) != 0 {
-		t.Errorf("annotations after release = %v", node.Annotations)
+	// Only the record of the release is left: the run it names never holds
+	// the node again (#1145).
+	if want := map[string]string{burninv1alpha1.AnnotationHoldReleasedKey(): "ns/r/u"}; !maps.Equal(node.Annotations, want) {
+		t.Errorf("annotations after release = %v, want %v", node.Annotations, want)
+	}
+	if !holdReleasedFor(node.Annotations, "ns/r/u") || holdReleasedFor(node.Annotations, "ns/other/v") {
+		t.Error("the release record does not name exactly the run whose hold was released")
 	}
 
 	// KeepCordoned restores the recorded prior, and leaves a cordon alone when
