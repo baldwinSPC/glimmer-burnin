@@ -20,11 +20,16 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 )
 
-// simImage is the image a simulated suite names for one kind and vendor.
-// Which one ran is in the runtime stand-in's argv log, so plan resolution is
-// observable.
-func simImage(kind contract.TestKind, vendor string) string {
-	return "sim.invalid/" + string(kind) + ":" + vendor
+// simImage is the image a simulated suite for part p names for one kind and
+// vendor: the runner a profile for p would name (the SM10x compute-smoke image
+// on a B200), and the vendor's primary image for the other vendor. Which one
+// ran is in the runtime stand-in's argv log, so plan resolution is observable.
+func simImage(k simdevice.DeviceKind, p simdevice.Part, vendor string) string {
+	dir := string(k.Kind)
+	if vendor == p.Vendor() {
+		dir = k.RunnerFor(p).Dir
+	}
+	return "sim.invalid/" + dir + ":" + vendor
 }
 
 // simKinds are the device-runner kinds with an image for part p.
@@ -67,7 +72,7 @@ spec:
     - metric: deviceCount
       comparison: Equal
       value: "%[5]d"
-`, k.Kind, simImage(k.Kind, "nvidia"), simImage(k.Kind, "amd"), p.Resource(), p.GPUs)
+`, k.Kind, simImage(k, p, "nvidia"), simImage(k, p, "amd"), p.Resource(), p.GPUs)
 		if slices.Contains(r.Fold, "ecc_errors") {
 			b.WriteString(`    - metric: eccErrors
       comparison: Equal
@@ -97,7 +102,7 @@ func simRun(t *testing.T, n *simdevice.Node) (code int, env contract.Envelope, a
 	docker := filepath.Join(bin, "docker")
 	images := map[string]string{}
 	for _, k := range simKinds(n.Part) {
-		images[simImage(k.Kind, n.Part.Vendor())] = string(k.Kind)
+		images[simImage(k, n.Part, n.Part.Vendor())] = string(k.Kind)
 	}
 	if err := n.WriteRuntime(docker, images); err != nil {
 		t.Fatal(err)
@@ -241,7 +246,7 @@ func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 							t.Errorf("%s: no result", k.Kind)
 							continue
 						}
-						if !strings.Contains(argv, gpuFlag+" ") || !strings.Contains(argv, simImage(k.Kind, p.Vendor())) {
+						if !strings.Contains(argv, gpuFlag+" ") || !strings.Contains(argv, simImage(k, p, p.Vendor())) {
 							t.Errorf("%s: the plan did not resolve the %s image with its device flags:\n%s", k.Kind, p.Vendor(), argv)
 						}
 						want := expectedPhase(p, k, fault)
@@ -253,11 +258,17 @@ func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 						}
 						switch fault {
 						case simdevice.LostDevice:
+							if want != string(api.RunFailed) {
+								break
+							}
 							if !strings.HasPrefix(r.Message, localrun.ReasonExpectedHardwareAbsent+":") {
 								t.Errorf("%s: a device that fell off the bus must be named as %s: %q",
 									k.Kind, localrun.ReasonExpectedHardwareAbsent, r.Message)
 							}
 						case "":
+							if _, gated := k.RunnerFor(p).GatePhase(p); gated {
+								break
+							}
 							if got := r.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
 								t.Errorf("%s: deviceCount = %q, want %d", k.Kind, got, p.GPUs)
 							}
@@ -275,6 +286,13 @@ func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 // expectedPhase is what a kind's result must be on part p with fault f.
 func expectedPhase(p simdevice.Part, k simdevice.DeviceKind, f simdevice.Fault) string {
 	r := k.RunnerFor(p)
+	if phase, gated := r.GatePhase(p); gated && (f != simdevice.LostDevice || p.GPUs > 1) {
+		// The image's own arch gate settles it on a device it reached, before
+		// any fault could show: compute-smoke's FP4 image on an H100 is a
+		// Skip, not a hardware verdict either way. With no device left to
+		// reach, the bus check below decides instead.
+		return phase
+	}
 	switch f {
 	case simdevice.LostDevice:
 		// A board one device short (or with none left) while the bus still

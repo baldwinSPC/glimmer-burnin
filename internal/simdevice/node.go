@@ -21,8 +21,8 @@ const (
 	LostDevice Fault = "lost-device"
 	// ECCUncorrected is a lifetime uncorrected ECC count of 2 on GPU 0: NVML's
 	// aggregate counter on NVIDIA, the UMC block's "ue" in amdgpu's RAS sysfs
-	// on AMD. A part with no ECC subsystem (GB10) has nowhere to put it and is
-	// unaffected.
+	// on AMD. A part with no ECC subsystem (GB10, Strix Halo) has nowhere to
+	// put it and is unaffected.
 	ECCUncorrected Fault = "ecc-uncorrected"
 	// Throttle is a board that throttled under load: a device runner reports
 	// throttle events (where its vendor's API exposes them) and a sustained
@@ -177,7 +177,7 @@ func (n *Node) writeHost() error {
 }
 
 // writeGPUs writes each accelerator's PCI device, its driver binding, its DRM
-// card and render node, and on AMD its RAS counters.
+// card and render node, and on an AMD part with ECC its RAS counters.
 func (n *Node) writeGPUs() error {
 	sys := n.SysfsRoot()
 	driver := "nvidia"
@@ -189,6 +189,12 @@ func (n *Node) writeGPUs() error {
 	}
 	if err := os.MkdirAll(filepath.Join(sys, "class", "drm"), 0o755); err != nil {
 		return err
+	}
+	if n.Part.VendorID == VendorAMD {
+		// The driver's default: RAS on wherever the ASIC has it (auto).
+		if err := writeFile(filepath.Join(sys, "module", "amdgpu", "parameters", "ras_enable"), "-1\n"); err != nil {
+			return err
+		}
 	}
 	for i, bus := range n.buses {
 		lost := i == n.lostIndex()
@@ -206,9 +212,11 @@ func (n *Node) writeGPUs() error {
 			filepath.Join(dev, "aer_dev_nonfatal"):    aerUncorrectable,
 			filepath.Join(dev, "aer_dev_fatal"):       aerUncorrectable,
 		}
-		if n.Part.VendorID == VendorAMD && !lost {
+		// An AMD part with no ECC (an APU's LPDDR5X) has no RAS block, so no
+		// ras/ directory at all.
+		if n.Part.VendorID == VendorAMD && n.Part.ECC && !lost {
 			ue := 0
-			if i == 0 && n.Has(ECCUncorrected) && n.Part.ECC {
+			if i == 0 && n.Has(ECCUncorrected) {
 				ue = 2
 			}
 			for _, block := range []string{"umc", "gfx", "sdma", "mmhub"} {
