@@ -125,10 +125,12 @@ There is no predicted RTX PRO 6000 sample on main. Either:
 
 - generate one with `burnin profile generate --platform rtx-pro-6000` (it
   marks every object `provenance: generated`), or
-- take `burnin predict --device 10de:2bb1` output for the `memory-bw` floors the catalog can bound, and
-  `burnin predict --kind gemm-sweep --device 10de:2bb1` for the one gemm-sweep
+- take `burnin predict --device 10de:2bb1 --gpus N` output for the `memory-bw` floors the catalog can bound, and
+  `burnin predict --kind gemm-sweep --device 10de:2bb1 --gpus N` for the one gemm-sweep
   floor it predicts today (FP4, Workstation and Max-Q editions only; the
-  Server edition's TFLOPS are unknown in the catalog).
+  Server edition's TFLOPS are unknown in the catalog). `--gpus N` is the
+  node's GPU count: the catalog states none for these parts, and the predicted
+  test must request the GPUs it measures.
 
 Then run it five times on this node and calibrate in one command:
 

@@ -420,11 +420,22 @@ func buildCxx(t *testing.T, cxx string, link []string, out string, args ...strin
 //	FAKE_NVML_COUNTERS          ok (default) | unknown | lost
 //	FAKE_NVML_BAD_BUS           limit FAKE_NVML_COUNTERS to this one device
 //	FAKE_NVML_UNCORRECTED_STEP  added to a device's volatile uncorrected count on every read
+//	FAKE_NVML_TELEMETRY         ok (default) | unknown | lost: temperature, power and utilization
+//	FAKE_NVML_THROTTLE          none (default) | hw-slowdown | unknown: the clock-event reasons
+//	FAKE_NVML_MIG               disabled (default) | enabled
+//	FAKE_NVML_XID_KMSG          a file to append FAKE_NVML_XID_LINE to, once, as a kernel-log
+//	                            record, on the FAKE_NVML_XID_AFTER'th SM-clock read (default 1)
+//
+// The telemetry the soak family and hpl-mxp sample (soakharness_test.go,
+// hplmxpwatch_test.go) is answered with fixed stand-in values. They are not
+// measurements: every case that reads them injects a fault and must end in
+// Fail or Error, never Pass.
 //
 // Built with -DFAKE_NVML_WITHOUT_CLOCKS it lacks nvmlDeviceGetClockInfo, a
 // required entry point. Return codes are NVML's published values.
 const fakeNVMLSource = `// SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <strings.h>
@@ -474,6 +485,29 @@ Return counterRc(void *d) {
   if (is("FAKE_NVML_COUNTERS", "ok", "lost")) return kErrGpuLost;
   return kSuccess;
 }
+
+// telemetryRc is what a temperature, power or utilization read returns.
+Return telemetryRc() {
+  if (is("FAKE_NVML_TELEMETRY", "ok", "unknown")) return kErrUnknown;
+  if (is("FAKE_NVML_TELEMETRY", "ok", "lost")) return kErrGpuLost;
+  return kSuccess;
+}
+
+// xidAfterClockReads appends one kernel-log record, once, when the SM clock
+// has been read FAKE_NVML_XID_AFTER times: a fault the driver logs while the
+// load runs, as the kernel's /dev/kmsg would carry it.
+void xidAfterClockReads() {
+  static long reads = 0;
+  static bool written = false;
+  const char *path = env("FAKE_NVML_XID_KMSG", "");
+  if (written || *path == '\0') return;
+  if (++reads < std::strtol(env("FAKE_NVML_XID_AFTER", "1"), nullptr, 10)) return;
+  written = true;
+  if (FILE *f = std::fopen(path, "a")) {
+    std::fprintf(f, "3,%ld,%ld,-;%s\n", reads, reads * 1000, env("FAKE_NVML_XID_LINE", ""));
+    std::fclose(f);
+  }
+}
 } // namespace
 
 extern "C" {
@@ -511,11 +545,44 @@ Return nvmlDeviceGetHandleByPciBusId_v2(const char *bus, void **out) {
   return kErrNotFound;
 }
 #ifndef FAKE_NVML_WITHOUT_CLOCKS
-Return nvmlDeviceGetClockInfo(void *, int, unsigned *mhz) {
+Return nvmlDeviceGetClockInfo(void *, int type, unsigned *mhz) {
+  if (type == 1) xidAfterClockReads(); // NVML_CLOCK_SM
   *mhz = 1500;
   return kSuccess;
 }
 #endif
+Return nvmlSystemGetDriverVersion(char *out, unsigned n) {
+  std::snprintf(out, n, "%s", "580.82.09");
+  return kSuccess;
+}
+Return nvmlDeviceGetTemperature(void *, int, unsigned *c) {
+  if (Return r = telemetryRc()) return r;
+  *c = 70;
+  return kSuccess;
+}
+Return nvmlDeviceGetPowerUsage(void *, unsigned *mw) {
+  if (Return r = telemetryRc()) return r;
+  *mw = 250000;
+  return kSuccess;
+}
+struct Utilization {
+  unsigned gpu, memory;
+};
+Return nvmlDeviceGetUtilizationRates(void *, Utilization *u) {
+  if (Return r = telemetryRc()) return r;
+  u->gpu = 100;
+  u->memory = 60;
+  return kSuccess;
+}
+Return nvmlDeviceGetMigMode(void *, unsigned *current, unsigned *pending) {
+  *current = *pending = is("FAKE_NVML_MIG", "disabled", "enabled") ? 1 : 0;
+  return kSuccess;
+}
+Return nvmlDeviceGetCurrentClocksThrottleReasons(void *, unsigned long long *mask) {
+  if (is("FAKE_NVML_THROTTLE", "none", "unknown")) return kErrUnknown;
+  *mask = is("FAKE_NVML_THROTTLE", "none", "hw-slowdown") ? 0x8ULL : 0ULL; // nvmlClocksEventReasonHwSlowdown
+  return kSuccess;
+}
 Return nvmlDeviceGetMaxClockInfo(void *, int, unsigned *mhz) {
   *mhz = 2000;
   return kSuccess;

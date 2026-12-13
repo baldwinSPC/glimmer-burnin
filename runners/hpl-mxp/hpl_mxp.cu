@@ -74,6 +74,7 @@
 #include "cuda_arch_gate.h"
 #include "device_fold.h"
 #include "hplmxp_core.h"
+#include "hplmxp_watch.h"
 #include "nvml_dynamic.h"
 
 namespace {
@@ -81,15 +82,6 @@ namespace {
 namespace devices = burnin::devices;
 
 constexpr int kIB = hplmxp::kInnerBlock;
-
-// The per-device fold of what `watch` measures. Every entry is a ceiling —
-// the hottest, most power-hungry device describes the node — which is the
-// registry's Aggregation for all three (runners/devicefold_test.go checks).
-static const burnin::devices::FoldRule kDeviceFold[] = {
-    {"power_draw_w", burnin::devices::Fold::Max},
-    {"gpu_temp_c", burnin::devices::Fold::Max},
-    {"mean_temp_under_load_c", burnin::devices::Fold::Max},
-};
 
 unsigned blocksFor(long n, int threads) { return static_cast<unsigned>((n + threads - 1) / threads); }
 
@@ -901,14 +893,6 @@ std::atomic<bool> gStop{false};
 
 void onSignal(int) { gStop.store(true); }
 
-struct Watched {
-  nvmlrt::Device handle = nullptr;
-  double peakPowerW = 0;
-  bool havePower = false;
-  double peakTempC = 0, sumTempC = 0;
-  long tempN = 0;
-};
-
 int runWatch(int argc, char **argv) {
   long periodMs = 1000, windowS = 0;
   for (int i = 2; i + 1 < argc; i += 2) {
@@ -939,16 +923,10 @@ int runWatch(int argc, char **argv) {
     return 3;
   }
 
+  // Which devices, and at which PCI addresses, is CUDA's to say; everything
+  // NVML does with them is hplmxp_watch.h's, which a plain C++ compiler builds
+  // and runners/hplmxpwatch_test.go drives against a stand-in libnvidia-ml.
   std::vector<devices::DeviceReport> reps(plan.count);
-  std::vector<Watched> w(plan.count);
-  nvmlrt::Library nvml;
-  std::string nvmlErr;
-  bool haveNvml = nvml.open(&nvmlErr);
-  if (haveNvml && nvml.init() != nvmlrt::kSuccess) {
-    nvmlErr = "nvmlInit failed";
-    haveNvml = false;
-  }
-  if (!haveNvml) std::fprintf(stderr, "[hpl-mxp] watch: %s; power and temperature are omitted, not zero\n", nvmlErr.c_str());
   for (int d = 0; d < plan.count; ++d) {
     reps[d].index = d;
     cudaDeviceProp prop;
@@ -959,51 +937,18 @@ int runWatch(int argc, char **argv) {
     }
     char bus[32] = {0};
     if (cudaDeviceGetPCIBusId(bus, sizeof(bus), d) == cudaSuccess) reps[d].busId = bus;
-    // By PCI bus id, never by index: NVML's order and CUDA's need not agree.
-    if (haveNvml && nvml.deviceGetHandleByPciBusId != nullptr && !reps[d].busId.empty()) {
-      if (nvml.deviceGetHandleByPciBusId(reps[d].busId.c_str(), &w[d].handle) != nvmlrt::kSuccess) w[d].handle = nullptr;
-    }
   }
+  hplmxp::NvmlWatch watch(reps);
 
-  const auto sampleAll = [&]() {
-    for (auto &x : w) {
-      if (x.handle == nullptr) continue;
-      unsigned v = 0;
-      if (nvml.deviceGetPowerUsage != nullptr && nvml.deviceGetPowerUsage(x.handle, &v) == nvmlrt::kSuccess) {
-        const double watts = v / 1000.0;
-        if (!x.havePower || watts > x.peakPowerW) x.peakPowerW = watts;
-        x.havePower = true;
-      }
-      if (nvml.deviceGetTemperature != nullptr &&
-          nvml.deviceGetTemperature(x.handle, nvmlrt::kTemperatureGpu, &v) == nvmlrt::kSuccess) {
-        const double c = static_cast<double>(v);
-        if (x.tempN == 0 || c > x.peakTempC) x.peakTempC = c;
-        x.sumTempC += c;
-        ++x.tempN;
-      }
-    }
-  };
-  sampleAll();
+  watch.sample();
   while (!gStop.load()) {
     for (long slept = 0; slept < periodMs && !gStop.load(); slept += 50) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    sampleAll();
+    watch.sample();
   }
 
-  for (int d = 0; d < plan.count; ++d) {
-    if (w[d].havePower) reps[d].values["power_draw_w"] = w[d].peakPowerW;
-    if (w[d].tempN > 0) {
-      reps[d].values["gpu_temp_c"] = w[d].peakTempC;
-      reps[d].values["mean_temp_under_load_c"] = w[d].sumTempC / static_cast<double>(w[d].tempN);
-    }
-  }
-  const std::vector<devices::FoldRule> rules(std::begin(kDeviceFold), std::end(kDeviceFold));
-  const devices::Folded f = devices::fold(reps, rules, "gpu_temp_c");
-  for (const auto &kv : f.values) std::printf("%s=%.1f\n", kv.first.c_str(), kv.second);
-  devices::printFold(stdout, reps, visible, windowS, devices::Concurrency::All, f, {}, false);
-  std::fflush(stdout);
-  if (haveNvml) nvml.close();
+  watch.report(&reps, visible, windowS, stdout);
   return 0;
 }
 

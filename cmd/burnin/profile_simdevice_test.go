@@ -36,8 +36,11 @@ var noPlatform = map[string]string{
 // simulated node of every part that has a platform. The generated acceptance
 // profile's gates, applied to what each device runner prints on that node,
 // pass the healthy board and fail closed on a board one device short (its
-// deviceCount gate); a gate on a figure the simulation does not print holds
-// the verdict back rather than passing it on absence.
+// deviceCount gate), and fail closed on a board with one device behind its
+// peers (its peer-spread gate, or the runner's own clock floor). Every peer
+// spread the runner prints is simulated, so the only gate left unanswered is
+// one on a spread the real runner never prints either, and that holds the
+// verdict back rather than passing it on absence.
 func TestGeneratedProfilesSelectEachSimulatedPart(t *testing.T) {
 	byID := map[[2]uint16]string{}
 	for _, pl := range platforms {
@@ -78,10 +81,17 @@ func TestGeneratedProfilesSelectEachSimulatedPart(t *testing.T) {
 					continue
 				}
 				judged++
-				for _, c := range []struct {
+				cases := []struct {
 					faults []simdevice.Fault
 					pass   bool
-				}{{nil, true}, {[]simdevice.Fault{simdevice.LostDevice}, false}} {
+				}{{nil, true}, {[]simdevice.Fault{simdevice.LostDevice}, false}}
+				if p.GPUs > 1 {
+					cases = append(cases, struct {
+						faults []simdevice.Fault
+						pass   bool
+					}{[]simdevice.Fault{simdevice.Straggler}, false})
+				}
+				for _, c := range cases {
 					n, err := simdevice.Build(t.TempDir(), p, c.faults...)
 					if err != nil {
 						t.Fatal(err)
@@ -93,30 +103,43 @@ func TestGeneratedProfilesSelectEachSimulatedPart(t *testing.T) {
 					res := runner.Parse(string(spec.Kind), stdout, code)
 					if res.Verdict != runner.VerdictPass {
 						// A one-device node with its device gone is a Skip
-						// before the gates; the bus check makes it a Fail.
-						if c.pass || res.Verdict != runner.VerdictSkip {
+						// before the gates; the bus check makes it a Fail. A
+						// straggler under a runner's own clock floor is that
+						// runner's Fail.
+						straggler := slices.Contains(c.faults, simdevice.Straggler)
+						if c.pass || (res.Verdict != runner.VerdictSkip && !(straggler && res.Verdict == runner.VerdictFail)) {
 							t.Errorf("%s %v: runner verdict %s:\n%s", spec.Kind, c.faults, res.Verdict, stdout)
 						}
 						continue
 					}
 					// The gates the simulated output speaks to decide; a gate
-					// on a figure it does not print (a peer spread, which
-					// device_fold.h derives from per-device values this package
-					// does not synthesise) must hold the profile back, never
-					// pass it on absence.
+					// on a figure it does not print must hold the profile
+					// back, never pass it on absence. A peer spread is printed
+					// wherever the real runner prints one.
 					var spoken, unspoken []contract.Threshold
 					for _, th := range spec.Thresholds {
 						if _, ok := res.Metrics[th.Metric]; ok || res.Unmeasurable[th.Metric] {
 							spoken = append(spoken, th)
 						} else {
 							unspoken = append(unspoken, th)
+							if strings.HasSuffix(th.Metric, "SpreadPct") && !unreportedSpread(string(spec.Kind), k.RunnerFor(p), th.Metric) {
+								t.Errorf("%s %v: no simulated %s, which the runner prints", spec.Kind, c.faults, th.Metric)
+							}
 						}
 					}
 					if !slices.ContainsFunc(spoken, func(th contract.Threshold) bool { return th.Metric == "deviceCount" }) {
 						t.Errorf("%s: no deviceCount gate the runner's output answers", spec.Kind)
 					}
-					if o := verdict.Evaluate(res.Metrics, res.Unmeasurable, spoken); o.Passed != c.pass {
-						t.Errorf("%s %v: gates passed=%v, want %v: %s", spec.Kind, c.faults, o.Passed, c.pass, o.Message)
+					// A straggler is a finding only for a kind that gates a
+					// peer spread; one without such a gate has no peers to
+					// compare, and its own figures are a healthy board's.
+					want := c.pass
+					if slices.Contains(c.faults, simdevice.Straggler) &&
+						!slices.ContainsFunc(spoken, func(th contract.Threshold) bool { return strings.HasSuffix(th.Metric, "SpreadPct") }) {
+						want = true
+					}
+					if o := verdict.Evaluate(res.Metrics, res.Unmeasurable, spoken); o.Passed != want {
+						t.Errorf("%s %v: gates passed=%v, want %v: %s", spec.Kind, c.faults, o.Passed, want, o.Message)
 					}
 					if len(unspoken) > 0 {
 						if o := verdict.Evaluate(res.Metrics, res.Unmeasurable, spec.Thresholds); o.Passed {
@@ -130,4 +153,15 @@ func TestGeneratedProfilesSelectEachSimulatedPart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unreportedSpread is whether runner r declares metric a spread its source
+// names but never prints, or does not print metric at all.
+func unreportedSpread(kind string, r *simdevice.Runner, metric string) bool {
+	for _, s := range r.Spreads {
+		if s.Key == metric || simdevice.CanonicalName(kind, s.Key) == metric {
+			return s.Unreported != ""
+		}
+	}
+	return true
 }

@@ -31,8 +31,11 @@ import (
 //
 // A Go runner must answer all five; the only excuse is a stated gap waiting on
 // simulated devices (#771), and only for the first two. A C++/CUDA/HIP runner
-// cannot be executed on a CI host, so its Error, Skip and n/a columns are gaps
-// until #771. Run with -v to print the table.
+// cannot be executed on a CI host as its image builds it, so its Error, Skip
+// and n/a columns are gaps until #771 — except where its host build runs
+// against the stand-in driver (soakharness_test.go: the CUDA soak family,
+// whose MIG Skip, Error and unread-counter cases are executed there).
+// Run with -v to print the table.
 
 type coverageCell struct {
 	text string
@@ -99,7 +102,17 @@ func countWant(entry conformance, v runner.Verdict, needMarker bool) int {
 	return n
 }
 
+// hostHarnessRan reports whether a C++/CUDA row's host build is executed
+// against the stand-in driver (soakharness_test.go): its Error cases are judged
+// for measurands, and its unread counters for omission rather than n/a.
+func hostHarnessRan(entry conformance) bool {
+	return contains(entry.delegated[caseTelemetryMissing], soakHarnessTest)
+}
+
 func errorCell(entry conformance, isGo bool) coverageCell {
+	if !isGo && hostHarnessRan(entry) {
+		return coverageCell{"delegated (host build, stand-in driver)", true}
+	}
 	if !isGo {
 		return coverageCell{"gap (#771)", false}
 	}
@@ -116,6 +129,9 @@ func skipCell(t *testing.T, dir string, entry conformance, isGo bool) coverageCe
 	if len(printedSkipMarkers(t, dir)) == 0 {
 		return coverageCell{"never skips (an unmarked exit 2 is Error)", true}
 	}
+	if !isGo && hostHarnessRan(entry) {
+		return coverageCell{"delegated (host build, stand-in driver)", true}
+	}
 	if !isGo {
 		return coverageCell{"gap (#771)", false}
 	}
@@ -126,6 +142,9 @@ func skipCell(t *testing.T, dir string, entry conformance, isGo bool) coverageCe
 }
 
 func naCell(t *testing.T, dir string, entry conformance, isGo bool) coverageCell {
+	if !isGo && hostHarnessRan(entry) {
+		return coverageCell{"delegated (host build, stand-in driver); unread vs n/a executed", true}
+	}
 	if !isGo {
 		return coverageCell{"gap (#771)", false}
 	}

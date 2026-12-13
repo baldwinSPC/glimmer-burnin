@@ -172,6 +172,10 @@ func postureText(k contract.TestKind) string {
 	} else if p.Why != "" {
 		parts = append(parts, "writable root filesystem: "+p.Why)
 	}
+	if p.SharedMemory {
+		parts = append(parts, fmt.Sprintf("`%s` of %d GiB unless `spec.runner.sharedMemorySize` says otherwise",
+			runnerimages.SharedMemoryPath, runnerimages.DefaultSharedMemorySize>>30))
+	}
 	if len(parts) == 0 {
 		return "not declared"
 	}

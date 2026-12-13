@@ -98,11 +98,62 @@ type runnerScan struct {
 	metrics  map[string]bool // registered canonical names
 	families map[string]bool // MetricFamily.Template.Name
 	env      map[string]bool
+
+	// printed are the canonical names the source writes as "key=" in a
+	// format string, as opposed to naming the key in a bare literal.
+	printed map[string]bool
+	// spreads are device_fold.h SpreadSpec entries, {spreadKey, ofKey}; stored
+	// are the raw keys the source stores into a device's values map. A spread
+	// is printed only when its ofKey is stored: device_fold.h computes it from
+	// each device's values and omits it when the key is missing from any.
+	spreads [][2]string
+	stored  map[string]bool
 }
 
+var (
+	// spreadSpec is one {"spreadKey", "ofKey", absoluteFigure} initialiser,
+	// read after comments are removed.
+	spreadSpec = regexp.MustCompile(`\{\s*"([a-zA-Z][a-zA-Z0-9_]*)"\s*,\s*"([a-z][a-z0-9_]*)"\s*,\s*(?:true|false)\s*\}`)
+	// storedValue is a device report's values["key"] assignment or read.
+	storedValue = regexp.MustCompile(`\bvalues\[\s*"([a-z][a-z0-9_]*)"\s*\]`)
+)
+
 func scanRunner(root, dir string) (runnerScan, error) {
-	s := runnerScan{metrics: map[string]bool{}, families: map[string]bool{}, env: map[string]bool{}}
 	kind := string(kindOfDir(dir))
+	s, err := scanRunnerFiles(root, dir, kind)
+	if err != nil {
+		return s, err
+	}
+	s.dropUnfedSpreads(kind)
+	return s, nil
+}
+
+// dropUnfedSpreads withdraws a spread named only in a SpreadSpec whose ofKey no
+// device value carries. Naming the spread is not printing it: clockprobe's CUDA
+// image named fmaThroughputSpreadPct for months while storing no per-device
+// sustained_fma_throughput_tflops, so the spread was omitted on every node and
+// a gate on it failed closed on healthy hardware.
+func (s runnerScan) dropUnfedSpreads(kind string) {
+	fed := map[string]bool{}
+	named := map[string]bool{}
+	for _, sp := range s.spreads {
+		for name := range runner.Parse(kind, sp[0]+"=1\n", 0).Metrics {
+			named[name] = true
+			fed[name] = fed[name] || s.stored[sp[1]]
+		}
+	}
+	for name := range named {
+		if !fed[name] && !s.printed[name] {
+			delete(s.metrics, name)
+		}
+	}
+}
+
+func scanRunnerFiles(root, dir, kind string) (runnerScan, error) {
+	s := runnerScan{
+		metrics: map[string]bool{}, families: map[string]bool{}, env: map[string]bool{},
+		printed: map[string]bool{}, stored: map[string]bool{},
+	}
 	base := filepath.Join(root, "runners", dir)
 	fsRoot, err := os.OpenRoot(base)
 	if err != nil {
@@ -186,7 +237,7 @@ func commonFiles(fsRoot *os.Root) ([]string, error) {
 }
 
 // scanFile adds what one source file, rel under fsRoot, prints and reads.
-func (s runnerScan) scanFile(kind string, fsRoot *os.Root, rel string) error {
+func (s *runnerScan) scanFile(kind string, fsRoot *os.Root, rel string) error {
 	name := filepath.Base(rel)
 	switch filepath.Ext(name) {
 	case ".go", ".cu", ".cuh", ".cc", ".h":
@@ -212,6 +263,12 @@ func (s runnerScan) scanFile(kind string, fsRoot *os.Root, rel string) error {
 			}
 		}
 	}
+	for _, m := range spreadSpec.FindAllStringSubmatch(code, -1) {
+		s.spreads = append(s.spreads, [2]string{m[1], m[2]})
+	}
+	for _, m := range storedValue.FindAllStringSubmatch(code, -1) {
+		s.stored[m[1]] = true
+	}
 	for _, loc := range quoted.FindAllStringIndex(code, -1) {
 		lit := code[loc[0]+1 : loc[1]-1]
 		s.addMetrics(kind, lit)
@@ -234,13 +291,18 @@ func (s runnerScan) addMetrics(kind, lit string) {
 	if keyToken.MatchString(lit) {
 		keys = append(keys, lit)
 	}
+	printed := map[string]bool{}
 	for _, m := range keyEquals.FindAllStringSubmatch(lit, -1) {
 		keys = append(keys, m[1])
+		printed[m[1]] = true
 	}
 	for _, k := range keys {
 		for name := range runner.Parse(kind, k+"=1\n", 0).Metrics {
 			if isFixed(name) {
 				s.metrics[name] = true
+				if printed[k] {
+					s.printed[name] = true
+				}
 			}
 		}
 	}

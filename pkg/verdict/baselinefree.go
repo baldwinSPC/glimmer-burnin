@@ -27,9 +27,17 @@ var spreadGateKinds = map[contract.TestKind][]string{
 	contract.KindGPUBurn:     {"sustainedClockSpreadPct"},
 	contract.KindThermalSoak: {"sustainedClockSpreadPct"},
 	contract.KindPowerSwing:  {"sustainedClockSpreadPct"},
-	contract.KindClockProbe:  {"sustainedClockSpreadPct", "fmaThroughputSpreadPct"},
-	contract.KindGemmSweep:   {"gemmThroughputSpreadPct"},
-	contract.KindFabricSoak:  {"railBandwidthSpreadPct"},
+	// fmaThroughputSpreadPct is deliberately absent. No published clockprobe
+	// image prints it: the CUDA image named it in its spread table but never
+	// stored the per-device figure it is a spread of, so device_fold.h omitted
+	// it on every multi-device node, and the ROCm image does not name it at
+	// all. A gate on it failed closed on healthy hardware (a 4x RTX PRO 6000
+	// node: CLOCKPROBE_PASS, then "fmaThroughputSpreadPct was not reported").
+	// The CUDA source now stores the figure; add the gate back here once the
+	// clockprobe images every generated profile can resolve print it.
+	contract.KindClockProbe: {"sustainedClockSpreadPct"},
+	contract.KindGemmSweep:  {"gemmThroughputSpreadPct"},
+	contract.KindFabricSoak: {"railBandwidthSpreadPct"},
 	// Both p2p-link-soak images print these through the shared p2p_soak.h. A
 	// single-device node skips rather than printing, and the window spread is
 	// n/a on a one-window budget; RequiredIfMeasurable covers both.

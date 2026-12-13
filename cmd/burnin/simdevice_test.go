@@ -266,7 +266,7 @@ func TestBurninRunOnEverySimulatedPart(t *testing.T) {
 									k.Kind, localrun.ReasonExpectedHardwareAbsent, r.Message)
 							}
 						case "":
-							if _, gated := k.RunnerFor(p).GatePhase(p); gated {
+							if _, gated := k.RunnerFor(p).GatePhase(p); gated || (k.PeersOnly && p.GPUs < 2) {
 								break
 							}
 							if got := r.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
@@ -292,6 +292,10 @@ func expectedPhase(p simdevice.Part, k simdevice.DeviceKind, f simdevice.Fault) 
 		// Skip, not a hardware verdict either way. With no device left to
 		// reach, the bus check below decides instead.
 		return phase
+	}
+	if k.PeersOnly && p.GPUs < 2 && f != simdevice.LostDevice {
+		// p2p_soak.h skips a lone device: there is no peer link to soak.
+		return string(api.RunSkipped)
 	}
 	switch f {
 	case simdevice.LostDevice:

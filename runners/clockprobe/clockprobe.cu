@@ -908,6 +908,10 @@ void runOneDevice(int index, long windowSecondsTotal, double clockFloorPct,
     out->tflopsKnown = true;
     out->sustainedTflops = totalFlops / totalWindowSeconds / 1e12;
     out->peakTflops = peakWindowTflops;
+    // Per device, because fmaThroughputSpreadPct is a spread OF this key and
+    // device_fold.h reads each device's values for it. Without it the spread
+    // was omitted on every multi-device node and a gate on it failed closed.
+    out->values["sustained_fma_throughput_tflops"] = out->sustainedTflops;
   }
 
   out->reasonsKnown = s.reasonsN > 0;
@@ -1112,9 +1116,11 @@ int main() {
   }
   nvmlrt::Return rc = nvml.init();
   if (rc != nvmlrt::kSuccess) {
+    // Read before close(), which unloads the library nvmlErrorString lives in.
+    const std::string why = std::string("nvmlInit: ") + nvml.errorString(rc);
     emitCommon();
     nvml.close();
-    return errored(std::string("nvmlInit: ") + nvml.errorString(rc));
+    return errored(why);
   }
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};
