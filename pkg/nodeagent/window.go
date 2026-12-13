@@ -70,6 +70,7 @@ type WindowResult struct {
 	// The rest are set once the window is closed: nodetelemetry.Aggregates.
 	Samples         int               `json:"samples"`
 	Unreadable      int               `json:"unreadable"`
+	Absent          int               `json:"absent,omitempty"`
 	Metrics         map[string]string `json:"metrics,omitempty"`
 	Reasons         map[string]string `json:"reasons,omitempty"`
 	SeriesTruncated bool              `json:"seriesTruncated,omitempty"`
@@ -145,7 +146,7 @@ func (ws *windows) closeWindow(id string) (WindowResult, error) {
 	agg := ws.s.Close(w.win)
 	w.closed = true
 	w.res.Closed = ws.now().UTC()
-	w.res.Samples, w.res.Unreadable = agg.Samples, agg.Unreadable
+	w.res.Samples, w.res.Unreadable, w.res.Absent = agg.Samples, agg.Unreadable, agg.Absent
 	w.res.Metrics, w.res.Reasons = agg.Metrics, agg.Reasons
 	w.res.SeriesTruncated = w.series.truncated()
 	ws.addUncleanStops(&w.res)

@@ -22,5 +22,6 @@ func init() {
 		"nodeGpuPowerW":                {UnitWatts, ThresholdUseEvidence, AggMax},
 		"nodeTelemetrySamples":         {UnitNone, ThresholdUseEvidence, AggSum},
 		"nodeTelemetryUnreadable":      {UnitNone, ThresholdUseEvidence, AggSum},
+		"nodeTelemetryAbsent":          {UnitNone, ThresholdUseEvidence, AggMax},
 	})
 }

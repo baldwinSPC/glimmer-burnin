@@ -339,8 +339,11 @@ jobs:
         run: |
           set -euo pipefail
           manifest=config/manager/manager.yaml
+          # Every reference, not the first: the manager's image: line and its
+          # --hostpath-probe-image arg name the same image, and a bump that
+          # moves one but not the other lists two tags here and fails.
           pinned=$(grep -oE 'ghcr\.io/[a-z0-9._-]+/glimmer-burnin:[A-Za-z0-9._-]+' "$manifest" \
-                     | head -1 | sed 's/.*://')
+                     | sed 's/.*://' | sort -u | paste -sd' ' -)
           if [ -z "$pinned" ]; then
             echo "::error::could not find an operator image reference in $manifest"
             exit 1

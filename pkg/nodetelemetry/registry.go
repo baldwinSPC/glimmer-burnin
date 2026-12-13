@@ -21,7 +21,9 @@ package nodetelemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
@@ -32,7 +34,7 @@ import (
 // field set. It is bumped when a field changes meaning or a record changes
 // shape; ADDING a field does not bump it, because a reader keys values by name
 // and ignores names it does not know. docs/node-telemetry.md is its spec.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // SchemaName is the header's schema value.
 const SchemaName = "glimmer.node-telemetry"
@@ -118,10 +120,14 @@ func def(v, d string) string {
 // read belongs behind a cache the collector owns.
 //
 // It reports every field it is responsible for exactly one way per instance:
-// Set with a value it actually read, or Unreadable with the reason it could
-// not. A field the hardware does not have (no NVMe drive, no EDAC driver) is
-// Unreadable with that reason, once, with instance "". Writing a zero for a
-// value that was not read is the defect this package exists to end: a zero
+// Set with a value it actually read, Absent when the source does not exist on
+// this node by design (no NVMe drive, no EDAC driver, a sensor the part does
+// not have: once, with instance "", when no instance exists at all), or Unread
+// when the source exists and the read failed (permission denied, a parse
+// error, a driver that stopped answering). The two are kept apart (#1133):
+// absent-by-design is n/a, which only a RequiredIfMeasurable gate may set
+// aside, and a failed read is a gap no gate may set aside. Writing a zero for
+// a value that was not read is the defect this package exists to end: a zero
 // temperature passes every ceiling.
 type Collector interface {
 	// Name is the source name, the prefix of its fields.
@@ -233,14 +239,17 @@ func Collectors() []Collector {
 type Sample struct {
 	// Values maps a key (Name or Name[Instance=id]) to the value read.
 	Values map[string]float64
-	// Unreadable maps a key to why it was not read. Its keys never appear in
+	// Unreadable maps a key to why its read failed. Its keys never appear in
 	// Values for the same sample.
 	Unreadable map[string]string
+	// NotApplicable maps a key whose source does not exist on this node, by
+	// design, to why. Its keys appear in neither Values nor Unreadable.
+	NotApplicable map[string]string
 }
 
 // NewSample returns an empty sample.
 func NewSample() *Sample {
-	return &Sample{Values: map[string]float64{}, Unreadable: map[string]string{}}
+	return &Sample{Values: map[string]float64{}, Unreadable: map[string]string{}, NotApplicable: map[string]string{}}
 }
 
 // Key is the record key for a field's instance: the bare name when id is
@@ -269,16 +278,41 @@ func (s *Sample) Set(field, id string, v float64) {
 	}
 	s.Values[k] = v
 	delete(s.Unreadable, k)
+	delete(s.NotApplicable, k)
 }
 
 // Unread records that one instance of a field (or, with id "", the whole
-// field) could not be read, and why.
+// field) exists and could not be read, and why. It outranks Absent.
 func (s *Sample) Unread(field, id, reason string) {
 	k := Key(field, id)
 	if _, ok := s.Values[k]; ok {
 		return
 	}
 	s.Unreadable[k] = reason
+	delete(s.NotApplicable, k)
+}
+
+// Absent records that one instance of a field (or, with id "", the whole
+// field) does not exist on this node by design, and why: not a failed read.
+func (s *Sample) Absent(field, id, reason string) {
+	k := Key(field, id)
+	if _, ok := s.Values[k]; ok {
+		return
+	}
+	if _, ok := s.Unreadable[k]; ok {
+		return
+	}
+	s.NotApplicable[k] = reason
+}
+
+// unreadErr records a read error: Absent when the file does not exist (the
+// part has no such sensor), Unread for anything else.
+func (s *Sample) unreadErr(field, id, path string, err error) {
+	if errors.Is(err, fs.ErrNotExist) {
+		s.Absent(field, id, why(path, err))
+		return
+	}
+	s.Unread(field, id, why(path, err))
 }
 
 // FieldOf returns the field name of a record key.

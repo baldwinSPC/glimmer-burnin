@@ -19,7 +19,7 @@ func (*edacScript) Name() string { return "edac" }
 func (e *edacScript) Collect(_ context.Context, _ nodetelemetry.Env, s *nodetelemetry.Sample) {
 	e.n++
 	s.Set("edac.correctedErrors", "0", e.n)
-	s.Unread("nvme.compositeTempC", "", "no NVMe controller on this node")
+	s.Absent("nvme.compositeTempC", "", "no NVMe controller on this node")
 }
 
 // samplingRuntime takes node samples while "the container runs", as the
@@ -114,5 +114,57 @@ func TestNodeTelemetryOneSampleIsUnmeasurable(t *testing.T) {
 	res, _ = runWithNode(t, th, "tflops=100\n", 1)
 	if res.Phase != api.RunPassed {
 		t.Errorf("one sample, RequiredIfMeasurable: phase = %s (%s), want Passed", res.Phase, res.Message)
+	}
+}
+
+// absentAndFailed is a node with no NVMe drive (absent by design) and a
+// thermal zone whose read fails (a source that exists and did not answer).
+type absentAndFailed struct{}
+
+func (absentAndFailed) Name() string { return "edac" }
+func (absentAndFailed) Collect(_ context.Context, _ nodetelemetry.Env, s *nodetelemetry.Sample) {
+	s.Set("edac.correctedErrors", "0", 0)
+	s.Absent("nvme.compositeTempC", "", "no NVMe controller on this node")
+	s.Unread("thermal.zoneTempC", "acpitz-0", "/sys/class/thermal/thermal_zone0/temp: permission denied")
+}
+
+// #1133: a RequiredIfMeasurable gate is set aside for a source the node does
+// not have, and never for a read that failed; nodeTelemetryUnreadable counts
+// only the failed reads.
+func TestAbsentByDesignIsNotAFailedRead(t *testing.T) {
+	run := func(t *testing.T, metric string) TestResult {
+		t.Helper()
+		s := nodetelemetry.New(nodetelemetry.Options{Collectors: []nodetelemetry.Collector{absentAndFailed{}}})
+		rt := &samplingRuntime{fakeRuntime: fakeRuntime{steps: []Execution{exits(0, "tflops=100\n")}}, s: s, samples: 3}
+		nt := &NodeTelemetry{Sampler: s, Open: func(string, int32) (io.WriteCloser, error) { return bufCloser{&bytes.Buffer{}}, nil }}
+		th := []api.Threshold{{Metric: metric, Comparison: api.LTE, Value: "80", Applicability: api.RequiredIfMeasurable}}
+		clock := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+		rep, err := RunWithOptions(context.Background(), onePlan(PlannedTest{Name: "t", Required: true, Spec: testSpec(th...)}, 0),
+			rt, Hooks{}, Options{NodeTelemetry: nt, Clock: func() time.Time { clock = clock.Add(time.Second); return clock }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep.Results[0]
+	}
+
+	absent := run(t, "nodeNvmeTempC")
+	if absent.Phase != api.RunPassed {
+		t.Errorf("gate on an absent source: phase %s (%s), want Passed with the gate not evaluated", absent.Phase, absent.Message)
+	}
+	if got := absent.Metrics["nodeTelemetryUnreadable"]; got != "3" {
+		t.Errorf("nodeTelemetryUnreadable = %q, want 3: the thermal read failed on each of 3 samples, the absent NVMe is not counted", got)
+	}
+	if got := absent.Metrics["nodeTelemetryAbsent"]; got != "1" {
+		t.Errorf("nodeTelemetryAbsent = %q, want 1 distinct absent field", got)
+	}
+
+	failed := run(t, "nodeThermalZoneTempC")
+	if failed.Phase != api.RunFailed {
+		t.Errorf("gate on a failed read: phase %s (%s), want Failed: a read that failed is not n/a", failed.Phase, failed.Message)
+	}
+	for _, u := range failed.Unmeasurable {
+		if u == "nodeThermalZoneTempC" {
+			t.Error("a failed read was declared unmeasurable")
+		}
 	}
 }

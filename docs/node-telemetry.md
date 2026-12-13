@@ -19,7 +19,7 @@ under every test, including the Go soaks (`memory-stress`, `memory-retention`,
 | Node agent (#647) | `burnin agent` runs the same sampler every `--node-telemetry-interval` (default `1s`) and serves per-test windows of it on its socket. See [node-agent.md](node-agent.md#test-windows-node-metrics-in-a-cluster). |
 | Operator | With the profile's `spec.nodeAgent` set, each runner pod's window sidecar reads its window from the node agent, and the `node*` metrics join the attempt's metrics before the verdict. Without it, or with the agent absent or unreachable, no `node*` metric is published and a gate on one fails closed. |
 
-## Record format, version 1
+## Record format, version 2
 
 `node-telemetry.jsonl` holds one or more windows. A retry or a soak's next
 segment appends another window. Each window has three parts.
@@ -27,7 +27,7 @@ segment appends another window. Each window has three parts.
 **Header.** One line:
 
 ```json
-{"schema":"glimmer.node-telemetry","version":1,"test":"thermal-soak","attempt":1,
+{"schema":"glimmer.node-telemetry","version":2,"test":"thermal-soak","attempt":1,
  "sampleIntervalS":1,"start":"2026-12-11T10:00:00Z",
  "fields":[{"name":"cpu.packageTempC","kind":"gauge","instance":"package","fold":"Max","metric":"nodeCpuPackageTempC"}, ...]}
 ```
@@ -46,20 +46,33 @@ segment appends another window. Each window has three parts.
 - `t` is seconds since this window opened.
 - `v` holds the values read. A per-instance value is keyed
   `field[label=id]`, the shape `compare` uses for per-device series.
-- `omitted` is how many readings this sample could not take.
+- `omitted` is how many readings this sample did not take: failed reads plus
+  fields absent by design.
 
 **Summary.** One line at the end of the window:
 
 ```json
 {"summary":{"samples":300,"metrics":{"nodeCpuPackageTempC":"78.5","nodeNvmeTempC":"n/a", ...},
- "reasons":{"nodeNvmeTempC":"no NVMe controller on this node"},
- "unreadable":{"nvme.compositeTempC":{"count":300,"reason":"no NVMe controller on this node"}}}}
+ "reasons":{"nodeNvmeTempC":"not on this node: no NVMe controller on this node",
+            "nodeThermalZoneTempC":"omitted, so a gate on it fails closed: .../thermal_zone0/temp: permission denied"},
+ "unreadable":{"thermal.zoneTempC[zone=acpitz-0]":{"count":300,"reason":".../thermal_zone0/temp: permission denied"}},
+ "absent":{"nvme.compositeTempC":"no NVMe controller on this node"}}}
 ```
 
-**Unreadable is never zero.** A field the node could not read is left out of
-`v`, counted in `omitted`, and listed in the summary's `unreadable` with its
-reason and how many samples missed it. A zero temperature would pass every
-ceiling, so a missing reading is never written as a value.
+**Absent and unreadable are never zero, and never each other.** A field is
+left out of `v` in one of two ways, and the two are kept apart (#1133):
+
+- **Absent by design.** The node does not have the source: no NVMe drive, no
+  EDAC driver, no RDMA port, an AMD CPU without Intel's throttle counters, a
+  sensor the part does not carry. Listed once in the summary's `absent` with
+  its reason.
+- **Unreadable.** The source exists and the read failed: permission denied, a
+  value that does not parse, a driver that stopped answering. Listed in the
+  summary's `unreadable` with its reason and how many samples missed it.
+
+A zero temperature would pass every ceiling, so a missing reading is never
+written as a value. Version 2 split the two; in version 1 every omitted field
+was `unreadable`.
 
 **Versioning.** `version` changes when a field changes meaning or a record
 changes shape. Adding a field does not change it. A reader keys values by
@@ -93,14 +106,22 @@ name and ignores names it does not know.
 | `nvidiamem.eccCorrected`, `nvidiamem.eccUncorrected` | counter | device | one `nvidia-smi` query, volatile ECC totals | `nodeGpuEccCorrectedErrors`, `nodeGpuEccUncorrectedErrors` (Sum of increase) |
 | `nvidiamem.remapPending`, `nvidiamem.remapFailure` | gauge | device | `nvidia-smi` `remapped_rows.*` | `nodeGpuRemapPending`, `nodeGpuRemapFailure` (Max) |
 
+Which AMD display-class device is an accelerator for the `gpu` and `amdras`
+sources is `pkg/hostinfo`'s rule, the one fingerprint-probe and host-health
+apply: an `amdgpu` display GPU with no `ras/` directory beside an NVIDIA GPU is
+the CPU's integrated GPU and is not sampled, so `nodeGpu*` never reports it in
+place of the accelerators (#1133); on a node without NVIDIA it is the APU and is
+sampled; where neither is established its fields are absent.
+
 The fabric source's congestion, FEC and other optic fields, and the
 `nvidiamem` PCIe link fields, are series only.
 
 Every window also publishes `nodeTelemetrySamples` (the heartbeat: how many
-samples fell in the window) and `nodeTelemetryUnreadable` (how many readings
-were omitted).
+samples fell in the window), `nodeTelemetryUnreadable` (how many reads failed,
+summed over samples; 0 when every source the node has answered every time) and
+`nodeTelemetryAbsent` (how many distinct fields the node does not have).
 
-NVIDIA devices are listed as unreadable in the `gpu.*` fields, with a reason,
+NVIDIA devices are listed as absent in the `gpu.*` fields, with a reason,
 until an in-process NVML reader is wired in. Their memory health comes from
 `nvidia-smi` in the `nvidiamem` fields.
 
@@ -116,10 +137,14 @@ whose window the samples fell in.
   measure, so it is `n/a`.
 - **Temperatures and power** take the window's maximum. Frequency takes its
   minimum.
-- **Unreadable fields.** A metric with no readable instance in the window is
-  `n/a`, and is listed among the test's unmeasurable metrics. Gate node
-  metrics with `applicability: RequiredIfMeasurable` unless every node in the
-  fleet has the source. The default, `Required`, fails closed on `n/a`.
+- **Absent fields.** A metric whose source this node does not have is `n/a`,
+  and is listed among the test's unmeasurable metrics. Gate node metrics with
+  `applicability: RequiredIfMeasurable` unless every node in the fleet has the
+  source. The default, `Required`, fails closed on `n/a`.
+- **Failed reads.** A metric with no value in the window because a read of
+  its source failed is not `n/a`: it is omitted, so every gate on it fails
+  closed, `RequiredIfMeasurable` included. A node that has the sensor and could
+  not read it has not shown the reading to be within limits.
 - **Runner metrics take precedence.** A runner that reported nothing is not
   given node metrics. Its attempt stays unmeasured. A metric the runner
   reported itself is never overwritten.

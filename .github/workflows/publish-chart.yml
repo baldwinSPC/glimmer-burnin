@@ -115,8 +115,10 @@ jobs:
           want="${VERSION#v}"
           got_version="$(sed -n 's/^version:[[:space:]]*//p' "${chart}" | tr -d '"' | head -1)"
           got_app="$(sed -n 's/^appVersion:[[:space:]]*//p' "${chart}" | tr -d '"' | head -1)"
+          # Every reference, not the first (the image: line and the
+          # --hostpath-probe-image arg): two different tags fail below.
           pinned="$(grep -oE 'ghcr\.io/[a-z0-9._-]+/glimmer-burnin:[A-Za-z0-9._-]+' config/manager/manager.yaml \
-                      | head -1 | sed 's/.*://')"
+                      | sed 's/.*://' | sort -u | paste -sd' ' -)"
           fail=0
           if [ "${got_version}" != "${want}" ]; then
             echo "::error::${chart} has version '${got_version}' but the tag ${VERSION} requires '${want}'"

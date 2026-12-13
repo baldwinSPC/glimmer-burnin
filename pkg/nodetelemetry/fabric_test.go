@@ -24,5 +24,5 @@ func TestFabricCollectorReadsActivePortsFromFakeSysfs(t *testing.T) {
 	}
 
 	none := collect(t, fabricCollector{}, tree(t, map[string]string{"class/net/lo/mtu": "65536"}))
-	wantUnread(t, none, "fabric.errors", "no ACTIVE RDMA port")
+	wantAbsent(t, none, "fabric.errors", "no ACTIVE RDMA port")
 }
