@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright the Glimmer authors.
+
+package runners
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+)
+
+// THE IMAGE STAGE (#629): the C++ half of "no device" and "Error emits no
+// measurand".
+//
+// A CUDA or ROCm runner's entry logic is C++ that only nvcc or hipcc can
+// build, and both exist only inside its image's build stage, so no host test
+// can run it. Its built image can be run, though: ci.yml's runner-images job
+// loads the image it just built and runs it on the hosted runner, which has no
+// GPU, no driver and no /dev/kfd. The runtime inside finds no device, and the
+// binary has to say so by the contract — an Error (the CUDA runtime with no
+// driver), or exit 2 with its own *_SKIP marker (HIP with no device) — with no
+// measurand carrying a value.
+//
+// runners/common/conformance-stage runs the image and records the result;
+// TestImageStageNoDevice judges it with the same judge() the Go runners'
+// black-box cases use. It is a delegation in the matrix like any other, and
+// TestImageStageCoversEveryGPURunner keeps the matrix, the script's own idea
+// of which runners it applies to, and ci.yml's wiring in step.
+//
+// FAIL-CLOSED. The image is run in the same job that built it, after the
+// build, with no continue-on-error: a build that cannot be loaded, a docker
+// that cannot start it, a run that hangs, or a judge that never ran (the step
+// checks for the file it writes) fails that runner's image check.
+
+// imageStageRef is the delegation a CUDA or ROCm runner's "no device" names.
+const imageStageRef = "imagestage_test.go:TestImageStageNoDevice"
+
+// imageStageScript is the script, relative to runners/.
+const imageStageScript = "common/conformance-stage"
+
+// imageStageDirEnv names the directory conformance-stage wrote its record to.
+// Unset, TestImageStageNoDevice has nothing to judge and skips; CI sets it in
+// the runner-images job and checks the judge wrote imageStageJudged.
+const imageStageDirEnv = "BURNIN_IMAGE_STAGE_DIR"
+
+// imageStageJudged is the file TestImageStageNoDevice writes once it has
+// judged a record and found it conforming.
+const imageStageJudged = "judged"
+
+// imageStageContextKeys are keys a runner may print with a value on a run that
+// found no device, because they describe the run rather than measure the part
+// (runner → key → why). Every other key with a value on such a run is a
+// measurement nobody made. Empty: no runner needs one yet.
+var imageStageContextKeys = map[string]map[string]string{}
+
+// reachedTheDevice matches output showing the run got as far as asking for a
+// device. An Error from a missing variable or a bad flag would also be an
+// Error with no measurand, and would prove nothing about the no-device path.
+// Upper-case identifiers with an underscore (GPU_BURN_ERROR, BURNIN_*) are
+// removed first: a marker or a variable's name says nothing about a device.
+var (
+	reachedTheDevice = regexp.MustCompile(`(?i)accelerator|device|driver|cuda|\bhip|rocm|gpu`)
+	upperIdentifier  = regexp.MustCompile(`\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b`)
+)
+
+// gpuImageRunner is the Go-side answer to "does the image stage apply":
+// a runner with no Go sources whose Dockerfile builds on the CUDA or ROCm
+// toolchain image. conformance-stage's `applies` must agree.
+func gpuImageRunner(t *testing.T, dir string) bool {
+	t.Helper()
+	if dirHasGoSources(t, dir) {
+		return false
+	}
+	df, err := os.ReadFile(filepath.Join(dir, "Dockerfile")) //nolint:gosec // a path under runners/
+	if err != nil {
+		return false
+	}
+	return regexp.MustCompile(`(?m)^\s*FROM\s+\$\{(CUDA|ROCM)_IMAGE\}`).Match(df)
+}
+
+func TestImageStageNoDevice(t *testing.T) {
+	dir := os.Getenv(imageStageDirEnv)
+	if dir == "" {
+		t.Skipf("%s is not set: this judges a record conformance-stage wrote after running a built image, "+
+			"which only ci.yml's runner-images job does", imageStageDirEnv)
+	}
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the directory CI names
+		if err != nil {
+			t.Fatalf("the stage record is incomplete, so the stage did not run: %v", err)
+		}
+		return string(b)
+	}
+	kind := strings.TrimSpace(read("runner"))
+	code, err := strconv.Atoi(strings.TrimSpace(read("exit")))
+	if err != nil {
+		t.Fatalf("unreadable exit code in the stage record: %v", err)
+	}
+	stdout, stderr := read("stdout"), read("stderr")
+
+	entry, ok := conformanceMatrix[kind]
+	if !ok {
+		t.Fatalf("runners/%s has no row in the conformance matrix", kind)
+	}
+	if !gpuImageRunner(t, kind) {
+		t.Fatalf("runners/%s is not a CUDA or ROCm runner without Go sources; the image stage does not apply", kind)
+	}
+	if !contains(entry.delegated[caseNoDevice], imageStageRef) {
+		t.Fatalf("runners/%s's matrix row does not delegate %q to %s", kind, caseNoDevice, imageStageRef)
+	}
+
+	problems := judgeImageStage(t, kind, stdout, stderr, code, entry)
+	report := fmt.Sprintf("exit %d\n--- stdout ---\n%s--- stderr (head) ---\n%s", code, stdout, head(stderr, 1500))
+	if len(problems) > 0 {
+		t.Fatalf("runners/%s, run with no device, does not conform to the runner contract:\n  - %s\n%s",
+			kind, strings.Join(problems, "\n  - "), report)
+	}
+	t.Logf("runners/%s with no device: %s\n%s", kind, runner.Parse(kind, stdout, code).Verdict, report)
+	if err := os.WriteFile(filepath.Join(dir, imageStageJudged), []byte(kind+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// judgeImageStage applies judge() to a no-device run. The verdict wanted is
+// the one the exit code claims, provided it is Skip or Error: a host with no
+// device can neither pass nor fail hardware. Every key the runner prints is a
+// measurand here, apart from imageStageContextKeys, and so is any key the run
+// printed that its sources do not name (a key assembled at runtime).
+func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry conformance) []string {
+	t.Helper()
+	var problems []string
+	want := runner.VerdictError
+	switch code {
+	case 0, 1:
+		problems = append(problems, fmt.Sprintf("exit %d with no device: nothing was measured, so the run can "+
+			"neither pass nor fail — it is an Error, or a Skip with its marker", code))
+	case 2:
+		want = runner.VerdictSkip
+	}
+	if !reachedTheDevice.MatchString(upperIdentifier.ReplaceAllString(stdout+"\n"+stderr, "")) {
+		problems = append(problems, "nothing in the output mentions a device, driver or runtime, so the run "+
+			"stopped before the no-device decision and proves nothing about it")
+	}
+
+	printed, err := ekPrintedKeys(kind)
+	if err != nil {
+		t.Fatalf("reading runners/%s's printed keys: %v", kind, err)
+	}
+	res := runner.Parse(kind, stdout, code)
+	seen := map[string]bool{}
+	var measurands []string
+	add := func(k string) {
+		if !seen[k] && imageStageContextKeys[kind][k] == "" {
+			seen[k] = true
+			measurands = append(measurands, k)
+		}
+	}
+	for _, k := range append(append([]string{}, entry.measurands...), printed...) {
+		add(k)
+	}
+	for k := range res.Metrics {
+		add(k)
+	}
+	for k := range res.Unmeasurable {
+		add(k)
+	}
+	sort.Strings(measurands)
+	stage := entry
+	stage.measurands = measurands
+	return append(problems, judge(kind, stdout, code, stage, execCase{id: caseNoDevice, want: want})...)
+}
+
+// TestImageStageCoversEveryGPURunner holds the three ends together: the
+// runners the script applies to, the matrix rows that delegate "no device"
+// to the stage, and the Go-side derivation, must be one set.
+func TestImageStageCoversEveryGPURunner(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not available to run conformance-stage")
+	}
+	info, err := os.Stat(imageStageScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("runners/%s is not executable; ci.yml runs it directly", imageStageScript)
+	}
+	n := 0
+	for _, dir := range runnerDirs(t) {
+		goSide := gpuImageRunner(t, dir)
+		err := exec.Command("bash", imageStageScript, "applies", dir).Run() //nolint:gosec // our own script
+		var exitErr *exec.ExitError
+		var script bool
+		switch {
+		case err == nil:
+			script = true
+		case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+		default:
+			t.Fatalf("conformance-stage applies %s: %v", dir, err)
+		}
+		if script != goSide {
+			t.Errorf("runners/%s: conformance-stage says applies=%v, the Go derivation says %v", dir, script, goSide)
+		}
+		delegated := contains(conformanceMatrix[dir].delegated[caseNoDevice], imageStageRef)
+		if delegated != goSide {
+			t.Errorf("runners/%s: the image stage applies=%v, but its matrix row delegates %q to it=%v",
+				dir, goSide, caseNoDevice, delegated)
+		}
+		if goSide {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("the image stage applies to no runner; if no CUDA or ROCm C++ runner is left, remove it")
+	}
+}
+
+// TestImageStageIsWiredIntoCI checks ci.yml's runner-images job runs the stage
+// and the judge, checks the judge ran, and cannot swallow a failure.
+func TestImageStageIsWiredIntoCI(t *testing.T) {
+	body, err := os.ReadFile(ciWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(body)
+	start := strings.Index(wf, "\n  runner-images:\n")
+	if start < 0 {
+		t.Fatal("ci.yml has no runner-images job")
+	}
+	job := wf[start+1:]
+	if end := regexp.MustCompile(`\n  [a-z][a-z0-9-]*:\n`).FindStringIndex(job[1:]); end != nil {
+		job = job[:end[0]+1]
+	}
+	for _, want := range []string{
+		"runners/" + imageStageScript + " applies",
+		"runners/" + imageStageScript + " run",
+		imageStageDirEnv,
+		"-run '^TestImageStageNoDevice$'",
+		imageStageJudged,
+		"load: ${{ steps.stage.outputs.applies == 'true' }}",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("ci.yml's runner-images job does not contain %q", want)
+		}
+	}
+	if strings.Contains(job, "continue-on-error") {
+		t.Error("ci.yml's runner-images job has continue-on-error; a stage that fails must fail the check")
+	}
+}

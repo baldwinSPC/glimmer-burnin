@@ -820,6 +820,25 @@ jobs:
       # loudly, which is how the emulation crept back in last time.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # The image stage (#629, runners/imagestage_test.go): a CUDA or ROCm
+      # runner's C++ entry logic only runs inside its image, so the image this
+      # job builds is loaded and run below on this GPU-less host. Only those
+      # runners load their image: the others skip the export and its disk.
+      # applies exits 0 (yes) or 1 (no); anything else is a broken script and
+      # fails the job rather than quietly skipping the stage.
+      - id: stage
+        env:
+          KIND: ${{ matrix.runner }}
+        run: |
+          set -uo pipefail
+          rc=0
+          runners/common/conformance-stage applies "runners/${KIND}" || rc=$?
+          case "$rc" in
+            0) echo "applies=true" >> "$GITHUB_OUTPUT" ;;
+            1) echo "applies=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "conformance-stage applies exited ${rc}"; exit 1 ;;
+          esac
+
       - id: started
         run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
 
@@ -839,6 +858,10 @@ jobs:
           # negotiable; only the emulation is.
           platforms: ${{ matrix.platform }}
           push: false
+          # Loaded into the local daemon only when the image stage runs it.
+          # Loading exports the image that was built; it adds no layer and
+          # changes no digest, and this job publishes nothing either way.
+          load: ${{ steps.stage.outputs.applies == 'true' }}
           # No CUDA_ARCH build-arg, deliberately. It used to pin sm_121a, which
           # is GB10 — a Grace part with no x86 host in existence — so forcing it
           # across a two-platform matrix would build an amd64 image whose device
@@ -888,3 +911,33 @@ jobs:
           esac
           printf '### `%s` %s — %dm %02ds (%s)\n' \
             "$KIND" "$PLATFORM" "$((secs / 60))" "$((secs % 60))" "$how" >> "$GITHUB_STEP_SUMMARY"
+
+      # ── the image stage: run the built image with no GPU, then judge it ──────
+      # This host has no GPU, no driver and no /dev/kfd, so the CUDA or HIP
+      # runtime in the image finds no device. conformance-stage runs it and
+      # records exit code and output; TestImageStageNoDevice judges the record
+      # with the conformance suite's own judge (an Error, or exit 2 with the
+      # runner's *_SKIP marker, and no measurand carrying a value). The judge
+      # writes `judged` only when it judged and passed, and the step demands
+      # that file, so a test that skipped (an unset variable, a renamed test)
+      # fails here instead of passing vacuously. Nothing here may be
+      # allowed to fail softly: a stage that cannot run is a failure, never a skip.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.stage.outputs.applies == 'true'
+        with:
+          go-version-file: go.mod
+
+      - name: Image stage — ${{ matrix.runner }} with no device (${{ matrix.platform }})
+        if: steps.stage.outputs.applies == 'true'
+        env:
+          KIND: ${{ matrix.runner }}
+          IMAGE: ghcr.io/baldwinspc/glimmer-burnin-${{ matrix.runner }}:ci-${{ matrix.arch }}
+          BURNIN_IMAGE_STAGE_DIR: ${{ runner.temp }}/image-stage
+        run: |
+          set -euo pipefail
+          runners/common/conformance-stage run "$KIND" "$IMAGE" "$BURNIN_IMAGE_STAGE_DIR"
+          go test ./runners -run '^TestImageStageNoDevice$' -count=1 -v
+          test -f "$BURNIN_IMAGE_STAGE_DIR/judged" || {
+            echo "TestImageStageNoDevice did not judge ${KIND}'s run; the stage proves nothing"
+            exit 1
+          }
