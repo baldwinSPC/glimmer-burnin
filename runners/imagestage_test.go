@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -56,11 +57,16 @@ const imageStageDirEnv = "BURNIN_IMAGE_STAGE_DIR"
 // judged a record and found it conforming.
 const imageStageJudged = "judged"
 
-// imageStageContextKeys are keys a runner may print with a value on a run that
-// found no device, because they describe the run rather than measure the part
-// (runner → key → why). Every other key with a value on such a run is a
-// measurement nobody made. Empty: no runner needs one yet.
-var imageStageContextKeys = map[string]map[string]string{}
+// isEvidence reports whether a key is registered in pkg/contract as Evidence:
+// context a threshold may not be set on — the run's own configuration echoed
+// back (durationRequestedS, clockFloorPct), the arch the image was built for
+// (builtCudaArch). A runner may print those before it looks for a device, and
+// no gate can turn them into a verdict. Every other key — an Acceptance metric,
+// or one pkg/contract has not classified — is a measurand on a no-device run.
+func isEvidence(name string) bool {
+	m, ok := contract.Lookup(name)
+	return ok && m.ThresholdUse == contract.ThresholdUseEvidence
+}
 
 // reachedTheDevice matches output showing the run got as far as asking for a
 // device. An Error from a missing variable or a bad flag would also be an
@@ -133,8 +139,9 @@ func TestImageStageNoDevice(t *testing.T) {
 // judgeImageStage applies judge() to a no-device run. The verdict wanted is
 // the one the exit code claims, provided it is Skip or Error: a host with no
 // device can neither pass nor fail hardware. Every key the runner prints is a
-// measurand here, apart from imageStageContextKeys, and so is any key the run
-// printed that its sources do not name (a key assembled at runtime).
+// measurand here unless pkg/contract registers it as Evidence, and so is any
+// key the run printed that its sources do not name (a key assembled at
+// runtime). Keys are compared by the name pkg/runner stores them under.
 func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry conformance) []string {
 	t.Helper()
 	var problems []string
@@ -159,9 +166,10 @@ func judgeImageStage(t *testing.T, kind, stdout, stderr string, code int, entry 
 	seen := map[string]bool{}
 	var measurands []string
 	add := func(k string) {
-		if !seen[k] && imageStageContextKeys[kind][k] == "" {
-			seen[k] = true
-			measurands = append(measurands, k)
+		name := canonical(kind, k)
+		if !seen[name] && !isEvidence(name) {
+			seen[name] = true
+			measurands = append(measurands, name)
 		}
 	}
 	for _, k := range append(append([]string{}, entry.measurands...), printed...) {
