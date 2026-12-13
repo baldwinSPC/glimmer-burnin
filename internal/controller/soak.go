@@ -8,6 +8,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/engine"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -436,22 +437,19 @@ func interruptedBreaches(t plannedTest, res *burninv1alpha1.TestResult) []verdic
 }
 
 // soakMeasured reports whether a segmented soak has measured this hardware at
-// all yet: a completed segment, or an interrupted one that reported anything.
-// A Skip after that is not "this test does not apply" — the devices were there
-// and were measured — so completeAttempt fails the soak instead.
+// all yet, by engine.SoakMeasured over what status keeps: a completed segment,
+// the aggregate, an errored segment's fault counts, or an earlier attempt that
+// reported anything. A Skip after that is not "this test does not apply" — the
+// devices were there and were measured — so the loop fails the soak instead.
 func soakMeasured(res *burninv1alpha1.TestResult) bool {
-	if res.SegmentsCompleted > 0 || len(res.AggregatedMetrics) > 0 || len(res.InterruptedFaults) > 0 {
-		return true
-	}
+	prior := []map[string]string{res.AggregatedMetrics, res.InterruptedFaults}
 	// The attempt being settled is the last one and is excluded: it is the
 	// Skip. Non-passing attempts are never truncated, so an errored segment
 	// that reported metrics is still here to be seen.
 	for i := 0; i < len(res.Attempts)-1; i++ {
-		if len(res.Attempts[i].Metrics) > 0 {
-			return true
-		}
+		prior = append(prior, res.Attempts[i].Metrics)
 	}
-	return false
+	return engine.SoakMeasured(res.SegmentsCompleted, prior...)
 }
 
 // ─── Plan-time refusals ───────────────────────────────────────────────────────

@@ -84,6 +84,13 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ### Changed
 
+- **`burnin run`: a soak that skips after it has measured is `Failed`**
+  (#1058). When a segment exits `2` after earlier segments measured the
+  devices, `burnin run` now settles the test `Failed` with a message starting
+  `DevicesLostDuringSoak` and the aggregate as its evidence, as the operator
+  already did; it used to settle it `Skipped`, which could exit `2` ("not
+  judged") for a partly measured node. The rule now lives in `pkg/engine`, so
+  both dispatchers apply it. A skip on the first segment is still `Skipped`.
 - **Go API (deprecation):** each label, annotation and taint key in
   `api/v1alpha1`, `api/v1beta1` and `pkg/localrun` now has a function that
   follows the label domain (`AnnotationCordonOwnerKey()`, `FailureTaintKey()`,

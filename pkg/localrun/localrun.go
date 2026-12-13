@@ -842,6 +842,12 @@ func runTest(
 			}
 			continue
 
+		case engine.DevicesLost:
+			// A SKIP AFTER THE SOAK HAS MEASURED IS A LOST DEVICE, as the
+			// operator settles it: Failed, with what the soak measured.
+			return settleWith(step.Final, step.Message, res.Segments.Aggregated,
+				evidence{unmeasurable: res.Unmeasurable}), nil
+
 		case engine.SoakKeptOnError:
 			// AN ERROR AT THE END DOES NOT DISCARD THE SOAK: what the clean
 			// segments measured stays the result's evidence.
@@ -1156,6 +1162,14 @@ func loopOf(res TestResult, p Plan, o Options, segmented bool) engine.Loop {
 		l.Interruptions = s.Continuity.Interruptions
 		l.MaxInterruptions = o.MaxInterruptions
 		l.Aggregated = len(s.Aggregated) > 0
+		// The attempt being decided is the last one and is excluded: it is
+		// the one being judged. The journal carries Attempts and the
+		// aggregate across a resume, so a resumed soak remembers this too.
+		prior := []map[string]string{s.Aggregated}
+		for i := 0; i < len(res.Attempts)-1; i++ {
+			prior = append(prior, res.Attempts[i].Metrics)
+		}
+		l.Measured = engine.SoakMeasured(s.Completed, prior...)
 	}
 	return l
 }

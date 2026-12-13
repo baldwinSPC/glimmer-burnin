@@ -187,6 +187,27 @@ func LoopCases() []LoopCase {
 			MetricsHas:        map[string]string{"elapsedS": "1800"},
 		},
 		{
+			// Fail-closed on both paths (#1058): the devices were there and
+			// measured, so a later skip means they went away under load.
+			Name:              "a skip after the soak measured fails it, keeping what was measured",
+			Spec:              soak(gte("elapsedS", "1800")),
+			RetryLimit:        1,
+			Executions:        []Execution{window, {Exit: 2, Stdout: "CUSTOM_SKIP no accelerator visible\n"}},
+			Phase:             api.RunFailed,
+			Triggers:          []api.AttemptTrigger{initial, segment},
+			SegmentsCompleted: 1,
+			MetricsHas:        map[string]string{"elapsedS": "900"},
+			MessageHas:        []string{"DevicesLostDuringSoak: segment 2 of 2", "after 1 segment(s)"},
+		},
+		{
+			Name:       "a soak that skips before measuring anything is Skipped",
+			Spec:       soak(gte("elapsedS", "1800")),
+			RetryLimit: 1,
+			Executions: []Execution{{Exit: 2, Stdout: "CUSTOM_SKIP no accelerator visible\n"}},
+			Phase:      api.RunSkipped,
+			Triggers:   []api.AttemptTrigger{initial},
+		},
+		{
 			Name:              "an Error at the end keeps what the soak measured",
 			Spec:              soak(gte("elapsedS", "1800")),
 			Executions:        []Execution{window, broke},
