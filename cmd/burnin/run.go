@@ -471,6 +471,9 @@ func runRunWith(args []string, res *resumeRun) error {
 	survivesHangup()
 
 	fmt.Fprintf(os.Stderr, "burnin: %d test(s) on %s via %s\n", len(resolved.Tests), node, rt.Name())
+	// Exited containers that a session killed outright, or a crashed host,
+	// never removed, before this run adds its own.
+	sweepExitedContainers(ctx, rt)
 	if rz != nil && rz.Role == localrun.RoleServer {
 		announceServerReady(ctx, os.Stderr, resolved)
 	}
@@ -523,6 +526,15 @@ func runRunWith(args []string, res *resumeRun) error {
 	// confirmed (#584).
 	rt.RunID = id.run.UID
 	rt.Logf = warn
+	// And the path of the lock this session holds while it lives, so a later
+	// sweep removes its exited containers only once it is gone.
+	if journal != nil {
+		rt.SessionLock = lockLabel(journal.dir)
+	} else {
+		var release func()
+		rt.SessionLock, release = lockRunFile(id.run.UID)
+		defer release()
+	}
 
 	hooks := Hooks(os.Stderr)
 	if f.resultsDir != "" {

@@ -213,6 +213,22 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 		// if anywhere, at the end of its stderr.
 		diagnostic = lastStderrLines(exec.Stderr)
 	}
+	if lead := abnormalExit(exec); lead != "" && err == nil && phase == api.RunError {
+		// The runner did not choose this exit, so what ended it leads (#1147),
+		// as the kubelet's account does on the operator's path. Its own words
+		// follow as its last output, never as the cause.
+		if rest := strings.TrimSpace(message); rest != "" {
+			lead += " [" + rest + "]"
+		}
+		switch {
+		case diagnostic == "":
+		case isRuntimeFailure(exec.ExitCode):
+			lead += " [" + diagnostic + "]" // the runtime's own error
+		default:
+			lead += " [last output: " + diagnostic + "]"
+		}
+		message, diagnostic = lead, ""
+	}
 	if diagnostic != "" {
 		message = strings.TrimSpace(message + " [" + diagnostic + "]")
 	}

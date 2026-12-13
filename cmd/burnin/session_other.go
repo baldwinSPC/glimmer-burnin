@@ -2,9 +2,17 @@
 
 package main
 
-import "syscall"
+import (
+	"errors"
+	"syscall"
+)
 
 func lockDir(string) (func(), error) { return func() {}, nil }
+
+// sessionLive cannot tell here, so a sweep removes nothing.
+func sessionLive(string) (bool, error) {
+	return false, errors.New("session locks are not supported on this platform")
+}
 
 func newSession() *syscall.SysProcAttr { return nil }
 

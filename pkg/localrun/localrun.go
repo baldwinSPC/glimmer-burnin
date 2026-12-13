@@ -883,6 +883,24 @@ func stderrLine(e Execution) string {
 	return firstLine(e.Stderr)
 }
 
+// abnormalExit is the account that leads an Error whose exit code the runner
+// did not choose: the signal that killed it, and whether the runtime saw an
+// OOM kill. "" for a contract exit, and for a deadline or heartbeat kill, whose
+// own sentence already says what stopped the container.
+func abnormalExit(e Execution) string {
+	if e.TimedOut || e.HeartbeatLost || runner.ContractExitCode(e.ExitCode) {
+		return ""
+	}
+	if isRuntimeFailure(e.ExitCode) {
+		return fmt.Sprintf("the container runtime could not run the runner (exit %d)", e.ExitCode)
+	}
+	account := runner.ExitAccount(e.ExitCode)
+	if oom := runner.OOMAccount(e.ExitCode, e.OOM, ""); oom != "" {
+		account += "; " + oom
+	}
+	return account + " — the runner reported no verdict"
+}
+
 // isRuntimeFailure reports whether code is one docker, podman and nerdctl exit
 // with when they could not run the container's command at all.
 func isRuntimeFailure(code int) bool {

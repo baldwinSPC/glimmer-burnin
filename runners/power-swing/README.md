@@ -487,6 +487,7 @@ rather than skipping the whole run.
 | `pulse_step_lag_max_ms`, `pulse_step_lag_mean_ms` | `pulseStepLagMaxMs`, `pulseStepLagMeanMs` | evidence | host-side lateness against the grid |
 | `pulse_power_on_w`, `pulse_power_off_w`, `pulse_power_delta_w` | `pulsePowerOnW`, `pulsePowerOffW`, `pulsePowerDeltaW` | evidence | node power late in each phase, summed over devices, and the step between them |
 | `pulse_power_delta_min_device_w` | `pulsePowerDeltaMinDeviceW` | evidence | smallest single-device step; near 0 means a device is not stepping |
+| `pulse_power_step_w` | `pulsePowerStepW` | GreaterThanOrEqual, Required | smallest single-device on−off step in NVML's **instantaneous** power (`NVML_FI_DEV_POWER_INSTANT`), read at the same sample points; `n/a` where any device's driver lacks the field |
 | `pulse_min_clock_pct` | `pulseMinClockPct` | evidence | lowest on-phase SM clock, % of rated boost |
 | `pulse_cuda_errors`, `pulse_xid_unattributed` | `pulseCudaErrors`, `pulseXidUnattributed` | evidence | |
 | `power_swing_mode`, `pulse_sync`, `pulse_period_ms`, `pulse_duty_pct` | | evidence | configuration, echoed before the run |
@@ -495,8 +496,20 @@ rather than skipping the whole run.
 
 **`pulsePowerDeltaW` is a lower bound.** NVML averages board power over a
 window longer than a millisecond phase on most parts, so the delta shrinks
-toward zero as the period shortens. It shows that the devices are stepping;
-it does not measure the edge.
+toward zero as the period shortens. On a 4x RTX PRO 6000 node with a 20 ms
+period both phases read exactly 683.0 W: delta 0, and the run would still have
+passed on its fault counters, having shown nothing about a swing it could not
+see.
+
+**`pulsePowerStepW` is the step a profile gates.** The same two sample points
+also read NVML's instantaneous power field, and the smallest single-device
+on−off step in those readings is reported. Where any device's driver lacks the
+field it is `n/a`, never the averaged figure, so a Required gate on it fails
+as unmeasurable rather than passing. `config/samples/power-pulse.yaml` gates
+it at 50 W, a loose judgement. Whether the instantaneous field resolves a
+millisecond phase on a given part, and from what period down it stops doing
+so, needs hardware (see below). `power-swing-rocm` reads only amdgpu's
+averaged power and declares it `n/a`.
 
 Metrics are re-emitted every `BURNIN_SOAK_PROGRESS_INTERVAL_S` (default 15 s)
 and at the end, so a log cut off partway through still parses into a
@@ -566,8 +579,10 @@ grid, attribution, self-check reference and verdict order are unit-tested in
   platform's response to a step (EDPp, power brake) shows up in
   `pulsePowerCapDrops` or `pulseHwSlowdownEvents` when it happens, and that a
   healthy board passes.
-- Measure the real step amplitude against `pulsePowerDeltaW` to find the
-  period below which NVML stops seeing the steps on each part.
+- Measure the real step amplitude against `pulsePowerDeltaW` and
+  `pulsePowerStepW` to find the period below which NVML stops seeing the
+  steps on each part, and whether its instantaneous field is available and
+  resolves a 10-20 ms phase.
 - Confirm the FMA load draws enough power to make a step worth having. It is
   lighter than the GEMM, by design: it starts and stops within microseconds.
 - **MI355**: power-swing-rocm now has this mode (same grid and verdicts, an

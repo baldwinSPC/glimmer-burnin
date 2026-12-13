@@ -167,3 +167,141 @@ func (r *CLIRuntime) Pull(ctx context.Context, spec RunSpec) RunSpec {
 	prepared.pulled = true
 	return prepared
 }
+
+// ExitedContainer is a container that exited, with the labels a sweep reads.
+type ExitedContainer struct {
+	Name string
+	// RunID is its LabelRunKey().
+	RunID string
+	// SessionLock is its LabelSessionLockKey(): the lock its session held.
+	SessionLock string
+}
+
+// ExitedContainers lists and removes exited containers carrying a run label.
+type ExitedContainers interface {
+	// ListExited names every exited container that carries LabelRunKey().
+	ListExited(ctx context.Context) ([]ExitedContainer, error)
+	// RemoveExited removes one exited container, and never a running one.
+	RemoveExited(ctx context.Context, name string) error
+}
+
+// SweepLimit bounds the containers one sweep removes, and SweepTimeout the
+// time it takes, so a host holding thousands delays a run by seconds, not
+// minutes; the next run's sweep takes the rest.
+const (
+	SweepLimit   = 32
+	SweepTimeout = 30 * time.Second
+)
+
+// ExitedSweep is what SweepExited did.
+type ExitedSweep struct {
+	// Removed says, for each container removed, which run it belonged to.
+	Removed []string
+	// Errors are a listing, a liveness probe or a removal that failed. What
+	// failed was left alone.
+	Errors []string
+	// More says the limit was reached with containers left for a later sweep.
+	More bool
+}
+
+// SweepExited removes exited containers that a burnin session started and
+// whose session is gone: one SIGKILLed, or on a host that crashed, never got
+// to remove them, which --rm used to do (#1147).
+//
+// It never touches a running container (only exited ones are listed, and
+// RemoveExited refuses a running one), and never one a live session will still
+// inspect: live reports whether a session holds the lock the container's
+// SessionLock label names, and a container is removed only when live says, with
+// no error, that none does. A container with no such label (started before
+// the label existed, or by a session that could take no lock) is left alone,
+// because nothing says whether its session lives. Each lock is probed once.
+func SweepExited(ctx context.Context, rt ExitedContainers, live func(lock string) (bool, error), limit int) ExitedSweep {
+	var s ExitedSweep
+	ctx, cancel := context.WithTimeout(ctx, SweepTimeout)
+	defer cancel()
+	list, err := rt.ListExited(ctx)
+	if err != nil {
+		s.Errors = append(s.Errors, err.Error())
+		return s
+	}
+	type probe struct {
+		live bool
+		err  error
+	}
+	probed := map[string]probe{}
+	for _, c := range list {
+		if c.SessionLock == "" {
+			continue
+		}
+		p, ok := probed[c.SessionLock]
+		if !ok {
+			p.live, p.err = live(c.SessionLock)
+			probed[c.SessionLock] = p
+			if p.err != nil {
+				s.Errors = append(s.Errors, fmt.Sprintf("whether the session holding %s lives: %v", c.SessionLock, p.err))
+			}
+		}
+		if p.live || p.err != nil {
+			continue
+		}
+		if len(s.Removed) >= limit || ctx.Err() != nil {
+			s.More = true
+			break
+		}
+		if err := rt.RemoveExited(ctx, c.Name); err != nil {
+			s.Errors = append(s.Errors, err.Error())
+			continue
+		}
+		s.Removed = append(s.Removed, fmt.Sprintf("%s (run %s)", c.Name, c.RunID))
+	}
+	return s
+}
+
+// ListExited names every exited container labelled with a run, with its run
+// and session-lock labels.
+func (r *CLIRuntime) ListExited(ctx context.Context) ([]ExitedContainer, error) {
+	psCtx, cancel := context.WithTimeout(ctx, StopTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(psCtx, r.Binary, "ps", "--all", "--no-trunc",
+		"--filter", "label="+LabelRunKey(), "--filter", "status=exited", "--format", "{{.Names}}").Output()
+	if err != nil {
+		var stderr []byte
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			stderr = ee.Stderr
+		}
+		return nil, fmt.Errorf("%s ps --filter label=%s --filter status=exited: %s", r.Binary, LabelRunKey(), failure(stderr, err))
+	}
+	var list []ExitedContainer
+	for _, name := range strings.Split(withoutShimBanner(string(out)), "\n") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		// The labels are read with inspect, whose Config.Labels is a map in
+		// docker, podman and nerdctl alike; ps's label formats differ. Bounded
+		// by the caller's context, not the listing's.
+		b, err := exec.CommandContext(ctx, r.Binary, "inspect", "--format",
+			`{{index .Config.Labels "`+LabelRunKey()+`"}}`+"\t"+`{{index .Config.Labels "`+LabelSessionLockKey()+`"}}`,
+			name).Output()
+		if err != nil {
+			// Gone since the listing, or unreadable: either way, left alone.
+			continue
+		}
+		run, lock, _ := strings.Cut(strings.TrimSpace(withoutShimBanner(string(b))), "\t")
+		list = append(list, ExitedContainer{Name: name, RunID: run, SessionLock: lock})
+	}
+	return list, nil
+}
+
+// RemoveExited removes one exited container. A plain rm, never --force: the
+// runtime refuses a container that is running, so one that was restarted
+// since the listing is left alone.
+func (r *CLIRuntime) RemoveExited(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, StopTimeout)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, r.Binary, "rm", name).CombinedOutput()
+	if err != nil && !noSuchContainer(b) {
+		return fmt.Errorf("%s rm %s: %s", r.Binary, name, failure(b, err))
+	}
+	return nil
+}
