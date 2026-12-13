@@ -7,10 +7,10 @@ PLATFORMS ?= linux/arm64,linux/amd64
 # release branch matching the controller-runtime in go.mod. Bump both together:
 # an envtest control plane from a different minor is not the apiserver this
 # operator will run against.
-SETUP_ENVTEST := go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
+SETUP_ENVTEST := go run sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.25
 # The apiserver + etcd the envtest suite runs. Kept close to what a real cluster
 # serves; setup-envtest downloads it on demand.
-ENVTEST_K8S_VERSION ?= 1.36.2
+ENVTEST_K8S_VERSION ?= 1.37.0
 
 # The e2e cluster and the image it runs. E2E_IMG is loaded into kind rather than
 # pulled, so the tag never has to exist in a registry.
