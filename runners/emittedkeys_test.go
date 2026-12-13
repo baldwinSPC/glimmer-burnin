@@ -70,18 +70,17 @@ var ekGoEmitterFuncs = map[string]int{
 // pkg/runner's clockprobeDiagnosticNames does.
 var unregisteredBaseline = map[string][]string{
 	"clockprobe-rocm": {
-		"apuDetected", "computeUnitCount", "contendedClockPct", "cpuUtilizationPct",
-		"dpmLevelCount", "hipCountUnit", "hipMultiprocessorCount", "powerSharedSuspected",
-		"sampleIntervalMs",
+		"apuDetected", "computeUnitCount", "contendedClockPct", "cpuUtilizationPct", "dpmLevelCount",
+		"hipCountUnit", "hipMultiprocessorCount", "powerSharedSuspected",
 	},
 	"compute-smoke": {
-		"elapsedMs", "forcedComputeCap", "k", "m", "maxRelError", "n",
+		"elapsedMs", "forcedComputeCap", "maxRelError",
 	},
 	"compute-smoke-rocm": {
-		"builtGfxTargets", "elapsedMs", "k", "m", "n", "tolerance", "warpSize",
+		"elapsedMs", "tolerance", "warpSize",
 	},
 	"compute-smoke-sm10x": {
-		"elapsedMs", "forcedComputeCap", "k", "m", "maxRelError", "n",
+		"elapsedMs", "forcedComputeCap", "maxRelError",
 	},
 	"cpu-soak": {
 		"heartbeatSeq",
@@ -111,17 +110,14 @@ var unregisteredBaseline = map[string][]string{
 	"gemm-sweep": {
 		"forcedComputeCap",
 	},
-	"gemm-sweep-rocm": {
-		"builtGfxTargets",
-	},
 	"gpu-burn": {
 		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
-		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
-		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "thermalThrottleLatched",
+		"meanTempC", "powerCapEvents", "snapshotSeq", "soakOperandSets", "soakWorkingSetGB",
+		"thermalThrottleLatched",
 	},
 	"gpu-burn-rocm": {
-		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
-		"soakOperandSets", "soakWorkingSetGB",
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakOperandSets",
+		"soakWorkingSetGB",
 	},
 	"gpudirect-rdma": {
 		"heartbeatSeq",
@@ -156,14 +152,12 @@ var unregisteredBaseline = map[string][]string{
 	},
 	"memory-bw": {
 		"cudaDriverVersion", "managedTriadDevice", "managedTriadError", "managedTriadGbs",
-		"managedTriadMiscompare", "managedTriadUnsupported", "nvbandwidthRef", "testSamples",
-		"transferSizeBytes",
+		"managedTriadMiscompare", "managedTriadUnsupported", "testSamples",
 	},
 	"memory-bw-rocm": {
-		"bufferMib", "copyPasses", "deviceMemoryTotalBytes", "passesBelowTimerResolution",
-		"peerLinkFloorProvenance", "peerLinksFloored", "peerMatrixElapsedS", "peerPairs",
-		"peerPairsReachable", "peerPasses", "transferSizeBytes", "triadElapsedS",
-		"triadIterations",
+		"deviceMemoryTotalBytes", "passesBelowTimerResolution", "peerLinkFloorProvenance",
+		"peerLinksFloored", "peerMatrixElapsedS", "peerPairs", "peerPairsReachable", "peerPasses",
+		"triadElapsedS", "triadIterations",
 	},
 	"memory-retention": {
 		"heartbeatSeq", "holdSeconds", "kernelHwErrors", "patternsPlanned", "regionMb",
@@ -188,15 +182,12 @@ var unregisteredBaseline = map[string][]string{
 	},
 	"power-swing": {
 		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
-		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
-		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "swingOffSeconds",
-		"swingOnSeconds", "swingRampWindowS", "syncOnMs", "syncPeriodMs", "syncPhaseOffsetMs",
-		"syncWaitS", "thermalThrottleLatched",
+		"meanTempC", "powerCapEvents", "snapshotSeq", "soakOperandSets", "soakWorkingSetGB",
+		"syncOnMs", "syncPeriodMs", "syncPhaseOffsetMs", "syncWaitS", "thermalThrottleLatched",
 	},
 	"power-swing-rocm": {
-		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
-		"soakOperandSets", "soakWorkingSetGB", "swingOffSeconds", "swingOnSeconds",
-		"swingRampWindowS",
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakOperandSets",
+		"soakWorkingSetGB",
 	},
 	"redfish-oob": {
 		"heartbeatSeq",
@@ -211,14 +202,12 @@ var unregisteredBaseline = map[string][]string{
 	},
 	"thermal-soak": {
 		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",
-		"meanTempC", "powerCapEvents", "progressIntervalS", "sampleIntervalMs", "snapshotSeq",
-		"soakMemoryFraction", "soakOperandSets", "soakWorkingSetGB", "tempCeilingC",
+		"meanTempC", "powerCapEvents", "snapshotSeq", "soakOperandSets", "soakWorkingSetGB",
 		"thermalThrottleLatched",
 	},
 	"thermal-soak-rocm": {
-		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakMemoryFraction",
-		"soakOperandSets", "soakWorkingSetGB", "tempCeilingC", "tempCeilingClass",
-		"tempCeilingSource", "tempJunctionCeilingC", "tempMemCeilingC",
+		"kernelHangDevice", "matrixN", "ratedBoostClockMhz", "smClockMhz", "soakOperandSets",
+		"soakWorkingSetGB", "tempJunctionCeilingC", "tempMemCeilingC",
 	},
 	"vram-pattern": {
 		"faultsInjected", "retentionS", "vramFraction", "vramHeadroomMib", "vramSeed",

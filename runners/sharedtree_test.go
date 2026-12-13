@@ -155,6 +155,9 @@ func TestSharedTreeHasNoOrphansAndNoCopies(t *testing.T) {
 		if strings.HasSuffix(rel, "_test.cc") {
 			return nil // a unit test of a shared header, run by cxxtests_test.go
 		}
+		if filepath.Join(commonDir, rel) == filepath.FromSlash(imageStageScript) {
+			return nil // run by ci.yml against the built image, never COPYd into one
+		}
 		if !taken[rel] {
 			t.Errorf("runners/common/%s is COPYd by no runner's Dockerfile; delete it or use it", rel)
 		}

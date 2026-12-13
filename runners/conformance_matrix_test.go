@@ -936,96 +936,97 @@ var conformanceMatrix = map[string]conformance{
 	//
 	// None of these can be built on a CI host, so nothing here is executed.
 	// What the host-side harness (runners/cxxtests_test.go) covers is named;
-	// the rest waits on simulated devices (#771).
+	// a CUDA or ROCm runner's (gpuRow) built image is also run with no GPU in
+	// CI (imagestage_test.go); the rest waits on simulated devices (#771).
 
-	"clockprobe": cxxRow(map[caseID][]string{
+	"clockprobe": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"clockprobe-rocm": cxxRow(map[caseID][]string{
+	"clockprobe-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"clockprobe-rocm/sysfs_clocks_test.cc", amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"compute-smoke": cxxRow(map[caseID][]string{
+	"compute-smoke": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke/arch_match_test.cc"},
 	}),
-	"compute-smoke-rocm": cxxRow(map[caseID][]string{
+	"compute-smoke-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"compute-smoke-rocm/gfx_gate_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"compute-smoke-sm10x": cxxRow(map[caseID][]string{
+	"compute-smoke-sm10x": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 		caseNoDevice:     {"compute-smoke-sm10x/arch_match_test.cc"},
 	}),
 	"cpu-bench": cxxRow(nil),
-	"gemm-sweep": cxxRow(map[caseID][]string{
+	"gemm-sweep": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
 	}),
-	"gemm-sweep-rocm": cxxRow(map[caseID][]string{
+	"gemm-sweep-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"gemm-sweep-rocm/gfx_precision_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"gpudirect-storage": cxxRow(map[caseID][]string{
+	"gpudirect-storage": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"gpu-burn": cxxRow(map[caseID][]string{
+	"gpu-burn": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"gpu-burn-rocm": cxxRow(map[caseID][]string{
+	"gpu-burn-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"memory-bw": cxxRow(map[caseID][]string{
+	"memory-bw": gpuRow(map[caseID][]string{
 		caseFewerDevices:    {"common/device_fold_test.cc"},
 		caseTruncatedOutput: {"memory-bw/scan_test.cc"},
 	}),
-	"memory-bw-rocm": cxxRow(map[caseID][]string{
+	"memory-bw-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"nccl-rocm": cxxRow(map[caseID][]string{
+	"nccl-rocm": gpuRow(map[caseID][]string{
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
-	"p2p-link-soak": cxxRow(map[caseID][]string{
+	"p2p-link-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"p2p-link-soak-rocm": cxxRow(map[caseID][]string{
+	"p2p-link-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"pcie-link-soak": cxxRow(map[caseID][]string{
+	"pcie-link-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
-	"pcie-link-soak-rocm": cxxRow(map[caseID][]string{
+	"pcie-link-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/pcie_link_test.cc:testUnreadableSampleBreaksARun"},
 	}),
-	"power-swing": cxxRow(map[caseID][]string{
+	"power-swing": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"power-swing-rocm": cxxRow(map[caseID][]string{
+	"power-swing-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"vram-pattern": cxxRow(map[caseID][]string{
+	"vram-pattern": gpuRow(map[caseID][]string{
 		caseFewerDevices:   {"common/device_fold_test.cc"},
 		caseFaultMidWindow: {"common/vram_pattern_test.cc:testAbsorbAndSummarize"},
 	}),
-	"vram-pattern-rocm": cxxRow(map[caseID][]string{
+	"vram-pattern-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseFaultMidWindow:    {"common/vram_pattern_test.cc:testAbsorbAndSummarize", amdRASTest},
 		caseCounterUnreadable: {amdRASTest},
 	}),
-	"thermal-soak": cxxRow(map[caseID][]string{
+	"thermal-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
-	"thermal-soak-rocm": cxxRow(map[caseID][]string{
+	"thermal-soak-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 }
@@ -1047,6 +1048,18 @@ func cxxRow(covered map[caseID][]string) conformance {
 		}
 	}
 	return row
+}
+
+// gpuRow is cxxRow for a CUDA or ROCm runner: its built image is run on the
+// CI host, which has no GPU, so "no device" is delegated to the image stage
+// (imagestage_test.go) as well as to anything the host-side tests cover.
+func gpuRow(covered map[caseID][]string) conformance {
+	all := map[caseID][]string{}
+	for id, refs := range covered {
+		all[id] = refs
+	}
+	all[caseNoDevice] = append(append([]string{}, covered[caseNoDevice]...), imageStageRef)
+	return cxxRow(all)
 }
 
 func dcgmEnv(dcgmi string) map[string]string {
