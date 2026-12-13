@@ -24,6 +24,7 @@
   "phase": "Cancelled",
   "cancelReason": "operator requested",
   "checkpointSequence": 3,
+  "sequence": 7,
   "fingerprint": {
     "gpuModel": "NVIDIA GB10"
   },

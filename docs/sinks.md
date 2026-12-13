@@ -14,7 +14,7 @@ verdict should not have to pull in client-go to do it.
 
 ---
 
-## What a receiver must do, in six lines
+## What a receiver must do, in seven lines
 
 1. **Reject an envelope whose `version` you do not recognise, or whose
    `schemaVersion` major is newer than yours.** Do not guess at its shape.
@@ -34,7 +34,12 @@ verdict should not have to pull in client-go to do it.
    each result's `applied` and `notEvaluated`. The `burnin` CLI has no baseline
    mode and sends `false`. An absent key is an operator or CLI before v0.10.4,
    which left `false` out. See [below](#baseline--a-passed-that-certifies-nothing).
-6. **Check `provisionalThresholds`.** `true` means at least one gate a result
+6. **Order by `sequence`, never by arrival.** Delivery is unordered as well as
+   at-least-once: a run's `Passed` can arrive before its `Running`. Apply an
+   envelope only if its `sequence` is higher than the highest you have applied
+   for that `run.uid`, and treat a terminal `phase` as final whatever arrives
+   after it. See [Ordering](#ordering-sequence).
+7. **Check `provisionalThresholds`.** `true` means at least one gate a result
    satisfied was *predicted* from catalog specifications rather than measured
    on this hardware: a `Passed` run with it set is **Passed (provisional
    thresholds)**. `phase` is still `Passed`. Which gates were predicted is each
@@ -246,6 +251,7 @@ kubectl label secret burnin-s3 burnin.glimmer.ai/sink-credential=true
 | `provisionalThresholds` | `true` when at least one result's `applied[]` holds a gate with `provenance: predicted`: a bar derived from catalog specifications for a part nobody has measured (see [thresholds](./thresholds.md#before-anyone-has-measured-predicted-thresholds)). A `Passed` run with it set is reported as **Passed (provisional thresholds)**; the `phase` stays `Passed`, so a consumer that does not know the field reads an ordinary pass. Sent when false. Absent from an operator or CLI that predates it. |
 | `cancelReason` | Present only when `phase` is `Cancelled`. Distinguishes an operator-requested stop from a deadline expiry — opposite meanings about the hardware. |
 | `checkpointSequence` | Present only when `reason` is `Checkpoint`. The ordering key for a run's progress record; checkpoints can arrive out of order and this is what puts them back. |
+| `sequence` | The ordering key for **every** envelope of one run, whatever its `reason`: strictly increasing per `run.uid` in the order the operator owed the deliveries, possibly with gaps. Assigned once, when the delivery becomes owed, and persisted with it, so a retry or a replay after an operator restart carries the same value. The terminal phase change carries the run's highest. Absent from operators that predate it, from the `burnin` CLI, and on a delivery an older operator recorded as owed: absent means *not ordered*, never *first*. See [Ordering](#ordering-sequence). |
 | `progress` | The operator's planned executions and the nodes under test: `plannedExecutions` (results the pinned plan owes: one per target node for a Node-scope test, one per Pair or Group test; repeats count once), `nodes` (the plan's targets, in plan order) and `currentNodes` (nodes with an execution in flight now, in `nodes` order; empty on a terminal delivery). Absent from an operator that does not send it, which a consumer reads as not observed, never as zero. Never sent by the `burnin` CLI. |
 | `stages` | One folded verdict per mixed-load stage and node, present once every member has settled there; absent for a profile without stages. See [`stages[]`](#stages--a-mixed-load-stage-on-one-node). |
 | `pairMatrix` | Optional and additive. Present only when the run had a `pairSchedule` test. It holds one entry per matrix, or one per rail for `RailByRail`, with: `pairs`, `waves`, `settled`, the per-node fold (`nodes[]` with `failedWith`/`passedWith`/`suspect`, plus `suspectNodes` and `suspectLinks`), the compared `metric` with each pair's value in `links[]`, `worstLink`/`worstValue`/`bestValue`/`spreadPercent`, and the `artifact` ref of the node-by-node matrix once every pair has settled. It is ATTRIBUTION, never a verdict: each pair is already an entry in `results` naming both nodes. Absence means the run had no matrix, never that it had no suspects. Never sent by the `burnin` CLI. See [pair-matrix.md](pair-matrix.md). |
@@ -475,7 +481,41 @@ been applied to any of it**. Its `summary` counts only results that have
 settled, so it will not add up to the number of results while work is
 outstanding.
 
-Two ordering facts that follow from the code and are worth designing around:
+### Ordering: `sequence`
+
+**Delivery is unordered and at-least-once.** The outbox sends with several
+workers in parallel and retries each delivery on its own backoff, so a run's
+envelopes reach you in whatever order those attempts finish: `Passed` before
+`Running`, a `TestCompleted` after the verdict, a retry of an old envelope after
+a newer one. A receiver that keeps "the run's current phase" from the latest
+envelope to *arrive* will, sooner or later, move a run from `Passed` back to
+`Running`.
+
+Every envelope from the operator carries `sequence`, a per-run counter assigned
+when the delivery became owed and stored with the run's record of what it owes,
+so a retry and a replay after an operator restart carry the same value. For one
+`run.uid`:
+
+- **Order by `sequence`.** Keep the highest `sequence` you have applied, and do
+  not let an envelope with a lower one overwrite run-level state (`phase`,
+  `summary`, `progress`). Each envelope is the whole run as of that moment, so
+  the highest is the newest picture. Numbers can have gaps; do not wait for a
+  missing one.
+- **A terminal `phase` is final.** `Passed`, `Failed`, `Error`, `Cancelled` and
+  `Skipped` do not change. The terminal phase change carries the run's highest
+  `sequence`, so ordering already keeps it; if you also accept envelopes without
+  a `sequence`, ignore a non-terminal phase that arrives after a terminal one.
+- **Dedupe first.** Two arrivals with the same `deliveryId` are the same
+  delivery: apply it once (see [Idempotency](#deliveryid-and-idempotency)).
+- **`sentAt` is not an order.** It is when *this attempt* was built and moves on
+  every retry. `checkpointSequence` orders checkpoints among themselves only.
+- **Absent `sequence`** comes from an operator before this field, from the
+  `burnin` CLI (which sends one envelope at a time, synchronously, and numbers
+  its checkpoints with `checkpointSequence`), or from a delivery an older
+  operator recorded as owed and a newer one replayed. Such an envelope cannot be
+  ordered against the others; fall back to the terminal-is-final rule.
+
+Two more ordering facts that follow from the code and are worth designing around:
 
 - A **phase-change** envelope is sent *before* the operator writes the new
   status to the apiserver. A receiver can therefore briefly see a transition the
@@ -492,8 +532,8 @@ Two ordering facts that follow from the code and are worth designing around:
 |---|---|
 | **Off the reconcile path** | Deliveries are queued to a bounded in-memory outbox and sent by its own workers, one entry per sink. A slow or black-holed endpoint never delays a run's reconcile — not its own, and not any other run's pod kill or cordon release. |
 | **Retry** | Each attempt to each sink is bounded by 15 s on its own. Transient failures (transport errors, 5xx, 408, 429) are retried with per-delivery exponential backoff from 2 s up to 2 min, for up to 6 attempts. Permanent failures are not retried. |
-| **`Running` and `TestCompleted`** | Owed on the run until every sink has settled them: each is listed in `status.pendingDeliveries` (reason, event key, owed-since), written in the same status write as the result it announces, so a manager restart re-sends it under the same `deliveryId` rather than losing it, and a round that runs out of its 6 attempts is started again on a later pass. While anything is listed the run has condition `SinkDeliveryPending=True` (reason `Owed`, with the count and the oldest owed-since); it turns `False` (`Settled`) once the list is empty. A permanent failure, or one still failing past the maximum age, is struck off with a `DeliveryFailed` Warning Event. The list is bounded at 128 entries: past that the oldest `TestCompleted` is no longer replayed after a restart (a `DeliveryBacklogFull` Event says which). The verdict clears the list, because the terminal envelope carries every result; anything still in the outbox at that moment is still tried, best-effort. None of this touches a verdict. |
-| **Checkpoints** | A newer checkpoint *replaces* an older one still waiting in the outbox, so a stale snapshot is never queued behind a fresher one. The latest undelivered checkpoint's sequence is kept on the run (annotation `burnin.glimmer.ai/pending-checkpoint-delivery`, one integer), so a manager restart re-sends it rather than losing it; the envelope re-sent carries the run's state at that moment under the same `deliveryId`. The marker is cleared when the checkpoint settles or the run reaches a verdict, which supersedes it. |
+| **`Running` and `TestCompleted`** | Owed on the run until every sink has settled them: each is listed in `status.pendingDeliveries` (reason, event key, owed-since, `sequence`), written in the same status write as the result it announces, so a manager restart re-sends it under the same `deliveryId` rather than losing it, and a round that runs out of its 6 attempts is started again on a later pass. While anything is listed the run has condition `SinkDeliveryPending=True` (reason `Owed`, with the count and the oldest owed-since); it turns `False` (`Settled`) once the list is empty. A permanent failure, or one still failing past the maximum age, is struck off with a `DeliveryFailed` Warning Event. The list is bounded at 128 entries: past that the oldest `TestCompleted` is no longer replayed after a restart (a `DeliveryBacklogFull` Event says which). The verdict clears the list, because the terminal envelope carries every result; anything still in the outbox at that moment is still tried, best-effort. None of this touches a verdict. |
+| **Checkpoints** | A newer checkpoint *replaces* an older one still waiting in the outbox, so a stale snapshot is never queued behind a fresher one. The latest undelivered checkpoint's sequence is kept on the run (annotation `burnin.glimmer.ai/pending-checkpoint-delivery`, one integer), so a manager restart re-sends it rather than losing it; the envelope re-sent carries the run's state at that moment under the same `deliveryId`, and the same envelope `sequence`, which `status.checkpointDelivery` keeps. The marker is cleared when the checkpoint settles or the run reaches a verdict, which supersedes it. |
 | **The terminal envelope** | **Is** retried until a sink accepts it or the maximum age passes, because it is the one delivery with no later transition to carry it. The run records it as pending on itself — durably, so a manager restart that loses the in-memory outbox loses nothing — and re-submits it every 5 minutes; the outbox wakes the run as soon as it settles. A permanent failure is recorded on the run as a `TerminalDeliveryFailed` condition (reason `PermanentSinkError`) and Event, and not retried. |
 | **Maximum age** | A delivery still failing transiently `--sink-delivery-max-age` (default 24 h) after it became owed is given up — never silently: it is logged and counted, and for the terminal envelope the run gets `TerminalDeliveryFailed` with reason `DeliveryMaxAgeExceeded` and an Event, and stops owing it, so its TTL is no longer held by a dead sink. The age counts from the run's `finishedAt` (terminal) or the checkpoint's window, so a manager restart does not reset it. The verdict itself is never affected. |
 | **Circuit breaker** | Per sink. `--sink-breaker-threshold` (default 5) consecutive transient failures open it; while open nothing is sent to that sink and waiting deliveries spend no attempts. After `--sink-breaker-cooldown` (default 1 min) one delivery goes through as a probe: success closes the breaker, a transient failure opens it for another cooldown. Permanent failures neither trip nor reset it. The state is on the BurnInSink as the `CircuitOpen` condition (`True`/`Open` or `HalfOpen`, `False`/`Closed`) and as `CircuitOpen`/`CircuitHalfOpen`/`CircuitClosed` Events on the sink. |
@@ -514,12 +554,21 @@ wall clock, never of a random source.
 | `TestCompleted` | `<test>/<node>[+<node>…]`, or the bare test name for a result that covers no node at all (a resolution error, say) |
 | `Checkpoint` | the sequence number |
 
-The checkpoint sequence is *derived* — it is the index of the interval window
+The operator's checkpoint sequence is *derived* — it is the index of the interval window
 the checkpoint falls in, counted from the run's start — rather than counted from
 a persisted counter. That is the whole reason it is a number and not a
 timestamp: a timestamped key would mint a new identity on every attempt and
 defeat deduplication, turning a flaky endpoint into a flood of near-identical
 records.
+
+The `burnin` CLI numbers differently where it has to. It runs a mixed-load
+stage's members together, and two of them can checkpoint inside one window, which
+would give two different checkpoints the same sequence (and so the same
+`deliveryId`). The CLI therefore sends `max(previous + 1, window index)`: the
+sequence of a run's checkpoints is **unique and strictly increasing**, across
+tests, across members and across a `burnin resume` (the last value is kept in the
+run's journal). Gaps are possible; repeats are not. A retry of one checkpoint
+keeps its sequence and its `deliveryId`.
 
 **What a receiver must do:** treat delivery as at-least-once, keep a dedupe
 table keyed on `deliveryId`, and make applying an envelope idempotent. For a
@@ -529,7 +578,8 @@ gateway or ingest front-end can drop a repeat without parsing JSON.
 **What a receiver must not do:** assume duplicate bodies are identical. `sentAt`
 differs, and a terminal envelope re-sent five minutes later may carry results
 that were still in flight on the first attempt. Last-write-wins on the key is
-the safe rule.
+the safe rule. Across *different* keys of one run, order by `sequence`
+([Ordering](#ordering-sequence)), not by arrival.
 
 ---
 
@@ -817,7 +867,8 @@ Reject on `version` and the `schemaVersion` major alone.
 **What a consumer should do with a field it expected and did not get:** treat
 absence as absence, not as zero. Every optional field here is `omitempty`, and
 several of them mean something precise by being absent — `cancelReason` outside
-a `Cancelled` phase, `checkpointSequence` outside a checkpoint, `cluster` on an
+a `Cancelled` phase, `checkpointSequence` outside a checkpoint, `sequence` from a
+producer that does not order its envelopes, `cluster` on an
 operator with no cluster identity configured.
 
 The operator validates before it sends: an envelope missing `version`,

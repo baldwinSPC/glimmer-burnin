@@ -478,6 +478,23 @@ type Envelope struct {
 	// receiving checkpoints out of order cannot put them back in order, which is
 	// exactly what a long soak's progress record is for.
 	CheckpointSequence int `json:"checkpointSequence,omitempty"`
+	// Sequence orders every envelope within one run, whatever its Reason.
+	//
+	// The outbox delivers with parallel workers and retries, so a run's
+	// envelopes can arrive in any order: a Running phase change after the
+	// Passed one, a TestCompleted after the verdict. SentAt cannot put them
+	// back (it is when the attempt was built), and CheckpointSequence covers
+	// checkpoints only. Sequence is assigned once, when the delivery becomes
+	// owed, and persisted with the run's record of what it owes, so a retry or
+	// a replay after an operator restart carries the same value. It is
+	// strictly increasing per run in the order the operator owed the
+	// deliveries, and may have gaps. The terminal phase change carries the
+	// run's highest.
+	//
+	// Absent (zero) from producers that predate it, from the burnin CLI, and
+	// on a delivery an older operator recorded as owed: absence means "not
+	// ordered", never "first".
+	Sequence int64 `json:"sequence,omitempty"`
 	// Fingerprint is the hardware this verdict applies to, captured at run
 	// start. A verdict without it is not portable evidence.
 	Fingerprint map[string]string `json:"fingerprint,omitempty"`

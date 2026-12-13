@@ -35,6 +35,7 @@ func goldenEnvelope() Envelope {
 		Phase:                 "Cancelled",
 		CancelReason:          "operator requested",
 		CheckpointSequence:    3,
+		Sequence:              7,
 		Fingerprint:           map[string]string{"gpuModel": "NVIDIA GB10"},
 		Results: []TestResult{{
 			Name: "soak", Kind: "thermal-soak", Scope: "Node", Phase: "Failed",

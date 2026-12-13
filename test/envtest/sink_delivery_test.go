@@ -239,6 +239,8 @@ type switchableReceiver struct {
 	mu      sync.Mutex
 	seqs    []int64
 	ids     map[string]bool
+	// sequence is the envelope sequence each accepted deliveryId carried.
+	sequence map[string]int64
 }
 
 func newSwitchableReceiver(t *testing.T) *switchableReceiver {
@@ -259,6 +261,10 @@ func newSwitchableReceiver(t *testing.T) *switchableReceiver {
 			r.ids = map[string]bool{}
 		}
 		r.ids[env.DeliveryID] = true
+		if r.sequence == nil {
+			r.sequence = map[string]int64{}
+		}
+		r.sequence[env.DeliveryID] = env.Sequence
 		r.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -281,6 +287,22 @@ func (r *switchableReceiver) got(deliveryID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ids[deliveryID]
+}
+
+func (r *switchableReceiver) sequenceOf(deliveryID string) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sequence[deliveryID]
+}
+
+// owedSequence is the sequence status.pendingDeliveries records for one entry.
+func owedSequence(run *burninv1alpha1.BurnInRun, reason, key string) int64 {
+	for _, pd := range run.Status.PendingDeliveries {
+		if pd.Reason == reason && pd.Key == key {
+			return pd.Sequence
+		}
+	}
+	return 0
 }
 
 // Issue #635, against a real apiserver: the Running change and a
@@ -345,6 +367,14 @@ func TestSinkDelivery_OwedEnvelopesReplayedAfterRestart(t *testing.T) {
 	if c := meta.FindStatusCondition(run.Status.Conditions, "SinkDeliveryPending"); c == nil || c.Status != metav1.ConditionTrue {
 		t.Errorf("SinkDeliveryPending = %+v, want True while deliveries are owed", c)
 	}
+	// Issue #1161: each owed entry carries the sequence it was assigned, and
+	// the CRD schema keeps it (a field it lacked would be pruned here).
+	runningSeq := owedSequence(run, string(contract.ReasonPhaseChanged), "Running")
+	completedSeq := owedSequence(run, string(contract.ReasonTestCompleted), completed)
+	if runningSeq != 1 || completedSeq != 2 || run.Status.DeliverySequence != 2 {
+		t.Errorf("owed sequences Running=%d %s=%d, deliverySequence=%d; want 1, 2 and 2",
+			runningSeq, completed, completedSeq, run.Status.DeliverySequence)
+	}
 	eventually(t, "the first manager to try the sink", func() bool { return recv.hits.Load() > 0 })
 
 	// The manager goes away; the sink recovers while nobody is running.
@@ -369,6 +399,13 @@ func TestSinkDelivery_OwedEnvelopesReplayedAfterRestart(t *testing.T) {
 		if !recv.got(id) {
 			t.Errorf("deliveryId %s was struck off but never accepted by the sink", id)
 		}
+	}
+	// The replay carries the sequences the first manager assigned.
+	if got := recv.sequenceOf(contract.NewDeliveryID(string(run.UID), contract.ReasonPhaseChanged, "Running")); got != runningSeq {
+		t.Errorf("replayed Running carried sequence %d, want %d", got, runningSeq)
+	}
+	if got := recv.sequenceOf(contract.NewDeliveryID(string(run.UID), contract.ReasonTestCompleted, completed)); got != completedSeq {
+		t.Errorf("replayed %s carried sequence %d, want %d", completed, got, completedSeq)
 	}
 	if run.Status.Phase != burninv1alpha1.RunRunning {
 		t.Errorf("phase = %q; replaying a delivery must not move the run", run.Status.Phase)
@@ -421,6 +458,12 @@ func TestSinkDelivery_CheckpointReplayedAfterRestart(t *testing.T) {
 	if seq == "" {
 		t.Fatalf("no checkpoint was marked pending while the sink was down: %s", summarise(getRun(t, ns, "run")))
 	}
+	// Issue #1161: the checkpoint's envelope sequence is persisted with it.
+	owedRun := getRun(t, ns, "run")
+	cd := owedRun.Status.CheckpointDelivery
+	if cd == nil || strconv.FormatInt(cd.Checkpoint, 10) != seq || cd.Sequence <= 1 {
+		t.Fatalf("status.checkpointDelivery = %+v, want checkpoint %s with a sequence after Running's", cd, seq)
+	}
 	eventually(t, "the first manager to try the sink", func() bool { return recv.hits.Load() > 0 })
 
 	// The manager goes away; the sink recovers while nobody is running.
@@ -438,6 +481,9 @@ func TestSinkDelivery_CheckpointReplayedAfterRestart(t *testing.T) {
 		_, pending := getRun(t, ns, "run").Annotations[pendingCheckpoint]
 		return recv.gotCheckpoint(seq) && !pending
 	})
+	if got := recv.sequenceOf(contract.NewDeliveryID(string(owedRun.UID), contract.ReasonCheckpoint, seq)); got != cd.Sequence {
+		t.Errorf("replayed checkpoint %s carried sequence %d, want the %d assigned before the restart", seq, got, cd.Sequence)
+	}
 }
 
 // A sink that never answers, against a real apiserver: its breaker opens and

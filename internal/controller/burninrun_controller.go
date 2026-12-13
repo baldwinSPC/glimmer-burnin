@@ -229,6 +229,10 @@ type BurnInRunReconciler struct {
 	// zero value bounds nothing, which is the behaviour before rack limits
 	// existed. See racks.go.
 	Racks RackDefaults
+
+	// sequences is the per-run envelope sequence high-water mark; see
+	// delivery_sequence.go.
+	sequences deliverySequencer
 }
 
 func (r *BurnInRunReconciler) now() time.Time {
@@ -856,6 +860,7 @@ func (r *BurnInRunReconciler) step(ctx context.Context, run *burninv1alpha1.Burn
 	case pass.harvested:
 		// A test finished this pass: persist before moving on, so the delivery
 		// and the recorded result stay adjacent in time.
+		r.owePassCheckpoint(run, p, pass)
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -1200,6 +1205,7 @@ func (r *BurnInRunReconciler) execute(ctx context.Context, run *burninv1alpha1.B
 // persistPass writes whatever the pass produced and schedules the next wake-up.
 func (r *BurnInRunReconciler) persistPass(ctx context.Context, run *burninv1alpha1.BurnInRun, p *plan, pass passResult) (ctrl.Result, error) {
 	if pass.dirty || pass.harvested || pass.checkpointed || len(pass.kill) > 0 || len(pass.reap) > 0 {
+		r.owePassCheckpoint(run, p, pass)
 		if err := r.Status().Update(ctx, run); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -2355,6 +2361,7 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 			return r.persistPass(ctx, run, p, pass)
 		}
 		if pass.harvested || pass.dirty {
+			r.owePassCheckpoint(run, p, pass)
 			if err := r.Status().Update(ctx, run); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -2591,6 +2598,10 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 	run.Status.Phase = phase
 	finished := metav1.NewTime(r.now())
 	run.Status.FinishedAt = &finished
+	// The terminal envelope's sequence: the last this run assigns, so it
+	// orders after every envelope the run sent before it (issue #1161). The
+	// verdict's status write below persists it.
+	r.nextDeliverySequence(run)
 
 	// An execution still open at termination judged nothing. Saying so is the
 	// difference between a status that reads as unfinished forever and one
@@ -2672,6 +2683,7 @@ func (r *BurnInRunReconciler) terminate(ctx context.Context, run *burninv1alpha1
 		return ctrl.Result{}, errors.Join(err, sideErr)
 	}
 	r.setStuck(run, false)
+	r.forgetDeliverySequence(run.UID)
 	if sideErr != nil {
 		// Durably terminal with something still held: the finalizer stays on,
 		// and reconcileTerminal sweeps until both converge.
@@ -2849,6 +2861,7 @@ func (r *BurnInRunReconciler) reconcileDeleted(ctx context.Context, run *burninv
 	}
 	// The exported series are a view of a live object and must not outlive it.
 	r.forgetMetrics(run.Namespace, run.Name)
+	r.forgetDeliverySequence(run.UID)
 
 	controllerutil.RemoveFinalizer(run, burninv1alpha1.FinalizerCordonCleanup)
 	return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, run))
