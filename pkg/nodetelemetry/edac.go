@@ -25,8 +25,8 @@ func (edacCollector) Collect(_ context.Context, env Env, s *Sample) {
 	sortNumeric(mcs)
 	if len(mcs) == 0 {
 		const r = "no EDAC memory controller (no EDAC driver loaded for this platform)"
-		s.Unread("edac.correctedErrors", "", r)
-		s.Unread("edac.uncorrectedErrors", "", r)
+		s.Absent("edac.correctedErrors", "", r)
+		s.Absent("edac.uncorrectedErrors", "", r)
 		return
 	}
 	for _, mc := range mcs {

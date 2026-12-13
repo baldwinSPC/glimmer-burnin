@@ -128,19 +128,19 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	sort.Strings(addrs)
 	sort.Strings(undetermined)
 
-	unreadAll := func(id, reason string) {
+	absentAll := func(id, reason string) {
 		for _, b := range amdRASBlocks {
 			for _, k := range amdRASCounters {
-				s.Unread(amdRASField(b, k.key), id, reason)
+				s.Absent(amdRASField(b, k.key), id, reason)
 			}
 		}
 	}
 	for _, addr := range undetermined {
-		unreadAll(addr, hostinfo.DisplayGPUUndetermined.String())
+		absentAll(addr, hostinfo.DisplayGPUUndetermined.String())
 	}
 	if len(addrs) == 0 {
 		if len(undetermined) == 0 {
-			unreadAll("", "no AMD accelerator on the PCI bus")
+			absentAll("", "no AMD accelerator on the PCI bus")
 		}
 		return
 	}
@@ -151,7 +151,7 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	for _, addr := range addrs {
 		ras := filepath.Join(root, addr, "ras")
 		if st, err := os.Stat(ras); err != nil || !st.IsDir() {
-			unreadAll(addr, why(ras, errOr(err, "not a directory"))+" (no RAS on this part, or RAS disabled)")
+			absentAll(addr, why(ras, errOr(err, "not a directory"))+" (no RAS on this part, or RAS disabled)")
 			continue
 		}
 		for _, b := range amdRASBlocks {
@@ -171,7 +171,7 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 				case !ok:
 					s.Unread(f, addr, p+": "+strings.TrimSpace(firstLine(string(raw))))
 				case !has:
-					s.Unread(f, addr, p+": the kernel prints no "+k.key+" line for this block")
+					s.Absent(f, addr, p+": the kernel prints no "+k.key+" line for this block")
 				default:
 					s.Set(f, addr, float64(v))
 				}
@@ -183,9 +183,9 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	for _, m := range missing {
 		for _, k := range amdRASCounters {
 			if seen[m.block] {
-				s.Unread(amdRASField(m.block, k.key), m.addr, m.reason)
+				s.Absent(amdRASField(m.block, k.key), m.addr, m.reason)
 			} else {
-				s.Unread(amdRASField(m.block, k.key), "", "no amdgpu card exposes ras/"+m.block+"_err_count")
+				s.Absent(amdRASField(m.block, k.key), "", "no amdgpu card exposes ras/"+m.block+"_err_count")
 			}
 		}
 	}

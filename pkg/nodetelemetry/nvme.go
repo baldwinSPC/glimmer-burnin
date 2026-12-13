@@ -40,7 +40,7 @@ func (nvmeCollector) Collect(_ context.Context, env Env, s *Sample) {
 		}
 		switch {
 		case pick == nil:
-			s.Unread("nvme.compositeTempC", id, h.dir+": no composite temperature sensor")
+			s.Absent("nvme.compositeTempC", id, h.dir+": no composite temperature sensor")
 		case pick.err != nil:
 			s.Unread("nvme.compositeTempC", id, why(h.dir, pick.err))
 		default:
@@ -50,7 +50,7 @@ func (nvmeCollector) Collect(_ context.Context, env Env, s *Sample) {
 		if v, err := readInt(p); err == nil {
 			s.Set("nvme.tempAlarm", id, float64(v))
 		} else {
-			s.Unread("nvme.tempAlarm", id, why(p, err))
+			s.unreadErr("nvme.tempAlarm", id, p, err)
 		}
 	}
 	if found {
@@ -60,6 +60,6 @@ func (nvmeCollector) Collect(_ context.Context, env Env, s *Sample) {
 	if ctrls, _ := os.ReadDir(filepath.Join(env.Sysfs(), "class", "nvme")); len(ctrls) > 0 {
 		r = "NVMe controllers present but no nvme hwmon device (kernel built without CONFIG_NVME_HWMON)"
 	}
-	s.Unread("nvme.compositeTempC", "", r)
-	s.Unread("nvme.tempAlarm", "", r)
+	s.Absent("nvme.compositeTempC", "", r)
+	s.Absent("nvme.tempAlarm", "", r)
 }

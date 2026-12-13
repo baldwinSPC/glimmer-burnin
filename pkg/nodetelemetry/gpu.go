@@ -68,7 +68,7 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 				if role == hostinfo.DisplayGPUUndetermined {
 					found = true
 					for _, f := range gpuFields {
-						s.Unread(f, addr, role.String())
+						s.Absent(f, addr, role.String())
 					}
 				}
 				continue
@@ -78,13 +78,13 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 		case "0x10de":
 			found = true
 			for _, f := range gpuFields {
-				s.Unread(f, addr, "NVIDIA: needs an in-process NVML reader, not yet wired into the node sampler")
+				s.Absent(f, addr, "NVIDIA: needs an in-process NVML reader, not yet wired into the node sampler")
 			}
 		}
 	}
 	if !found {
 		for _, f := range gpuFields {
-			s.Unread(f, "", "no AMD or NVIDIA accelerator on the PCI bus")
+			s.Absent(f, "", "no AMD or NVIDIA accelerator on the PCI bus")
 		}
 	}
 }
@@ -101,7 +101,7 @@ func amdgpuHwmon(dev, addr string, s *Sample) {
 	}
 	if dir == "" {
 		for _, f := range gpuFields {
-			s.Unread(f, addr, "no amdgpu hwmon device (driver not bound)")
+			s.Absent(f, addr, "no amdgpu hwmon device (driver not bound)")
 		}
 		return
 	}
@@ -120,7 +120,7 @@ func amdgpuHwmon(dev, addr string, s *Sample) {
 	}
 	for label, f := range gpuTempLabels {
 		if !got[f] {
-			s.Unread(f, addr, dir+": no temperature labelled "+label)
+			s.Absent(f, addr, dir+": no temperature labelled "+label)
 		}
 	}
 	for _, name := range []string{"power1_average", "power1_input"} {

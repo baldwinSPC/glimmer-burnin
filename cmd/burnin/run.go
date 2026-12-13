@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -423,6 +424,9 @@ func runRunWith(args []string, res *resumeRun) error {
 		if err := checkPolicy(resolved, policy); err != nil {
 			return exitWith(exitError, err)
 		}
+		if err := checkScratchWritable(context.Background(), resolved, f.runtime); err != nil {
+			return exitWith(exitError, err)
+		}
 		printPlan(resolved)
 		printPairSchedules(os.Stdout, resolved, splitNodes(f.nodes))
 		return nil
@@ -759,6 +763,35 @@ func firstLineOf(s string) string {
 		line = line[:93] + "..."
 	}
 	return line
+}
+
+// checkScratchWritable is the launch path's scratch-directory check (#1134),
+// made for every test before anything runs, so --dry-run shows a directory the
+// runner cannot write. A real run makes it again in the launch path, after the
+// pull, where the image's USER can always be read.
+func checkScratchWritable(ctx context.Context, p localrun.Plan, runtimeName string) error {
+	var rt localrun.ContainerRuntime
+	if r, err := resolveRuntime(runtimeName); err == nil {
+		rt = r
+	}
+	var refusals []string
+	for _, t := range p.Tests {
+		spec, err := localrun.Translate(p, t)
+		if err != nil {
+			continue // refused, with its own message, when it runs
+		}
+		refusal, warnings := localrun.HostPathWriteCheck(ctx, rt, spec)
+		for _, w := range warnings {
+			warn("%s: %s", t.Name, w)
+		}
+		if refusal != "" {
+			refusals = append(refusals, t.Name+": "+refusal)
+		}
+	}
+	if len(refusals) > 0 {
+		return errors.New(strings.Join(refusals, "\n"))
+	}
+	return nil
 }
 
 // resolveRuntime picks a container runtime.

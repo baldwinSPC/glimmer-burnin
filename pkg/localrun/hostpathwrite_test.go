@@ -108,7 +108,7 @@ func TestUnwritableScratchDirectoryIsRefusedBeforeLaunch(t *testing.T) {
 				t.Errorf("phase = %s, want Error", res.Phase)
 			}
 			for _, want := range []string{dir, "DISK_IO_PATH", tc.wantOwner, tc.wantFrom,
-				"sudo chown " + tc.wantOwner + " " + dir, "supplementalGroups", "was not started"} {
+				"sudo chown " + tc.wantOwner + " " + dir, "supplementalGroups", "no container is started"} {
 				if !strings.Contains(res.Message, want) {
 					t.Errorf("message does not mention %q:\n%s", want, res.Message)
 				}

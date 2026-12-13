@@ -92,8 +92,19 @@ func (id runnerIdentity) String() string {
 	return fmt.Sprintf("%d:%d (%s)", id.uid, *id.gid, id.from)
 }
 
+// HostPathWriteCheck is the check the launch path makes, for a caller that
+// makes it before anything runs (`burnin run --dry-run`). rt may be nil when
+// no runtime could be found; the check then warns. refusal is "" when nothing
+// is refused; each warning is a check that could not be made.
+func HostPathWriteCheck(ctx context.Context, rt ContainerRuntime, spec RunSpec) (refusal string, warnings []string) {
+	return hostPathWriteCheck(ctx, rt, spec)
+}
+
 // identityFor is who spec's container will run as, or why that is not known.
 func identityFor(ctx context.Context, rt ContainerRuntime, spec RunSpec) (runnerIdentity, string) {
+	if rt == nil {
+		return runnerIdentity{}, "no container runtime was found to ask"
+	}
 	insp, ok := rt.(IdentityInspector)
 	if !ok {
 		return runnerIdentity{}, fmt.Sprintf("the %s runtime cannot say which uid the container runs as", rt.Name())
@@ -264,7 +275,7 @@ func writeRefusal(p writablePath, d dirStat, id runnerIdentity) string {
 	if id.gid != nil {
 		owner += ":" + strconv.FormatUint(uint64(*id.gid), 10)
 	}
-	return fmt.Sprintf("%s (%s) is %d:%d %04o; the runner runs as %s and cannot write it, so its container was not started. "+
+	return fmt.Sprintf("%s (%s) is %d:%d %04o; the runner runs as %s and cannot write it, so no container is started for it. "+
 		"Give it to the runner: sudo chown %s %s; or grant a group: sudo chgrp <gid> %s && sudo chmod g+rwx %s, "+
 		"and add <gid> to spec.runner.supplementalGroups",
 		p.host, p.env, d.uid, d.gid, d.perm, id, owner, p.host, p.host, p.host)

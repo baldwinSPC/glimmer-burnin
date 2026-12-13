@@ -107,17 +107,17 @@ func TestIntegratedGPUFollowsTheHostinfoRule(t *testing.T) {
 				}
 			}
 			if tc.wantUnread != "" {
-				wantUnread(t, s, "gpu.powerW[device="+igpu+"]", tc.wantUnread)
-				wantUnread(t, s, "amdras.umcUe[device="+igpu+"]", tc.wantUnread)
+				wantAbsent(t, s, "gpu.powerW[device="+igpu+"]", tc.wantUnread)
+				wantAbsent(t, s, "amdras.umcUe[device="+igpu+"]", tc.wantUnread)
 			}
 			if tc.wantRASNone {
-				wantUnread(t, s, "amdras.umcUe", "no AMD accelerator")
+				wantAbsent(t, s, "amdras.umcUe", "no AMD accelerator")
 				for k := range s.Unreadable {
 					if strings.Contains(k, igpu) {
 						t.Errorf("the integrated GPU beside NVIDIA is counted unreadable: %s", k)
 					}
 				}
-				wantUnread(t, s, "gpu.powerW[device=0000:01:00.0]", "NVML")
+				wantAbsent(t, s, "gpu.powerW[device=0000:01:00.0]", "NVML")
 			}
 
 			power, reason := gpuPowerWindow(t, root)
