@@ -561,6 +561,15 @@ timestamp: a timestamped key would mint a new identity on every attempt and
 defeat deduplication, turning a flaky endpoint into a flood of near-identical
 records.
 
+The `burnin` CLI numbers differently where it has to. It runs a mixed-load
+stage's members together, and two of them can checkpoint inside one window, which
+would give two different checkpoints the same sequence (and so the same
+`deliveryId`). The CLI therefore sends `max(previous + 1, window index)`: the
+sequence of a run's checkpoints is **unique and strictly increasing**, across
+tests, across members and across a `burnin resume` (the last value is kept in the
+run's journal). Gaps are possible; repeats are not. A retry of one checkpoint
+keeps its sequence and its `deliveryId`.
+
 **What a receiver must do:** treat delivery as at-least-once, keep a dedupe
 table keyed on `deliveryId`, and make applying an envelope idempotent. For a
 webhook the key also arrives as the **`Idempotency-Key` HTTP header**, so a

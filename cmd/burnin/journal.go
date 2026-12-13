@@ -79,6 +79,9 @@ type journalState struct {
 	// StageInFlight are a mixed-load stage's members, in flight together.
 	// Additive: a journal without stages never writes it.
 	StageInFlight []localrun.InFlight `json:"stageInFlight,omitempty"`
+	// CheckpointSequence is the last checkpoint sequence emitted, so a resume
+	// numbers its checkpoints above it. Additive.
+	CheckpointSequence int `json:"checkpointSequence,omitempty"`
 	// Finished is set once every test has settled; nothing is resumed past it.
 	Finished bool `json:"finished,omitempty"`
 }
@@ -150,7 +153,21 @@ type fileJournal struct {
 	seq     int
 }
 
-var _ localrun.StageJournal = (*fileJournal)(nil)
+var (
+	_ localrun.StageJournal    = (*fileJournal)(nil)
+	_ localrun.SequenceJournal = (*fileJournal)(nil)
+)
+
+// CheckpointSequenced records the last checkpoint sequence emitted.
+func (j *fileJournal) CheckpointSequenced(seq int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if seq <= j.st.CheckpointSequence {
+		return nil
+	}
+	j.st.CheckpointSequence = seq
+	return j.save()
+}
 
 func (j *fileJournal) sessionDir() string {
 	return filepath.Join(j.dir, sessionsName, sessionDirName(j.session))
@@ -422,10 +439,11 @@ func loadJournal(dir string, now func() time.Time) (*fileJournal, error) {
 // resumeState is the engine's view of what earlier sessions established.
 func (j *fileJournal) resumeState(cause, from string) *localrun.Resume {
 	return &localrun.Resume{
-		StartedAt:  j.st.StartedAt,
-		Settled:    j.st.Settled,
-		InProgress: j.st.InProgress,
-		InFlight:   j.st.InFlight,
+		StartedAt:          j.st.StartedAt,
+		CheckpointSequence: j.st.CheckpointSequence,
+		Settled:            j.st.Settled,
+		InProgress:         j.st.InProgress,
+		InFlight:           j.st.InFlight,
 		// A copy: the engine reads it while this journal appends.
 		StageInFlight: append([]localrun.InFlight(nil), j.st.StageInFlight...),
 		Cause:         cause,

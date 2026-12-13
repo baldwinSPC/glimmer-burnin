@@ -45,6 +45,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -402,6 +403,11 @@ func runWithClock(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now
 
 func runPlan(ctx context.Context, p Plan, rt ContainerRuntime, h Hooks, now Clock, o Options) (Report, error) {
 	rep := Report{Node: p.Node, StartedAt: now()}
+	floor := 0
+	if o.Resume != nil {
+		floor = o.Resume.CheckpointSequence
+	}
+	h = sequenceCheckpoints(h, floor, o.Journal)
 	settled := map[string]TestResult{}
 	if r := o.Resume; r != nil {
 		if !r.StartedAt.IsZero() {
@@ -713,6 +719,9 @@ func checkpointInterval(spec api.BurnInTestSpec) time.Duration {
 // The interval used is the RUN's — the shortest positive one any test asked
 // for — so two tests with different cadences still produce one monotonic
 // sequence for the run, which is what a consumer orders by.
+//
+// This is only the starting value: sequenceCheckpoints lifts it where two
+// checkpoints would otherwise share one.
 func checkpointSequence(p Plan, started, at time.Time) int {
 	interval := runCheckpointInterval(p)
 	if interval <= 0 {
@@ -723,6 +732,55 @@ func checkpointSequence(p Plan, started, at time.Time) int {
 		return 0
 	}
 	return int(elapsed / interval)
+}
+
+// SequenceJournal is a Journal that also keeps the last checkpoint sequence the
+// run emitted, so a resume continues the numbering instead of restarting it.
+type SequenceJournal interface {
+	CheckpointSequenced(seq int) error
+}
+
+// sequenceCheckpoints makes a run's checkpoint sequences unique and strictly
+// increasing, which the time-derived value alone is not: two stage members (or
+// two tests, back to back) that checkpoint inside one interval window derive
+// the same number, and a receiver keyed on it (the DeliveryID is a function of
+// it, and "latest wins" on the key) drops or overwrites one of them.
+//
+// Each sequence is max(previous+1, derived), taken under one mutex that spans
+// the whole run. The derived value still leads when the run is healthy, so
+// sequences stay comparable with the window count; the +1 only bites on a
+// collision. floor is the last sequence an earlier session emitted, so a
+// resume continues from it. The CLI builds an envelope once per checkpoint and
+// retries that envelope, so a retry still carries the same DeliveryID.
+//
+// The operator keeps no counter and numbers by window; this is the bare-metal
+// engine's own rule, needed because it is the one that runs members together.
+func sequenceCheckpoints(h Hooks, floor int, j Journal) Hooks {
+	f := h.OnCheckpoint
+	if f == nil {
+		return h
+	}
+	sj, _ := j.(SequenceJournal)
+	var mu sync.Mutex
+	last := floor
+	out := h
+	out.OnCheckpoint = func(c Checkpoint) {
+		mu.Lock()
+		defer mu.Unlock()
+		if c.Sequence <= last {
+			c.Sequence = last + 1
+		}
+		last = c.Sequence
+		if sj != nil {
+			// Persisted before delivery: a crash between the two skips a
+			// number, which is harmless; the reverse could repeat one.
+			if err := sj.CheckpointSequenced(last); err != nil {
+				h.warning(c.Test, fmt.Sprintf("checkpoint sequence not journalled: %v", err))
+			}
+		}
+		f(c)
+	}
+	return out
 }
 
 // runCheckpointInterval is the shortest positive interval any test declares.
