@@ -140,13 +140,45 @@ func TestMountsUseNamedFields(t *testing.T) {
 }
 
 func fakeCosign(out string, err error, calls *[][]string) *Verifier {
+	return fakeCosignVersion(`{"gitVersion": "v2.6.6"}`, out, err, calls)
+}
+
+// fakeCosignVersion answers `cosign version --json` with version, and records
+// every other call.
+func fakeCosignVersion(version, out string, err error, calls *[][]string) *Verifier {
 	return &Verifier{
 		Key:      "/keys/cosign.pub",
 		LookPath: func(s string) (string, error) { return "/usr/bin/" + s, nil },
 		Exec: func(_ context.Context, bin string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "version" {
+				return []byte(version), nil
+			}
 			*calls = append(*calls, args)
 			return []byte(out), err
 		},
+	}
+}
+
+// This project signs with cosign v2.6.6. cosign v3 reads only its new bundle
+// format unless told otherwise, and so reports a correctly signed image as
+// unsigned; `burnin run --cosign-*` on a host with cosign v3 refused every
+// image. The legacy flag goes to v3 and later, never to v2.
+func TestVerifyReadsCosignV2SignaturesUnderCosignV3(t *testing.T) {
+	for version, want := range map[string]bool{
+		`{"gitVersion": "v3.1.6"}`: true,
+		`{"gitVersion": "v4.0.0"}`: true,
+		`{"gitVersion": "v2.6.6"}`: false,
+		`not json`:                 false,
+	} {
+		var calls [][]string
+		v := fakeCosignVersion(version, goodPayload, nil, &calls)
+		if _, err := v.Verify(context.Background(), "r.example/x@"+digest); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(calls[0], " ")
+		if strings.Contains(got, legacySignatureFlag) != want {
+			t.Errorf("cosign %s: verify args = %q, want legacy flag %v", version, got, want)
+		}
 	}
 }
 

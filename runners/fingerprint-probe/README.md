@@ -155,6 +155,15 @@ VGA adapters (PCI class `0x0300`) are **not** counted. On a node with onboard
 graphics, counting one would report hardware the fleet does not have, and
 `acceleratorCount` is gateable.
 
+An AMD integrated GPU is **not** counted beside NVIDIA GPUs. An amdgpu device
+of display class (`0x0300` or `0x0380`) with no `ras/` directory is the GPU on
+a Ryzen or EPYC package when the PCI bus also lists an NVIDIA GPU, and the
+node's accelerator (an APU such as gfx1151 Strix Halo) when the node
+positively has no NVIDIA hardware (no NVIDIA PCI function, no `nvidia` or
+`nvgpu` module). Where neither is established, `acceleratorCount` is `n/a`.
+host-health applies the same rule (`zz_runnerlib.go`), so its `amd_gpus` and
+this count agree; a set-aside device is named in the log.
+
 An unknown vendor ID keeps its raw hex. The ID is true; "unknown" is not, and
 the hex is what lets someone look the part up.
 

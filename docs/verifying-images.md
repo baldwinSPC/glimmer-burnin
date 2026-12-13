@@ -53,6 +53,26 @@ cosign verify \
 Success prints the certificate subject and the claims. Failure exits non-zero —
 which is what you gate on.
 
+### cosign v3
+
+These images are signed with cosign v2 (v2.6.6), which stores the signature in
+the registry as a `.sig` tag beside the image. cosign v3 looks for its new
+bundle format by default, finds none, and reports `no matching signatures` for
+an image that is correctly signed. With cosign v3, add
+`--new-bundle-format=false` to each command above (cosign v3 accepts it and
+prints a deprecation warning):
+
+```sh
+cosign verify --new-bundle-format=false \
+  --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-runner\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0
+```
+
+cosign v2 needs no flag. `cosign version` prints which you have. `burnin run`
+with `--cosign-identity` or `--cosign-key` reads the version itself and adds the
+flag under cosign v3.
+
 To accept only release tags and never `main`, replace the ref group with
 `tags/v[0-9][^/]*`. Loosening the pattern — a `.*` after `@`, dropping
 `--certificate-oidc-issuer`, or matching any repository or any workflow —
@@ -315,5 +335,7 @@ Do not deploy the image. In order of likelihood:
    pattern may have changed. Inspect what is actually there with
    `cosign verify --certificate-identity-regexp '.*' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' <image>`
    and compare — but do not leave it that loose.
-3. **The image genuinely is not from this repository.** That is the case this
+3. **You are running cosign v3** and left out `--new-bundle-format=false`. See
+   [cosign v3](#cosign-v3).
+4. **The image genuinely is not from this repository.** That is the case this
    document exists for.

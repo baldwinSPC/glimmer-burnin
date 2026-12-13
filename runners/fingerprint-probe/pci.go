@@ -169,6 +169,10 @@ type device struct {
 type scanResult struct {
 	Devices   []device
 	Ambiguous []device
+	// SetAside are AMD display GPUs with no RAS block beside NVIDIA GPUs:
+	// integrated GPUs, not accelerators (amdDisplayGPURoleOn, zz_runnerlib.go).
+	// Evidence only.
+	SetAside []device
 }
 
 func scanPCI(sysfsRoot string) []device { return scan(sysfsRoot).Devices }
@@ -183,7 +187,8 @@ func scan(sysfsRoot string) scanResult {
 		return scanResult{}
 	}
 
-	var out, ambiguous []device
+	nvidiaOnBus, nvidiaAbsent := nvidiaEvidence(sysfsRoot, base, entries)
+	var out, ambiguous, setAside []device
 	for _, e := range entries {
 		dir := filepath.Join(base, e.Name())
 		class := readTrimmed(filepath.Join(dir, "class"))
@@ -193,10 +198,28 @@ func scan(sysfsRoot string) scanResult {
 		accel := isAccelerator(class) || knownAcceleratorDevice(vendorID, deviceID)
 		display := isDisplay(class)
 		render := display && hasRenderNode(dir)
+		apuShape := display && amdDisplayGPUShape(class, driverOf(dir), hasRAS(dir))
 
 		switch {
 		case accel:
 			// An unambiguous accelerator class. No further question.
+		case apuShape:
+			// An AMD display GPU with no RAS block: an integrated GPU beside
+			// the node's accelerators, or an APU that is one. The shared rule
+			// decides, the same one host-health's counters use.
+			switch amdDisplayGPURoleOn(nvidiaOnBus, nvidiaAbsent) {
+			case displayGPUAccelerator:
+			case displayGPUBesideNVIDIA:
+				setAside = append(setAside, device{
+					PCIAddress: e.Name(), VendorID: vendorID, Class: class, DeviceID: deviceID, Driver: driverOf(dir),
+				})
+				continue
+			default:
+				ambiguous = append(ambiguous, device{
+					PCIAddress: e.Name(), VendorID: vendorID, Class: class, DeviceID: deviceID, Driver: driverOf(dir),
+				})
+				continue
+			}
 		case render:
 			// Display class WITH a render node: it computes, so it counts.
 		case display && knownAcceleratorVendor(vendorID):
@@ -232,7 +255,50 @@ func scan(sysfsRoot string) scanResult {
 	// result and a diff between runs means the hardware moved.
 	sort.Slice(out, func(i, j int) bool { return out[i].PCIAddress < out[j].PCIAddress })
 	sort.Slice(ambiguous, func(i, j int) bool { return ambiguous[i].PCIAddress < ambiguous[j].PCIAddress })
-	return scanResult{Devices: out, Ambiguous: ambiguous}
+	sort.Slice(setAside, func(i, j int) bool { return setAside[i].PCIAddress < setAside[j].PCIAddress })
+	return scanResult{Devices: out, Ambiguous: ambiguous, SetAside: setAside}
+}
+
+// hasRAS reports whether an amdgpu device exposes the driver's ras/ directory.
+func hasRAS(deviceDir string) bool {
+	info, err := os.Stat(filepath.Join(deviceDir, "ras"))
+	return err == nil && info.IsDir()
+}
+
+// nvidiaEvidence is the input to amdDisplayGPURoleOn, read from sysfs alone.
+// onBus: an NVIDIA function of class 0x0300 or 0x0302 is on the PCI bus.
+// absent: every PCI function's vendor file was read and none is NVIDIA's, and
+// /sys/module was listed with neither nvidia nor nvgpu loaded (an NVIDIA GPU
+// that is not a PCI function, as on Tegra, still loads its driver). "None seen"
+// is not "none there", so anything unread leaves absent false.
+func nvidiaEvidence(sysfsRoot, base string, entries []os.DirEntry) (onBus, absent bool) {
+	absent = len(entries) > 0
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		vendor := strings.ToLower(readTrimmed(filepath.Join(dir, "vendor")))
+		if vendor == "" {
+			absent = false
+			continue
+		}
+		if vendor != "0x10de" {
+			continue
+		}
+		absent = false
+		class := strings.ToLower(readTrimmed(filepath.Join(dir, "class")))
+		if strings.HasPrefix(class, "0x0300") || strings.HasPrefix(class, "0x0302") {
+			onBus = true
+		}
+	}
+	modules, err := os.ReadDir(filepath.Join(sysfsRoot, "module"))
+	if err != nil || len(modules) == 0 {
+		return onBus, false
+	}
+	for _, m := range modules {
+		if m.Name() == "nvidia" || m.Name() == "nvgpu" {
+			return onBus, false
+		}
+	}
+	return onBus, absent
 }
 
 // knownAcceleratorVendor reports whether this project has a NAME for the vendor.

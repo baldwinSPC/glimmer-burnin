@@ -133,16 +133,18 @@ func probeAMD(sysfsRoot string) amdSample {
 		// block, so counting it would hand the node a "no RAS on this hardware"
 		// declaration, and on a host whose real accelerators are another
 		// vendor's that declaration was the entire verdict (#600). The test is
-		// the PCI class (0x0300, VGA-compatible display) together with having no
-		// RAS block, which is what keeps an Instinct part (class 0x0302/0x0380,
-		// with RAS) in. It is conservative the other way: a discrete display-class
-		// card without RAS is also set aside, which OMITS the counter rather than
-		// declaring it, so the node fails closed instead of passing on nothing.
+		// the stamped amdDisplayGPUShape (zz_runnerlib.go), the rule
+		// fingerprint-probe counts accelerators by: a display-class function
+		// (0x0300 or 0x0380) with no RAS block, which keeps an Instinct part
+		// (class 0x1200, or display class with RAS) in. It is conservative the
+		// other way: a discrete display-class card without RAS is also set
+		// aside, which OMITS the counter rather than declaring it, so the node
+		// fails closed instead of passing on nothing.
 		//
 		// On a node positively established to have no NVIDIA hardware the same
 		// device is the accelerator (an APU such as gfx1151), and promoteAPUs
 		// counts it back in, which is how it reaches the `n/a` below.
-		if err != nil && isDisplayClass(device) {
+		if err != nil && amdDisplayGPUShape(readClass(device), amdDriver, false) {
 			s.integrated++
 			s.displayNoRAS++
 			continue
@@ -238,11 +240,11 @@ func readBadPages(path string) (counts badPageCounts, found, ok bool) {
 	return counts, true, true
 }
 
-// isDisplayClass reports whether a PCI device is class 0x0300, a
-// VGA-compatible display controller. An unreadable class is not one.
-func isDisplayClass(deviceDir string) bool {
-	class, ok := readSysfsString(filepath.Join(deviceDir, "class"))
-	return ok && strings.HasPrefix(strings.ToLower(class), pciClassVGA)
+// readClass is a PCI device's class file, or "" when it cannot be read; an
+// unreadable class is not a display class.
+func readClass(deviceDir string) string {
+	class, _ := readSysfsString(filepath.Join(deviceDir, "class"))
+	return class
 }
 
 // readRASCounts parses one block's counter file.

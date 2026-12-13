@@ -147,6 +147,10 @@ ACCELERATOR VISIBILITY
   (device_fold.h's budget check) never fires here, because "all" genuinely IS
   the allocation on bare metal.
 
+  host-health requests no device, and on a host whose PCI bus lists an NVIDIA
+  GPU it gets the same NVIDIA flag anyway: it reads every GPU through NVML, as
+  it does in a cluster, where its image's NVIDIA_VISIBLE_DEVICES=all does it.
+
   For the same reason, a runner that reaches fewer devices than the PCI bus
   lists for its vendor (or none, and skips) is a FAIL with the reason
   ExpectedHardwareAbsent: a device the bus lists and the runtime cannot reach

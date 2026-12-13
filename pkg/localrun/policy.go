@@ -358,7 +358,15 @@ func (v *Verifier) Verify(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("image verification is required but %s was not found on PATH: %w; install it or drop the verification flags", bin, err)
 	}
 
+	run := v.Exec
+	if run == nil {
+		run = runCosign
+	}
+
 	args := []string{"verify", "--output", "json"}
+	if cosignMajor(ctx, run, path) >= 3 {
+		args = append(args, legacySignatureFlag)
+	}
 	if v.Key != "" {
 		args = append(args, "--key", v.Key)
 	} else {
@@ -371,10 +379,6 @@ func (v *Verifier) Verify(ctx context.Context, ref string) (string, error) {
 	}
 	args = append(args, ref)
 
-	run := v.Exec
-	if run == nil {
-		run = runCosign
-	}
 	out, err := run(ctx, path, args...)
 	if err != nil {
 		return "", fmt.Errorf("image %s failed signature verification: %w", ref, err)
@@ -384,6 +388,35 @@ func (v *Verifier) Verify(ctx context.Context, ref string) (string, error) {
 		return "", fmt.Errorf("image %s: %w", ref, err)
 	}
 	return repository(ref) + "@" + digest, nil
+}
+
+// legacySignatureFlag makes cosign v3 read the signature format cosign v2
+// writes. This project signs with cosign v2.6.6, which stores the signature as
+// a .sig tag beside the image; cosign v3 looks for a new-format bundle by
+// default and, finding none, reports no matching signature for an image that
+// is correctly signed. cosign v3 accepts the flag (deprecated, hidden); v2
+// predates it in some releases, so it is passed to v3 and later only.
+const legacySignatureFlag = "--new-bundle-format=false"
+
+// cosignMajor is the major version of the cosign at bin, or 0 when it cannot be
+// read. 0 sends no legacy flag, which is cosign v2's behaviour; a v3 whose
+// version could not be read then fails verification, which refuses the run.
+func cosignMajor(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error), bin string) int {
+	out, err := run(ctx, bin, "version", "--json")
+	if err != nil {
+		return 0
+	}
+	var info struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if json.Unmarshal(out, &info) != nil {
+		return 0
+	}
+	var major int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(info.GitVersion, "v"), "%d", &major); err != nil {
+		return 0
+	}
+	return major
 }
 
 func runCosign(ctx context.Context, bin string, args ...string) ([]byte, error) {
