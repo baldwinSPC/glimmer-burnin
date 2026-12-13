@@ -139,16 +139,30 @@ func TestOutbox_ASlowSinkDoesNotStallReconcile(t *testing.T) {
 			break
 		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
+	// The terminal delivery clearing its marker does not mean the Running
+	// delivery has landed: the outbox runs several workers, so the two can
+	// settle in either order. Wait for both, with a ceiling far above any
+	// scheduling delay, instead of sampling once.
+	countPhases := func() (int, []contract.Reason) {
+		mu.Lock()
+		defer mu.Unlock()
+		var n int
+		for _, r := range got {
+			if r == contract.ReasonPhaseChanged {
+				n++
+			}
+		}
+		return n, append([]contract.Reason(nil), got...)
+	}
 	var phases int
-	for _, r := range got {
-		if r == contract.ReasonPhaseChanged {
-			phases++
+	var seen []contract.Reason
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if phases, seen = countPhases(); phases >= 2 {
+			break
 		}
 	}
 	if phases != 2 {
-		t.Errorf("phase deliveries = %d (%v), want Running and Passed", phases, got)
+		t.Errorf("phase deliveries = %d (%v), want Running and Passed", phases, seen)
 	}
 }
 
