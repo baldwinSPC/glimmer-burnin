@@ -64,14 +64,14 @@ func withNVLinkDriver(t *testing.T, c *caseDirs) {
 	buildCxx(t, compiler(t), nil, filepath.Join(c.dir, "lib", "libnvidia-ml.so.1"), "-shared", "-fPIC", src)
 }
 
-// fatalXidAfter appends fatalXidLine to the case's kernel log d into the run:
-// a fatal fault on the device under test, which the runner's kernel-log watch
-// (opened at the end of the log) must see and fail on.
-func fatalXidAfter(d time.Duration) func(*caseDirs, *os.Process) {
-	return func(c *caseDirs, _ *os.Process) {
-		time.Sleep(d)
+// fatalXidAfterCopy appends fatalXidLine to the case's kernel log once the
+// runner has issued its first copy: a fatal fault on the device under test,
+// which the runner's kernel-log watch (opened at the end of the log, before any
+// copy) must see and fail on.
+func fatalXidAfterCopy() func(*caseDirs, *os.Process) {
+	return afterCopies(1, 30*time.Second, func(c *caseDirs) {
 		appendLine(filepath.Join(c.dir, "kmsg"), "3,1,1000,-;"+fatalXidLine)
-	}
+	})
 }
 
 func init() {
@@ -155,7 +155,7 @@ func init() {
 				id: caseFaultMidWindow, name: "a fatal Xid on a device under test",
 				env:    with(nil),
 				setup:  withNVLinkDriver,
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, marker: `^P2P_LINK_SOAK_FAIL: .*fatal kernel event`,
 			},
 			{
@@ -164,7 +164,7 @@ func init() {
 				id: caseFaultMidWindow, name: "NVLink error counters rise during the window",
 				env:      with(map[string]string{"FAKE_NVLINK_ERROR_STEP": "3"}),
 				setup:    withNVLinkDriver,
-				during:   fatalXidAfter(time.Second),
+				during:   fatalXidAfterCopy(),
 				want:     []runner.Verdict{runner.VerdictFail},
 				positive: linkErrors,
 			},
@@ -172,7 +172,7 @@ func init() {
 				id: caseCounterUnreadable, name: "the NVLink state answers with an error",
 				env:    with(map[string]string{"FAKE_NVLINK": "unknown"}),
 				setup:  withNVLinkDriver,
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, absent: linkErrors,
 			},
 			{
@@ -181,21 +181,21 @@ func init() {
 				id: caseCounterUnreadable, name: "one of two devices' NVLink counters answers with an error",
 				env:    with(map[string]string{"FAKE_NVLINK": "unknown", "FAKE_NVML_BAD_BUS": busB}),
 				setup:  withNVLinkDriver,
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, absent: linkErrors,
 			},
 			{
 				id: caseTelemetryMissing, name: "no libnvidia-ml on the node",
 				noNVML: true,
 				env:    map[string]string{"LD_LIBRARY_PATH": "{lib}", "DYLD_LIBRARY_PATH": "{lib}"},
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, absent: linkErrors,
 			},
 			{
 				id: caseTelemetryMissing, name: "the driver refuses nvmlInit",
 				env:    with(map[string]string{"FAKE_NVML_INIT": "driver-not-loaded"}),
 				setup:  withNVLinkDriver,
-				during: fatalXidAfter(time.Second),
+				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, absent: linkErrors,
 			},
 		},
