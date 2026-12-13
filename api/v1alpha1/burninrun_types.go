@@ -1372,6 +1372,21 @@ type BurnInRunStatus struct {
 	// +optional
 	PendingDeliveries []PendingDelivery `json:"pendingDeliveries,omitempty"`
 
+	// DeliverySequence is the highest envelope sequence this run has assigned.
+	// Every envelope carries a per-run sequence, assigned once when the delivery
+	// becomes owed and never reused, so a receiver can order envelopes the
+	// outbox's parallel workers delivered out of order. The terminal envelope's
+	// sequence is the last one assigned, so it is this value once the run is
+	// terminal. Absent on a run that has assigned none.
+	// +optional
+	DeliverySequence int64 `json:"deliverySequence,omitempty"`
+
+	// CheckpointDelivery is the envelope sequence assigned to the run's latest
+	// checkpoint, so a retry or a replay after an operator restart carries the
+	// same one. Absent until the run's first checkpoint.
+	// +optional
+	CheckpointDelivery *CheckpointDelivery `json:"checkpointDelivery,omitempty"`
+
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Conditions are keyed by type, which the controller already guarantees
 	// (it only ever sets them through meta.SetStatusCondition).
@@ -1396,6 +1411,20 @@ type PendingDelivery struct {
 	Key string `json:"key"`
 	// Since is when it became owed; the delivery max age counts from it.
 	Since metav1.Time `json:"since"`
+	// Sequence is the envelope sequence assigned when it became owed, so a
+	// replay carries the same one. Absent on an entry an older operator wrote.
+	// +optional
+	Sequence int64 `json:"sequence,omitempty"`
+}
+
+// CheckpointDelivery pairs a checkpoint with the envelope sequence it was
+// assigned.
+type CheckpointDelivery struct {
+	// Checkpoint is the checkpoint's own number, the envelope's
+	// checkpointSequence.
+	Checkpoint int64 `json:"checkpoint"`
+	// Sequence is the envelope sequence assigned to it.
+	Sequence int64 `json:"sequence"`
 }
 
 // SettledTest is one planned test's line in BurnInRunStatus.Settled.

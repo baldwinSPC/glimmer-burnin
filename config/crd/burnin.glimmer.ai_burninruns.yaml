@@ -729,6 +729,26 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              checkpointDelivery:
+                description: |-
+                  CheckpointDelivery is the envelope sequence assigned to the run's latest
+                  checkpoint, so a retry or a replay after an operator restart carries the
+                  same one. Absent until the run's first checkpoint.
+                properties:
+                  checkpoint:
+                    description: |-
+                      Checkpoint is the checkpoint's own number, the envelope's
+                      checkpointSequence.
+                    format: int64
+                    type: integer
+                  sequence:
+                    description: Sequence is the envelope sequence assigned to it.
+                    format: int64
+                    type: integer
+                required:
+                - checkpoint
+                - sequence
+                type: object
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees
@@ -804,6 +824,16 @@ spec:
                 items:
                   type: string
                 type: array
+              deliverySequence:
+                description: |-
+                  DeliverySequence is the highest envelope sequence this run has assigned.
+                  Every envelope carries a per-run sequence, assigned once when the delivery
+                  becomes owed and never reused, so a receiver can order envelopes the
+                  outbox's parallel workers delivered out of order. The terminal envelope's
+                  sequence is the last one assigned, so it is this value once the run is
+                  terminal. Absent on a run that has assigned none.
+                format: int64
+                type: integer
               drainStartedAt:
                 additionalProperties:
                   format: date-time
@@ -1200,6 +1230,12 @@ spec:
                     reason:
                       description: Reason is the envelope's reason.
                       type: string
+                    sequence:
+                      description: |-
+                        Sequence is the envelope sequence assigned when it became owed, so a
+                        replay carries the same one. Absent on an entry an older operator wrote.
+                      format: int64
+                      type: integer
                     since:
                       description: Since is when it became owed; the delivery max
                         age counts from it.
@@ -3075,6 +3111,26 @@ spec:
                     format: int32
                     type: integer
                 type: object
+              checkpointDelivery:
+                description: |-
+                  CheckpointDelivery is the envelope sequence assigned to the run's latest
+                  checkpoint, so a retry or a replay after an operator restart carries the
+                  same one. Absent until the run's first checkpoint.
+                properties:
+                  checkpoint:
+                    description: |-
+                      Checkpoint is the checkpoint's own number, the envelope's
+                      checkpointSequence.
+                    format: int64
+                    type: integer
+                  sequence:
+                    description: Sequence is the envelope sequence assigned to it.
+                    format: int64
+                    type: integer
+                required:
+                - checkpoint
+                - sequence
+                type: object
               conditions:
                 description: |-
                   Conditions are keyed by type, which the controller already guarantees
@@ -3150,6 +3206,16 @@ spec:
                 items:
                   type: string
                 type: array
+              deliverySequence:
+                description: |-
+                  DeliverySequence is the highest envelope sequence this run has assigned.
+                  Every envelope carries a per-run sequence, assigned once when the delivery
+                  becomes owed and never reused, so a receiver can order envelopes the
+                  outbox's parallel workers delivered out of order. The terminal envelope's
+                  sequence is the last one assigned, so it is this value once the run is
+                  terminal. Absent on a run that has assigned none.
+                format: int64
+                type: integer
               drainStartedAt:
                 additionalProperties:
                   format: date-time
@@ -3546,6 +3612,12 @@ spec:
                     reason:
                       description: Reason is the envelope's reason.
                       type: string
+                    sequence:
+                      description: |-
+                        Sequence is the envelope sequence assigned when it became owed, so a
+                        replay carries the same one. Absent on an entry an older operator wrote.
+                      format: int64
+                      type: integer
                     since:
                       description: Since is when it became owed; the delivery max
                         age counts from it.

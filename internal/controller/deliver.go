@@ -66,7 +66,10 @@ func (r *BurnInRunReconciler) deliverTerminal(
 	if run.Status.FinishedAt != nil {
 		since = run.Status.FinishedAt.Time
 	}
-	out := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), true, since)
+	// The terminal phase change is the last delivery a run owes, so its
+	// sequence is the last one the run assigned (terminate assigns it).
+	out := r.deliver(ctx, run, sinks, contract.ReasonPhaseChanged, sink.PhaseKey(phase), true, since,
+		run.Status.DeliverySequence)
 	if out.ok || !out.final() {
 		return out.ok
 	}
@@ -131,11 +134,25 @@ func (r *BurnInRunReconciler) deliverCheckpoint(
 	sinks []string,
 	sequence int,
 ) bool {
-	if r.Outbox == nil || len(sinks) == 0 {
-		return r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence), false, time.Time{}).ok
+	if len(sinks) == 0 {
+		return true
+	}
+	seq, assigned := r.checkpointDeliverySequence(run, sequence)
+	if assigned {
+		// Every call site has already written this pass's status, so a new
+		// assignment needs its own write: written BEFORE the envelope is
+		// submitted, so a replay after a restart carries the same sequence.
+		// A failed write is not fatal; the in-memory high-water mark still
+		// keeps the next assignment above it.
+		if err := r.Status().Update(ctx, run); err != nil {
+			log.FromContext(ctx).V(1).Info("could not record the checkpoint's delivery sequence", "error", err.Error())
+		}
+	}
+	if r.Outbox == nil {
+		return r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence), false, time.Time{}, seq).ok
 	}
 	out := r.deliver(ctx, run, sinks, contract.ReasonCheckpoint, sink.CheckpointKey(sequence),
-		true, checkpointOwedSince(run, sequence))
+		true, checkpointOwedSince(run, sequence), seq)
 
 	want, mark := strconv.Itoa(sequence), true
 	if out.ok || out.final() {
@@ -246,7 +263,9 @@ func (o deliveryOutcome) final() bool { return !o.ok && !o.retryable }
 // is what the outbox knows so far: a pending delivery is "not ok, retryable".
 // tracked asks the outbox to keep the outcome for a later call to read back;
 // the terminal envelope and checkpoints need that. since is when the delivery
-// became owed (zero: now), for the outbox's MaxAge. With no Outbox (unit
+// became owed (zero: now), for the outbox's MaxAge. seq is the envelope's
+// per-run sequence, assigned when the delivery became owed and stored with
+// the record of it (see delivery_sequence.go); zero sends none. With no Outbox (unit
 // tests, and any caller that has not wired one) delivery happens inline, as
 // it always did.
 func (r *BurnInRunReconciler) deliver(
@@ -257,6 +276,7 @@ func (r *BurnInRunReconciler) deliver(
 	eventKey string,
 	tracked bool,
 	since time.Time,
+	seq int64,
 ) deliveryOutcome {
 	if len(sinks) == 0 {
 		return deliveryOutcome{ok: true}
@@ -268,6 +288,7 @@ func (r *BurnInRunReconciler) deliver(
 	pinned := pinnedPlanFor(ctx, run)
 	env := sink.EnvelopeFor(r.withRecordedDetail(ctx, run), run.Spec.ProfileRef, reason, eventKey, r.now(), r.Cluster,
 		baselineFrom(run, pinned), progressFrom(run, pinned))
+	env.Sequence = seq
 
 	if r.Outbox != nil {
 		out := deliveryOutcome{ok: true}

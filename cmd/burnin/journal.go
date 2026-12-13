@@ -79,6 +79,9 @@ type journalState struct {
 	// StageInFlight are a mixed-load stage's members, in flight together.
 	// Additive: a journal without stages never writes it.
 	StageInFlight []localrun.InFlight `json:"stageInFlight,omitempty"`
+	// CheckpointSequence is the last checkpoint sequence emitted, so a resume
+	// numbers its checkpoints above it. Additive.
+	CheckpointSequence int `json:"checkpointSequence,omitempty"`
 	// Finished is set once every test has settled; nothing is resumed past it.
 	Finished bool `json:"finished,omitempty"`
 }
@@ -94,6 +97,10 @@ type sessionEntry struct {
 	// "stopped: <why>". Empty on a session that ended without a word — the
 	// host went down, or the process was killed.
 	End string `json:"end,omitempty"`
+	// Unit is the systemd unit a detached session runs in.
+	Unit string `json:"unit,omitempty"`
+	// UserUnit says Unit is in the user's systemd manager, not the system's.
+	UserUnit bool `json:"userUnit,omitempty"`
 }
 
 // hostFacts is what "the same machine" means to a resume.
@@ -150,7 +157,21 @@ type fileJournal struct {
 	seq     int
 }
 
-var _ localrun.StageJournal = (*fileJournal)(nil)
+var (
+	_ localrun.StageJournal    = (*fileJournal)(nil)
+	_ localrun.SequenceJournal = (*fileJournal)(nil)
+)
+
+// CheckpointSequenced records the last checkpoint sequence emitted.
+func (j *fileJournal) CheckpointSequenced(seq int) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if seq <= j.st.CheckpointSequence {
+		return nil
+	}
+	j.st.CheckpointSequence = seq
+	return j.save()
+}
 
 func (j *fileJournal) sessionDir() string {
 	return filepath.Join(j.dir, sessionsName, sessionDirName(j.session))
@@ -339,7 +360,10 @@ func (j *fileJournal) startSession(host hostFacts, note *resumeNote) error {
 	started := j.now().UTC()
 	j.session = len(j.st.Sessions) + 1
 	j.seq = 0
-	entry := sessionEntry{N: j.session, PID: os.Getpid(), BootID: bootID(), StartedAt: started}
+	entry := sessionEntry{N: j.session, PID: os.Getpid(), BootID: bootID(), StartedAt: started,
+		Unit: detachedUnit()}
+	// launchUnit puts every non-root run in the user's own manager.
+	entry.UserUnit = entry.Unit != "" && os.Geteuid() != 0
 	rec := sessionRecord{N: entry.N, PID: entry.PID, BootID: entry.BootID, StartedAt: started, Host: host, Resumed: note}
 
 	sdir := j.sessionDir()
@@ -422,10 +446,11 @@ func loadJournal(dir string, now func() time.Time) (*fileJournal, error) {
 // resumeState is the engine's view of what earlier sessions established.
 func (j *fileJournal) resumeState(cause, from string) *localrun.Resume {
 	return &localrun.Resume{
-		StartedAt:  j.st.StartedAt,
-		Settled:    j.st.Settled,
-		InProgress: j.st.InProgress,
-		InFlight:   j.st.InFlight,
+		StartedAt:          j.st.StartedAt,
+		CheckpointSequence: j.st.CheckpointSequence,
+		Settled:            j.st.Settled,
+		InProgress:         j.st.InProgress,
+		InFlight:           j.st.InFlight,
 		// A copy: the engine reads it while this journal appends.
 		StageInFlight: append([]localrun.InFlight(nil), j.st.StageInFlight...),
 		Cause:         cause,
@@ -440,6 +465,21 @@ func (j *fileJournal) interruptionCause(rebooted bool) string {
 		return localrun.HostInterruptedCause + ": the run's first session never started"
 	}
 	last := j.st.Sessions[len(j.st.Sessions)-1]
+	what := j.inFlightWhat()
+	switch {
+	case strings.HasPrefix(last.End, "stopped"):
+		return fmt.Sprintf("%s: session %d was %s during %s", localrun.HostInterruptedCause, last.N, last.End, what)
+	case rebooted:
+		return fmt.Sprintf("%s: the host rebooted during %s (session %d's boot id is gone)", localrun.HostInterruptedCause, what, last.N)
+	default:
+		return fmt.Sprintf("%s: session %d (pid %d) ended without a word during %s — killed, crashed, or lost with its terminal",
+			localrun.HostInterruptedCause, last.N, last.PID, what)
+	}
+}
+
+// inFlightWhat names what the journal says was running when it was last
+// written: an attempt, a segment, a mixed-load stage, or "the attempt".
+func (j *fileJournal) inFlightWhat() string {
 	what := "the attempt"
 	if f := j.st.InFlight; f != nil {
 		what = fmt.Sprintf("attempt %d of %s", f.Attempt, f.Test)
@@ -453,15 +493,7 @@ func (j *fileJournal) interruptionCause(rebooted bool) string {
 		}
 		what = "the mixed-load stage running " + strings.Join(names, ", ")
 	}
-	switch {
-	case strings.HasPrefix(last.End, "stopped"):
-		return fmt.Sprintf("%s: session %d was %s during %s", localrun.HostInterruptedCause, last.N, last.End, what)
-	case rebooted:
-		return fmt.Sprintf("%s: the host rebooted during %s (session %d's boot id is gone)", localrun.HostInterruptedCause, what, last.N)
-	default:
-		return fmt.Sprintf("%s: session %d (pid %d) ended without a word during %s — killed, crashed, or lost with its terminal",
-			localrun.HostInterruptedCause, last.N, last.PID, what)
-	}
+	return what
 }
 
 // bootID is the kernel's id for this boot, or "" where there is none to read.

@@ -384,15 +384,50 @@ of the terminal altogether:
 burnin run --detach -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
 ```
 
-starts the run in a session of its own (stdin from `/dev/null`, output to
-`/var/lib/burnin/soak1.log`, or `--log FILE`) and returns once it has opened its
-journal. Under systemd instead:
+starts the run in the background (stdin from `/dev/null`, output to
+`/var/lib/burnin/soak1.log`, or `--log FILE`), returns once it has opened its
+journal, and prints how to follow, inspect and stop it.
+
+**Where systemd is PID 1, a detached run is a systemd unit of its own.** A
+login, an SSH session and a tmux pane each live in a systemd *scope*, and when
+the scope is stopped (the pane closes, the session logs out) systemd SIGKILLs
+every process in its cgroup. `setsid` does not leave the cgroup, so a run
+detached that way dies with the session that started it. `--detach` therefore
+starts the run with `systemd-run` as `burnin-<run-uid>.service`:
+
+| Started as | Unit | Survives |
+|---|---|---|
+| root (`sudo burnin run --detach ...`) | a transient system unit, `--collect`ed when it ends | logout, a closed tmux pane, a dropped SSH session |
+| another user | a transient unit in that user's manager (`systemd-run --user`) | the same, **only while the user manager runs**: systemd stops it at the user's last logout unless linger is on (`loginctl enable-linger USER`); `--detach` warns when it is off |
 
 ```sh
-systemd-run --unit burnin-soak --collect --same-dir \
-  burnin run -f suite.yaml --results-dir /var/lib/burnin/soak1 --max-interruptions 3
-journalctl -fu burnin-soak
+systemctl status burnin-<run-uid>.service   # systemctl --user ... for a user unit
+systemctl stop burnin-<run-uid>.service     # what `kill PID` does: burnin stops its container; resumable
 ```
+
+The unit's `KillMode=mixed` sends the stop's SIGTERM to burnin alone, which
+stops its container and records the stop in the journal. The unit gets
+systemd's environment plus `PATH`, `HOME`, `BURNIN_LABEL_DOMAIN`,
+`DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `CONTAINER_HOST` from the
+caller, and nothing else: a unit's environment is readable by every user.
+
+**Without systemd** `--detach` uses `setsid`: the run is free of the terminal
+and its signals, and of nothing else. Whatever kills the starting session's
+processes by group or cgroup kills the run; use the init system's own service
+manager for a run that must outlive that.
+
+**`burnin status DIR` says whether a run is running, stopped, finished or
+dead.** A session is *dead* when the journal still has it open but no process
+holds the lock every session keeps on its results directory. The kernel drops
+that lock however a session ends (SIGKILL, a crash, a reboot), so a reused pid
+cannot pass for the session. The exited-container sweep uses the same check:
+
+```text
+burnin: died: session 1 (pid 4242) died after 2026-12-12T09:14:03Z without finishing during segment 1 of soak (no process holds the directory's lock any more); run `burnin resume /var/lib/burnin/soak1`
+```
+
+It exits 0 for running or finished and 1 for stopped or dead. `burnin resume`
+says the same about the session it continues before it starts.
 
 **After a reboot, a crash or a stop, `burnin resume DIR` continues the run** —
 same run id, same suite and flags, from the directory the run was started in:

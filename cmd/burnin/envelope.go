@@ -110,7 +110,7 @@ func (i *RunIdentity) Checkpoint(c localrun.Checkpoint, kind string, scope api.T
 		Version:       contract.Version,
 		SchemaVersion: contract.SchemaVersion,
 		// The sequence is what makes this stable across a retry — see
-		// localrun.checkpointSequence. A key that moved per attempt would mint
+		// localrun.sequenceCheckpoints. A key that moved per attempt would mint
 		// a new identity each time and defeat the receiver's dedupe.
 		DeliveryID:         contract.NewDeliveryID(i.run.UID, contract.ReasonCheckpoint, strconv.Itoa(c.Sequence)),
 		Reason:             contract.ReasonCheckpoint,

@@ -68,6 +68,14 @@ var cliDoesNotDeliver = map[string][]string{
 		// per-run history; the full metrics are on every checkpoint, so a local
 		// consumer diffs for itself. Delta is additive and optional.
 		"Delta",
+		// Sequence orders the operator's envelopes, which its outbox delivers
+		// in parallel and out of order. The CLI sends synchronously, each
+		// envelope after the previous Send returned, and its checkpoints carry
+		// checkpointSequence. It also has nowhere durable to keep a counter: a
+		// resumed session is a new process under the same run UID, and a
+		// sequence it restarted from 1 would collide with the first session's
+		// — worse than none, which a receiver reads as "not ordered".
+		"Sequence",
 	},
 	"TestResult": {
 		// The artifact channel rides in a run-owned ConfigMap.
@@ -99,6 +107,14 @@ func TestTheTwoAssemblersAgreeAboutEveryContractField(t *testing.T) {
 	}
 	opEnvs = append(opEnvs, sink.EnvelopeFor(opRun, "acceptance", contract.ReasonCheckpoint,
 		sink.CheckpointKey(4), time.Now(), cluster, false, nil))
+
+	// Sequence is not EnvelopeFor's to fill: the controller's deliver sets
+	// it from the sequence persisted with the record of what the run owes
+	// (internal/controller/delivery_sequence.go), and its tests pin that
+	// every operator envelope carries one. Set it here the same way.
+	for i, e := range opEnvs {
+		e.Sequence = int64(i + 1)
+	}
 
 	opEnvelope := map[string]bool{}
 	opResult := map[string]bool{}
@@ -316,9 +332,10 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// 7 for PairMatrix, a schedule over many machines that one local run cannot
 	// be (#682); 8 for Stages, whose overlap only the operator's concurrent
 	// launch could produce (#760); 7 again once `burnin run` ran a stage's
-	// members concurrently too (#966). Lower this in the same commit as each
-	// entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 7 {
+	// members concurrently too (#966); 8 for Sequence, the operator's per-run
+	// envelope order, which a resumed local session has nowhere durable to
+	// count from (#1161). Lower this in the same commit as each entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)
