@@ -824,7 +824,11 @@ static int runMain() {
 		std::printf("load_threads=%d\n", d0.loadThreads);
 		std::printf("load_iters_per_launch=%d\n", d0.loadItersPerLaunch);
 		std::printf("warmup_s=%ld\n", d0.warmupSeconds);
-		if (d0.ratedKnown) {
+		// The clock and throughput figures exist only once a post-warmup
+		// sample was taken: a run that faulted, hung up on its sysfs or was
+		// refused before the window prints no zero in their place.
+		const bool sampled = d0.ratedKnown && d0.samplesTaken > 0;
+		if (sampled) {
 			std::printf("sm_clock_mhz=%.0f\n", d0.smClockMHz);
 			std::printf("max_sm_clock_pct=%.2f\n", d0.maxSmClockPct);
 		}
@@ -840,7 +844,7 @@ static int runMain() {
 			std::printf("compute_unit_count=%d\n", d0.computeUnits);
 			std::printf("hip_count_unit=%s\n", d0.hipCountIsWgp ? "wgp" : "cu");
 		}
-		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
+		if (sampled) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
 		std::printf("throttle_classification=%s\n", burnin::devices::sanitizeValue(d0.throttleClassification).c_str());
 		std::printf("idle_clock_lock_suspected=%s\n", burnin::devices::sanitizeValue(d0.idleClockLock).c_str());
 		if (d0.apu) {
