@@ -31,13 +31,27 @@ const block = 64 * 1024
 
 func TestSoakRunsCompletePassesUntilTheDeadline(t *testing.T) {
 	buffered(t)
+	// A fake clock that ticks 1ms per read, so every pass takes measurable
+	// time, and that jumps past the deadline once the third pass has been
+	// written. The pass count is then fixed by the code, not by the machine.
+	epoch := time.Unix(1_000_000, 0)
+	var elapsed time.Duration
+	original := soakNow
+	soakNow = func() time.Time { elapsed += time.Millisecond; return epoch.Add(elapsed) }
+	t.Cleanup(func() { soakNow = original })
+	deadline := epoch.Add(time.Hour)
+
 	path := filepath.Join(t.TempDir(), soakFileName)
-	r := soak(path, 4*block, block, time.Now().Add(200*time.Millisecond), nil)
+	r := soak(path, 4*block, block, deadline, func(pass int) {
+		if pass == 3 {
+			elapsed = 2 * time.Hour
+		}
+	})
 	if r.err != nil || !r.created {
 		t.Fatalf("err=%v created=%v", r.err, r.created)
 	}
-	if r.passes < 2 {
-		t.Errorf("passes = %d in 200ms of 256 KiB passes, want several", r.passes)
+	if r.passes != 2 {
+		t.Errorf("passes = %d, want 2: pass 3 is cut by the deadline before its read-back completes and is not counted", r.passes)
 	}
 	if r.verifyErrors != 0 || r.ioErrors != 0 {
 		t.Errorf("verifyErrors=%d ioErrors=%d on a healthy file", r.verifyErrors, r.ioErrors)
