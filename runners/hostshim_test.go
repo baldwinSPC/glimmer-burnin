@@ -292,6 +292,7 @@ inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKi
   } else if (cudaError_t e = cudashim::gate()) {
     return e;
   }
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }
