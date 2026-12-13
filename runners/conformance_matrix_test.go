@@ -24,8 +24,8 @@ import (
 //
 // A NEW RUNNER NEEDS A ROW HERE, and CI fails until it has one. For a Go
 // runner, start with what can be executed against fakes; for a C++/CUDA/HIP
-// runner, name the host-side *_test.cc that covers a decision and declare the
-// rest a gap until #771's simulated devices exist.
+// runner, name the host-side *_test.cc that covers a decision and register the
+// runner with the host harness (hostharness_test.go), which closes the rest.
 var conformanceMatrix = map[string]conformance{
 	// ---------------------------------------------------------------- Go ---
 
@@ -65,6 +65,18 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictSkip,
 				marker: `^DISK_SOAK_SKIP: `,
 			},
+			{
+				// diskIoPath is printed once every refusal has passed, just
+				// before the first pass; the signal waits for the soak file.
+				// O_DIRECT is Linux's, so elsewhere the runner skips first.
+				id: caseSIGTERM, name: "SIGTERM while the write-and-verify passes run",
+				env: map[string]string{"DISK_SOAK_PATH": "{dir}", "DISK_SOAK_SIZE_MB": "64",
+					"BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				during:   sigtermWhenFile(".burnin-disk-soak.tmp", time.Second, 30*time.Second),
+				want:     runner.VerdictError,
+				marker:   `^diskIoPath=`,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {"disk-soak/passes_test.go:TestSoakRefusesAFileItDidNotCreate"},
@@ -76,10 +88,6 @@ var conformanceMatrix = map[string]conformance{
 			caseFewerDevices:     "soaks one declared path, not a set of devices",
 			caseTelemetryMissing: "reads no telemetry; its own I/O is the measurement",
 			caseToolNotFound:     "drives no external tool",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
-				"no SIGTERM handling exists to test",
 		},
 	},
 
@@ -140,11 +148,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "tests the one fabric domain fi_info resolves; there is no device budget",
 		},
-		gaps: map[caseID]string{
-			caseFaultMidWindow: "fabtests is first exec'd after a provider and a peer are found; " + needsDeviceSimulation,
-			caseTimeout:        needsDeviceSimulation,
-			caseSIGTERM:        "the measurement window opens only with a provider and a live peer; " + needsDeviceSimulation,
-		},
 	},
 
 	"hpl-mxp": {
@@ -171,11 +174,7 @@ var conformanceMatrix = map[string]conformance{
 				"hpl-mxp/control_test.go:TestAWorkerThatLosesRankZeroErrors",
 			},
 		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing:  "power and temperature come from NVML inside the solver binary; " + needsDeviceSimulation,
-			caseCounterUnreadable: needsDeviceSimulation,
-			caseSIGTERM:           "the solve window opens only after the solver finds a GPU; " + needsDeviceSimulation,
-		},
+		// telemetry source missing and counter unreadable: hplmxpwatch_test.go.
 	},
 
 	"hpl-mxp-rocm": {
@@ -215,11 +214,6 @@ var conformanceMatrix = map[string]conformance{
 				"hpl-mxp-rocm/control_test.go:TestAWorkerThatLosesRankZeroErrors",
 			},
 		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing: "the hwmon watcher reads /sys/class/drm with no override; " + needsDeviceSimulation,
-			caseToolNotFound:     "mpirun and rochplmxp are first exec'd after a render node is found; " + needsDeviceSimulation,
-			caseSIGTERM:          "the solve window opens only with an accelerator; " + needsDeviceSimulation,
-		},
 	},
 
 	"node-cycle": {
@@ -235,8 +229,25 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^NODE_CYCLE_ERROR: `,
 			},
+			{
+				// The Reset request is in flight (the BMC accepted the
+				// connection and has not answered) when the pod is stopped.
+				// SIGTERM cancels it, and the action is an Error that says so.
+				id: caseSIGTERM, name: "SIGTERM while the power-cycle request is in flight",
+				env: map[string]string{"BURNIN_CYCLE_ACTION": "power-cycle",
+					"BURNIN_REDFISH_ENDPOINT": "https://{stallAddr}",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				setup:  stallingListener("stallAddr"),
+				during: signalAfter(1500*time.Millisecond, sigterm),
+				want:   runner.VerdictError,
+				marker: `^NODE_CYCLE_ERROR: `,
+			},
 		},
 		delegated: map[caseID][]string{
+			// link-flap's window needs CAP_NET_ADMIN on a real interface, so
+			// its SIGTERM is driven through the same cancellation main wires
+			// the signal to, against fake links.
+			caseSIGTERM:         {"node-cycle/main_test.go:TestLinkFlapInterruptedMidWindowIsAnErrorWithNoMeasurand"},
 			caseFewerDevices:    {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
 			caseTruncatedOutput: {"node-cycle/main_test.go:TestPowerCycleRefusesWhatItCannotDoSafely"},
 			caseFaultMidWindow:  {"node-cycle/main_test.go:TestLinkFlapThatDoesNotRetrainFails"},
@@ -247,10 +258,6 @@ var conformanceMatrix = map[string]conformance{
 				"and link-flap reads only the interface's own state",
 			caseToolNotFound: "drives no external tool: Redfish over HTTPS, a signal to PID 1, and the " +
 				"SIOCSIFFLAGS ioctl made directly",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "no SIGTERM handling; a link-flap window needs CAP_NET_ADMIN on a real non-management " +
-				"interface to reach",
 		},
 	},
 
@@ -283,6 +290,18 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^REDFISH_OOB_ERROR: `,
 			},
+			{
+				// A fixture BMC serving a DMTF mockup; the signal waits until
+				// it is being sampled, i.e. discovery is done and the window
+				// is open.
+				id: caseSIGTERM, name: "SIGTERM while the BMC is being sampled",
+				env: map[string]string{"BURNIN_DURATION_SECONDS": "60", "BURNIN_REDFISH_POLL_SECONDS": "5",
+					"BURNIN_REDFISH_ENDPOINT": "https://{bmcAddr}", "BURNIN_REDFISH_CA_BUNDLE": "{bmcCA}",
+					"BURNIN_REDFISH_USERNAME": "burnin", "BURNIN_REDFISH_PASSWORD": "not-a-secret"},
+				setup:  redfishBMC("public-liquid-cooled-server"),
+				during: sigtermWhenFile(redfishWindowFile, 200*time.Millisecond, 40*time.Second),
+				want:   runner.VerdictError,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {"redfish-oob/main_test.go:TestFailedReadsAreOmittedNotNA"},
@@ -295,10 +314,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "reads one BMC endpoint; there is no device budget",
 			caseToolNotFound: "drives no external tool; the HTTPS client is in-process",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "no SIGTERM handling; the sampling window opens only after a complete discovery of a " +
-				"live https BMC, and no fixture BMC is wired into the black-box harness",
 		},
 	},
 
@@ -392,6 +407,16 @@ var conformanceMatrix = map[string]conformance{
 				marker:   `^DISK_IO_ERROR: writing .* would leave less than the .* reserve free`,
 				absent:   []string{"ioErrors", "nvmeSmartDrives"},
 			},
+			{
+				// The signal waits for the scratch file the write pass opens;
+				// the read and random-read passes then fill the window.
+				id: caseSIGTERM, name: "SIGTERM while the passes run",
+				env: map[string]string{"DISK_IO_PATH": "{dir}", "DISK_IO_SIZE_MB": "64",
+					"BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				during:   sigtermWhenFile(".burnin-disk-io.tmp", time.Second, 30*time.Second),
+				want:     runner.VerdictError,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseCounterUnreadable: {
@@ -405,11 +430,6 @@ var conformanceMatrix = map[string]conformance{
 			caseFewerDevices:     "measures one declared path, not a set of devices",
 			caseTelemetryMissing: "reads no telemetry; its own I/O is the measurement",
 			caseToolNotFound:     "drives no external tool",
-		},
-		gaps: map[caseID]string{
-			caseFaultMidWindow: "an I/O error mid-pass needs a faulting block device; " + needsDeviceSimulation,
-			caseSIGTERM: "a real pass needs a filesystem with O_DIRECT, which a CI scratch dir may not be; " +
-				"no SIGTERM handling exists to test",
 		},
 	},
 
@@ -449,10 +469,6 @@ var conformanceMatrix = map[string]conformance{
 		},
 		notApplicable: map[caseID]string{
 			caseFewerDevices: "soaks the one port that reaches the peer; there is no device budget",
-		},
-		gaps: map[caseID]string{
-			caseToolNotFound: "ib_write_bw is first exec'd after the Pair rendezvous and an RDMA port; " + needsDeviceSimulation,
-			caseSIGTERM:      "the soak window opens only with an RDMA port and a peer; " + needsDeviceSimulation,
 		},
 	},
 
@@ -514,13 +530,6 @@ var conformanceMatrix = map[string]conformance{
 		delegated: map[caseID][]string{
 			caseTruncatedOutput: {"ib-write-bw/perftest_test.go:TestParseBandwidthWithNoTable"},
 			caseFewerDevices:    {"ib-write-bw/rdma_test.go:TestSelectPortRefusesWhenNothingIsActive"},
-		},
-		gaps: map[caseID]string{
-			caseTelemetryMissing: "reads no telemetry beyond perftest's own report; " + needsDeviceSimulation,
-			caseToolNotFound:     "perftest is first exec'd after a GPU, an RDMA port and a peer are found; " + needsDeviceSimulation,
-			caseFaultMidWindow:   needsDeviceSimulation,
-			caseTimeout:          needsDeviceSimulation,
-			caseSIGTERM:          needsDeviceSimulation,
 		},
 	},
 
@@ -675,12 +684,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseTelemetryMissing: "reads no telemetry beyond perftest's own report",
 		},
-		gaps: map[caseID]string{
-			caseToolNotFound:   "perftest is first exec'd after an RDMA port and a peer are found; " + needsDeviceSimulation,
-			caseFaultMidWindow: needsDeviceSimulation,
-			caseTimeout:        needsDeviceSimulation,
-			caseSIGTERM:        needsDeviceSimulation,
-		},
 	},
 
 	"memory-retention": {
@@ -794,11 +797,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseTelemetryMissing: "reads no telemetry beyond the harness's own report",
 		},
-		gaps: map[caseID]string{
-			caseToolNotFound: "the harness is first exec'd after a GPU is found; " + needsDeviceSimulation,
-			caseTimeout:      needsDeviceSimulation,
-			caseSIGTERM:      needsDeviceSimulation,
-		},
 	},
 
 	"rvs-diag": {
@@ -858,6 +856,22 @@ var conformanceMatrix = map[string]conformance{
 				want:   runner.VerdictError,
 				marker: `^TCP_BASELINE_ERROR: `,
 			},
+			{
+				// The client end against a loopback peer: the guard passes
+				// (loopback is not the default route's interface), the server
+				// answers the handshake, and the signal waits for iperf3 to
+				// start. tcpTestInterface=lo is printed only on that path. The
+				// guard reads /proc/net/route, so it runs on Linux.
+				id: caseSIGTERM, name: "SIGTERM while iperf3 measures",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"TCP_BASELINE_GUARD_PORT": "{guardPort}", "TCP_BASELINE_PORT": "{iperfPort}",
+					"TCP_BASELINE_STREAMS": "1", "BURNIN_DURATION_SECONDS": "60"},
+				onlyGOOS: "linux",
+				setup:    tcpBaselinePeer,
+				during:   sigtermWhenFile(iperfStartedFile, 500*time.Millisecond, 40*time.Second),
+				want:     runner.VerdictError,
+				marker:   `^tcpTestInterface=lo$`,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseFewerDevices:      {"tcp-baseline/mgmtguard_test.go:TestASingleNICNodeSkipsAndIsNotCondemned"},
@@ -869,9 +883,6 @@ var conformanceMatrix = map[string]conformance{
 		notApplicable: map[caseID]string{
 			caseFaultMidWindow: "a TCP stream has no kernel-fault channel; iperf3's own error is covered by " +
 				"TestIperfsOwnErrorIsNotEvidenceAboutACable",
-		},
-		gaps: map[caseID]string{
-			caseSIGTERM: "the measurement window opens only after the Pair guard handshake with a live peer",
 		},
 	},
 
@@ -934,10 +945,11 @@ var conformanceMatrix = map[string]conformance{
 
 	// ---------------------------------------------------- C++ / CUDA / HIP ---
 	//
-	// None of these can be built on a CI host, so nothing here is executed.
-	// What the host-side harness (runners/cxxtests_test.go) covers is named;
-	// a CUDA or ROCm runner's (gpuRow) built image is also run with no GPU in
-	// CI (imagestage_test.go); the rest waits on simulated devices (#771).
+	// None of these can be built for their device on a CI host, so none has
+	// black-box exec cases. What the host-side unit tests (cxxtests_test.go)
+	// cover is named here; a CUDA or ROCm runner's (gpuRow) built image is
+	// also run with no GPU in CI (imagestage_test.go); every other case runs
+	// on the host harness (hostharness_*_test.go).
 
 	"clockprobe": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},
@@ -1039,12 +1051,12 @@ var conformanceMatrix = map[string]conformance{
 const amdRASTest = "common/amd_ras_test.cc:gpu_vram_bad_pages"
 
 // cxxRow is a C++/CUDA/HIP runner's row: what the host-side tests cover, and
-// every other required case a gap until devices can be simulated.
+// every other required case a gap until the host harness runs it.
 func cxxRow(covered map[caseID][]string) conformance {
 	row := conformance{delegated: covered, gaps: map[caseID]string{}}
 	for _, id := range requiredCases {
 		if len(covered[id]) == 0 {
-			row.gaps[id] = "C++ entry logic needs a GPU to reach; " + needsDeviceSimulation
+			row.gaps[id] = notOnTheHostHarness
 		}
 	}
 	return row

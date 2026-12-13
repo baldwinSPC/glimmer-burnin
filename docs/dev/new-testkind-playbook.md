@@ -396,9 +396,14 @@ stays self-identifying.
 fewer devices than budget, telemetry source missing, counter unreadable, tool
 not found, kernel fault mid-window, truncated output, timeout, SIGTERM
 mid-window — the row says how fail-closed behaviour is proven: executed against
-the real binary with injected fakes (Go runners only), delegated to a named
-test, not applicable, or a gap with the reason. A Go runner must execute at
-least one case. Values printed to stdout go through `sanitize()`/`metric()` in
+the real binary with injected fakes, delegated to a named test, not
+applicable, or — only where real hardware alone can reach it — a gap with the
+reason. A Go runner must execute at least one case. A C++/CUDA/HIP runner
+registers with the host harness (`runners/hostharness_test.go`,
+`registerHostRunner`): its real sources, as its Dockerfile copies them, are
+built for the host against stand-in CUDA/HIP runtimes and a stand-in
+`libnvidia-ml.so.1`, with kernel launches stubbed, and run through each fault.
+The kernels do nothing there, so no case may Pass. Values printed to stdout go through `sanitize()`/`metric()` in
 Go, and through `burnin::devices::sanitizeValue` (`device_fold.h`) in
 C++/CUDA/HIP — every string a runner did not write itself, including the reason
 after a `*_SKIP`/`*_FAIL`/`*_ERROR` marker and any environment value quoted in a
@@ -406,7 +411,10 @@ warning. A header a C++ source includes must be in the Dockerfile's `COPY`.
 
 > **Guards:** `runners/conformance_test.go` → `TestEveryRunnerIsInTheConformanceMatrix`,
 > `TestEveryRequiredCaseIsAccountedFor`, `TestDelegatedConformanceTestsExist`;
+> `conformance_registry_test.go` → `TestEveryRegisteredRunnerHasAConformanceSuite`
+> (every runner directory, built-in kind and published image);
 > `conformance_exec_test.go` → `TestRunnerConformance`;
+> `hostharness_test.go` → `TestCxxRunnersOnTheHost`;
 > `conformance_sanitize_test.go` → `TestEveryGoRunnerPrintsValuesThroughASanitiser`,
 > `TestEveryCxxRunnerPrintsValuesThroughASanitiser`;
 > `cxxincludes_test.go` → `TestEveryIncludedHeaderIsCopiedIntoTheImage`.

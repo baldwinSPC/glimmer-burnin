@@ -460,6 +460,18 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		return fin(exitError, "%s", msg)
 	}
 
+	// No window completed: nothing was measured, so no measurand is printed —
+	// not iteration counts of zero, not a counter delta over a soak that never
+	// carried traffic, not an n/a for counters nobody differenced. The connect
+	// figures are evidence of why, not measurements of the link.
+	if _, ok := s.stats(); !ok {
+		metric("soakConnectRetries", strconv.Itoa(s.connectRetries))
+		metric("soakConnectFailures", strconv.Itoa(s.connectFailures))
+		fw.Finish()
+		return fin(exitError, "no window completed against %s (node %s) in %ds — the link was not soaked",
+			peerHost, peerNode, duration)
+	}
+
 	after, unreadAfter := readRailCountersWithReasons(sysfs, ports)
 	logRailUnread("final", unreadAfter)
 	rails, clean, read := railDelta(before, after)

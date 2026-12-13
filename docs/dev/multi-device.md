@@ -186,6 +186,16 @@ suffix-bearing name must never hold a non-float, and a dimension in
    sequential; and classifying the ~10 unclassified floors this touches would
    silently change what a GROUP run certifies, in a PR about devices. This
    note touches no `Combination`.)
+
+   **A figure covers every device or none (#1125).** A key is folded only when
+   EVERY device reported it. If one GPU of eight cannot read a counter, the
+   minimum, maximum or sum over the other seven is not the node's figure, and
+   printing it as one fails open. Such a key is omitted, so a gate on it fails
+   closed. `Folded::unreported` counts the devices that did not report it,
+   and `printFold` names them on stderr. When the attributed key is the
+   partial one, `worstDeviceIndex` names the first device that did not report
+   it. `n/a` follows the same rule: it is printed only when every device
+   positively established it, never because device 0 did.
 2. **Attribution is explicit, not overloaded.** `worstDeviceIndex` (Evidence)
    and `worstDevicePciBusId` (label, Evidence) name the device behind the
    kind's attributed figure — the `primaryKey` its runner passes to

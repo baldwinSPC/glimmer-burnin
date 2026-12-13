@@ -296,6 +296,11 @@ inline CardDelta Diff(const CardRas &start, const CardRas &end) {
 // uncorrectable (ue + de) delta was largest, or failing that whose ce was.
 struct NodeBlock {
 	Counts sum;
+	// cards is how many cards contributed this block's delta. A block some
+	// non-Absent card could not answer for is a partial sum: Judge still
+	// sees a rise it carries, but Emit omits it rather than print a sum over
+	// only the cards that answered.
+	int cards = 0;
 	std::string worstCard;
 	unsigned long long worstBad = 0, worstCe = 0;
 };
@@ -309,12 +314,20 @@ struct NodeDelta {
 	unsigned long long badPages = 0;
 	std::string badWorstCard;
 	unsigned long long badWorst = 0;
+	// liveCards is how many cards were not Absent: a block is printed only
+	// when every one of them answered for it.
+	int liveCards = 0;
 };
 
 // Fold sums per-card deltas by block. A card that answered nothing adds
-// nothing; Absent only when every card is Absent.
+// nothing to a sum, but leaves every block's sum partial (NodeBlock.cards);
+// Absent only when every card is Absent.
 inline NodeDelta Fold(const std::vector<std::pair<std::string, CardDelta>> &cards) {
 	NodeDelta n;
+	int live = 0;
+	for (const auto &cd : cards)
+		if (cd.second.state != State::Absent) live++;
+	n.liveCards = live;
 	bool allAbsent = !cards.empty();
 	bool badAllValue = !cards.empty(), badAllAbsent = !cards.empty();
 	for (const auto &cd : cards) {
@@ -331,6 +344,7 @@ inline NodeDelta Fold(const std::vector<std::pair<std::string, CardDelta>> &card
 		for (const auto &kv : cd.second.blocks) {
 			NodeBlock &nb = n.blocks[kv.first];
 			const Counts &c = kv.second;
+			nb.cards++;
 			nb.sum.ue += c.ue;
 			nb.sum.ce += c.ce;
 			if (c.hasDe) {
@@ -391,6 +405,7 @@ inline void Emit(std::FILE *out, const NodeDelta &n) {
 			worstCe = b.worstCe;
 		}
 		if (!detail::KeyBlock(kv.first)) continue;
+		if (b.cards < n.liveCards) continue;  // a partial sum: omitted, never under-counted
 		std::fprintf(out, "%s=%llu\n", Key(kv.first, "ue").c_str(), b.sum.ue);
 		std::fprintf(out, "%s=%llu\n", Key(kv.first, "ce").c_str(), b.sum.ce);
 		if (b.sum.hasDe) std::fprintf(out, "%s=%llu\n", Key(kv.first, "de").c_str(), b.sum.de);

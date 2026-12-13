@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -26,8 +27,10 @@ import (
 //   - DELEGATED to a named test that already drives that decision with a fake,
 //     which this file verifies still exists;
 //   - NOT APPLICABLE, with the reason; or
-//   - a GAP, with the reason — the honest answer for a path no host can reach
-//     without simulated devices (#771).
+//   - a GAP, with the reason — allowed only for a path real hardware alone can
+//     reach. Every C++/CUDA/HIP runner's entry logic is built for the host and
+//     driven through its faults by hostharness_test.go, so a fault a stand-in
+//     driver, a fixture tree or a fake tool can stage is never a gap.
 //
 // A runner directory with no entry fails, and so does an entry that leaves a
 // required case unaccounted for. That is the "done when" of #629: adding a
@@ -63,10 +66,10 @@ const caseUnusableRequest caseID = "unusable request"
 // optionalCases may be executed or delegated but need not be accounted for.
 var optionalCases = []caseID{caseUnusableRequest}
 
-// needsDeviceSimulation is the gap text for a path that cannot be reached on
-// a host without the accelerator, fabric or fixture tree it reads. #771 is the
-// issue that builds those (fake NVML, fixture sysfs, stubbed kernels).
-const needsDeviceSimulation = "needs device simulation (#771)"
+// notOnTheHostHarness is the gap a C++ row starts with (cxxRow) until the
+// host harness runs the case; TestFailClosedCoverageTable fails while any is
+// left.
+const notOnTheHostHarness = "not yet run on the host harness (hostharness_test.go)"
 
 // conformance is one runner's row of the matrix.
 type conformance struct {
@@ -220,9 +223,20 @@ func TestConformanceKeysAreKeysTheRunnerPrints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !dirHasGoSources(t, dir) {
+			// A C++ runner prints through its own sources and the headers
+			// its Dockerfile takes from runners/common.
+			paths = nil
+			for _, f := range runnerSourceFiles(t, dir) {
+				switch filepath.Ext(f) {
+				case ".cu", ".cuh", ".cc", ".h", ".cpp", ".hpp":
+					paths = append(paths, f)
+				}
+			}
+		}
 		var src strings.Builder
 		for _, p := range paths {
-			if strings.HasSuffix(p, "_test.go") {
+			if strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, "_test.cc") {
 				continue
 			}
 			b, err := os.ReadFile(p)
@@ -231,8 +245,13 @@ func TestConformanceKeysAreKeysTheRunnerPrints(t *testing.T) {
 			}
 			src.Write(b)
 		}
+		cxx := !dirHasGoSources(t, dir)
 		for _, k := range keys {
-			if !strings.Contains(src.String(), `"`+k+`"`) {
+			// A C++ runner usually prints a key inside its format string:
+			// "key=%.2f\n", or a later key of the same line.
+			printed := strings.Contains(src.String(), `"`+k+`"`) ||
+				(cxx && regexp.MustCompile(`[^A-Za-z0-9_]`+regexp.QuoteMeta(k)+`=`).MatchString(src.String()))
+			if !printed {
 				t.Errorf("runners/%s: the matrix asserts on %q, which no longer appears in the runner's sources — "+
 					"rename it here, or the assertion checks a key nothing prints", dir, k)
 			}

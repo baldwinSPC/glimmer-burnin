@@ -1147,7 +1147,8 @@ func TestSoak_AnErrorInTheLastSegmentKeepsWhatTheEarlierOnesMeasured(t *testing.
 // The counterpart, and the one the segmented carry-over must not swallow.
 //
 // An ORDINARY test that errors still reports what its runner printed, from the
-// attempt that errored. There is no aggregate for it — foldSegment never runs on
+// attempt that errored — in PartialMetrics, never in Metrics: an Error measured
+// nothing, so no gate and no consumer of Metrics may read it as a measurement. There is no aggregate for it — foldSegment never runs on
 // an unsegmented test — so a carry-over written without the SegmentsRequired
 // guard would settle it with an empty map and lose the very output that explains
 // the error. That mistake is invisible from the segmented test above, because
@@ -1181,11 +1182,17 @@ func TestAnUnsegmentedErrorStillReportsTheAttemptsOwnMetrics(t *testing.T) {
 		t.Fatalf("run phase = %q, want Error", run.Status.Phase)
 	}
 	res := soakResult(t, run)
-	if got := res.Metrics["elapsedS"]; got != "412" {
-		t.Errorf("res.Metrics[elapsedS] = %q, want 412 — the errored attempt's own reading", got)
+	if got := res.PartialMetrics["elapsedS"]; got != "412" {
+		t.Errorf("res.PartialMetrics[elapsedS] = %q, want 412 — the errored attempt's own reading", got)
 	}
-	if got := res.Metrics["xidEvents"]; got != "2" {
-		t.Errorf("res.Metrics[xidEvents] = %q, want 2 — the reading that explains the error", got)
+	if got := res.PartialMetrics["xidEvents"]; got != "2" {
+		t.Errorf("res.PartialMetrics[xidEvents] = %q, want 2 — the reading that explains the error", got)
+	}
+	if len(res.Metrics) != 0 {
+		t.Errorf("an Error settled with measurements: res.Metrics = %v", res.Metrics)
+	}
+	if a := res.Attempts[len(res.Attempts)-1]; len(a.Metrics) != 0 || a.PartialMetrics["elapsedS"] != "412" {
+		t.Errorf("the errored attempt: Metrics %v, PartialMetrics %v; want none, and the reading", a.Metrics, a.PartialMetrics)
 	}
 	if len(res.AggregatedMetrics) != 0 {
 		t.Errorf("an unsegmented result grew an aggregate: %v", res.AggregatedMetrics)

@@ -118,10 +118,14 @@ jobs:
       # -race: the runners and the controller are concurrent, and a data race is
       # a wrong answer that passes. -coverpkg=./... counts a package's coverage
       # from every package's tests, so the envtest suite credits the controller.
+      # -timeout 30m: ./runners runs every C++ runner through every conformance
+      # case on the host (TestCxxRunnersOnTheHost, TestSoakRunnersAgainstAFakeDriver),
+      # over 20 minutes of wall-clock windows that four vCPUs run four at a time;
+      # go test's default 10m per package cuts it off part-way.
       - name: Test
         env:
           BURNIN_ENVTEST: required
-        run: go test ./... -count=1 -race -coverprofile=cover.out -coverpkg=./...
+        run: go test ./... -count=1 -race -timeout 30m -coverprofile=cover.out -coverpkg=./...
 
       # A ratchet: raise it as coverage grows, never lower it without a
       # reviewer seeing why. Set below the 71.9-72.0% this step measured on

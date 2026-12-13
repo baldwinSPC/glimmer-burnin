@@ -42,9 +42,16 @@ var (
 	builtGencode   = "unknown"
 )
 
+// solverPath and ompiPrefix are where the image installs the solver and Open
+// MPI. BURNIN_HPL_MXP_SOLVER and BURNIN_HPL_MXP_OMPI_PREFIX exist so a test can
+// stand a fake solver and mpirun in for them (runners/conformance_devicesim_test.go);
+// a pod sets neither, and the runner runs what its image carries.
+var (
+	solverPath = envOr("BURNIN_HPL_MXP_SOLVER", "/opt/hpl-mxp/bin/hpl-mxp-solver")
+	ompiPrefix = envOr("BURNIN_HPL_MXP_OMPI_PREFIX", "/opt/ompi")
+)
+
 const (
-	solverPath       = "/opt/hpl-mxp/bin/hpl-mxp-solver"
-	ompiPrefix       = "/opt/ompi"
 	workDir          = "/tmp/hpl-mxp"
 	defaultDurationS = 300
 	// rendezvousWithin bounds how long rank 0 waits for every worker, and a

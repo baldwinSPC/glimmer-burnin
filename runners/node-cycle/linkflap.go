@@ -130,6 +130,19 @@ func runLinkFlap(ctx context.Context, cfg linkFlapConfig, l links, w io.Writer) 
 	}
 	done := len(retrains) + failures
 
+	// INTERRUPTED IS AN ERROR, AND IT PRINTS NOTHING. A SIGTERM (main wires
+	// it to ctx) ends the window early: the link is set up again by the defer
+	// above, but the window was not completed, so no count, retrain time or
+	// error delta from it is a measurement. Checked before anything is
+	// printed, and checked on ctx rather than on the flap count: a SIGTERM
+	// during the LAST flap's retrain wait breaks that wait without a retrain
+	// and would otherwise be counted as a link that failed to retrain, a Fail
+	// the hardware never earned.
+	if ctx.Err() != nil || done < cfg.count {
+		return errorOut(w, "interrupted after %d of %d flaps on %s; the window was not completed, so "+
+			"nothing from it is reported", done, cfg.count, cfg.iface)
+	}
+
 	kv(w, "linkFlapsCompleted", strconv.Itoa(done))
 	kv(w, "linkFlapFailures", strconv.Itoa(failures))
 	if len(retrains) > 0 {
@@ -144,9 +157,6 @@ func runLinkFlap(ctx context.Context, cfg linkFlapConfig, l links, w io.Writer) 
 	// Omitted, never zero, when either read failed.
 	if errsAfter, err := l.errorCounters(cfg.iface); err == nil && errBeforeErr == nil && errsAfter >= errsBefore {
 		kv(w, "linkErrorsDelta", strconv.FormatUint(errsAfter-errsBefore, 10))
-	}
-	if done < cfg.count {
-		return errorOut(w, "interrupted after %d of %d flaps on %s", done, cfg.count, cfg.iface)
 	}
 	if failures > 0 {
 		fmt.Fprintf(w, "%s did not retrain within %s after %d of %d flaps\n", sanitize(cfg.iface), cfg.linkTimeout, failures, done)

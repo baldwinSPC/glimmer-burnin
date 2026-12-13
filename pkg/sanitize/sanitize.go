@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
 )
 
 // Options configure one sanitisation.
@@ -242,7 +243,11 @@ func classifyIP(lit string) Category {
 // what nothing more specific did.
 func (s *Sanitizer) detect(str string, residual bool) []span {
 	inv := s.inventorySpans(str)
-	var other []span
+	// A registered node-telemetry field name ("amdras.athubCe") is shaped like
+	// a hostname, so it is claimed first: it competes with the identity rules
+	// below on equal terms and wins a tie, but a longer candidate that
+	// contains it ("cpu.packageTempC.example.net") still wins.
+	other := telemetryFieldSpans(str)
 	add := func(re *regexp.Regexp, cat Category, group int) {
 		for _, m := range re.FindAllStringSubmatchIndex(str, -1) {
 			a, b := m[2*group], m[2*group+1]
@@ -379,6 +384,32 @@ func (s *Sanitizer) detect(str string, residual bool) []span {
 	return chosen
 }
 
+// telemetryFieldSpans claims each registered pkg/nodetelemetry field name
+// standing as a word of its own: bare, or as the head of a record key
+// ("amdras.umcUe[device=0000:c1:00.0]"). Without it row 18 read every one as
+// a hostname, and a sanitised node-telemetry.jsonl lost its field names. A
+// dotted name glued to anything a hostname or token could continue through is
+// not claimed, so it is judged by the rules as before.
+func telemetryFieldSpans(str string) []span {
+	if !strings.Contains(str, ".") {
+		return nil
+	}
+	var out []span
+	for _, m := range reDotted.FindAllStringIndex(str, -1) {
+		a, b := m[0], m[1]
+		if a > 0 && (isTokenByte(str[a-1]) || str[a-1] == '.') {
+			continue
+		}
+		if b < len(str) && (isTokenByte(str[b]) || (str[b] == '.' && b+1 < len(str) && isTokenByte(str[b+1]))) {
+			continue
+		}
+		if _, ok := nodetelemetry.LookupField(str[a:b]); ok {
+			out = append(out, span{a, b, catKeep, false})
+		}
+	}
+	return out
+}
+
 // keyValueSpans applies the key-triggered rules to the key=value lines a
 // runner prints, as the JSON walk applies them to members: the key names the
 // category whatever the value's shape. Without it, claiming a metric name
@@ -393,6 +424,12 @@ func keyValueSpans(str string, allow []string) []span {
 			continue
 		}
 		if _, metric := contract.Lookup(k); metric && isFiniteNumber(v) {
+			continue
+		}
+		if isDeviceIdentityList(k) {
+			for _, e := range listElements(str[a:b]) {
+				out = append(out, span{a + e[0], a + e[1], CatUUID, false})
+			}
 			continue
 		}
 		var cat Category
@@ -454,6 +491,7 @@ func free(chosen []span, a, b int) bool {
 // output, bounded so a pseudonym-shaped prefix of a longer run is not one.
 var (
 	reIdentifier = regexp.MustCompile(`[A-Za-z0-9_]{2,}`)
+	reDotted     = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+`)
 	reKeyValue   = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z][A-Za-z0-9_]*)=([^\r\n]*)$`)
 	reSnakeKey   = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$`)
 	reTag        = regexp.MustCompile(`<(/?)([A-Za-z_][A-Za-z0-9_]*)>`)
@@ -789,6 +827,27 @@ func (s *Sanitizer) walk(v any, key string) (any, error) {
 }
 
 func (s *Sanitizer) walkMember(k string, val any, isMetric bool) (any, error) {
+	if isDeviceIdentityList(k) {
+		switch t := val.(type) {
+		case string:
+			return s.pseudonymiseList(t)
+		case []any:
+			out := make([]any, len(t))
+			for i, e := range t {
+				str, ok := e.(string)
+				if !ok {
+					out[i] = e
+					continue
+				}
+				r, err := s.pseudonymiseList(str)
+				if err != nil {
+					return nil, err
+				}
+				out[i] = r
+			}
+			return out, nil
+		}
+	}
 	if str, ok := val.(string); ok {
 		switch {
 		case isMetric && isFiniteNumber(str):
@@ -829,6 +888,59 @@ func (s *Sanitizer) walkMember(k string, val any, isMetric bool) (any, error) {
 		}
 	}
 	return s.walk(val, k)
+}
+
+// isDeviceIdentityList names the members whose value is a per-device identity
+// list: gpuUuidDigests, a 16-hex SHA-256 prefix of each GPU's UUID (or AMD
+// unique_id), comma-joined in slot order. It is stable per physical card and
+// no content rule recognises it (too short for the entropy rule, not a UUID
+// shape), so without this a shared result names the cards it ran on.
+func isDeviceIdentityList(k string) bool {
+	return strings.EqualFold(strings.ReplaceAll(k, "_", ""), "gpuUuidDigests")
+}
+
+// listElements returns the [start, end) of each non-empty, trimmed element of
+// a comma-separated list, skipping "n/a".
+func listElements(v string) [][2]int {
+	var out [][2]int
+	start := 0
+	for i := 0; i <= len(v); i++ {
+		if i < len(v) && v[i] != ',' {
+			continue
+		}
+		a, b := start, i
+		for a < b && (v[a] == ' ' || v[a] == '\t') {
+			a++
+		}
+		for b > a && (v[b-1] == ' ' || v[b-1] == '\t' || v[b-1] == '\r') {
+			b--
+		}
+		if b > a && !strings.EqualFold(v[a:b], "n/a") {
+			out = append(out, [2]int{a, b})
+		}
+		start = i + 1
+	}
+	return out
+}
+
+// pseudonymiseList replaces each element of a device identity list with its
+// own pseudonym, in place: one GPU is one pseudonym wherever it appears in
+// the output (every file of one sanitised result shares the salt), so per
+// device evidence still lines up, while no other output can be linked to it.
+func (s *Sanitizer) pseudonymiseList(v string) (string, error) {
+	var b strings.Builder
+	last := 0
+	for _, e := range listElements(v) {
+		b.WriteString(v[last:e[0]])
+		r, err := s.replace(CatUUID, v[e[0]:e[1]])
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(r)
+		last = e[1]
+	}
+	b.WriteString(v[last:])
+	return b.String(), nil
 }
 
 func (s *Sanitizer) maskEnv(val any) (any, error) {
@@ -910,6 +1022,15 @@ func (s *Sanitizer) ResidualJSON(data []byte) ([]string, error) {
 				visit(e, key, false)
 			}
 		case string:
+			// A device identity list is identity by its key alone, so the
+			// key is what tells the residual scan to require pseudonyms.
+			if isDeviceIdentityList(key) {
+				for _, e := range listElements(t) {
+					if el := t[e[0]:e[1]]; !pseudonymShape.MatchString(el) {
+						out = append(out, fmt.Sprintf("%s %q", CatUUID, el))
+					}
+				}
+			}
 			out = append(out, s.Residual(t)...)
 		}
 	}

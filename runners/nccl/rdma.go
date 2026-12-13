@@ -43,7 +43,10 @@ import (
 // index is therefore matched by content: the RoCE v2 GID whose embedded IPv4
 // address is the local address the route chose.
 
-const sysInfiniband = "/sys/class/infiniband"
+// sysInfiniband is under the same root the fabric counters are read from
+// (FabricSysfsRoot, BURNIN_FABRIC_SYSFS): /sys unless a test stages a fixture
+// tree, so discovery and the counter reads always describe the same ports.
+var sysInfiniband = filepath.Join(FabricSysfsRoot(), "class", "infiniband")
 
 // linkLayerEthernet is the sysfs spelling for RoCE. InfiniBand ports report
 // "InfiniBand" and need no GID index at all, which is why the two are

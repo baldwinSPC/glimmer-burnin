@@ -36,6 +36,8 @@ func amdRenderNodes() []string {
 		}
 		out = append(out, n)
 	}
+	// Render minors are 128-255, always three digits, so this is also the
+	// numeric order: renderD128 is the first GPU.
 	sort.Strings(out)
 	return out
 }
@@ -83,9 +85,19 @@ func amdGroupIDs(nodes []string) []int64 {
 	return out
 }
 
-// amdAccess is the device and group flags for an AMD container.
-func amdAccess() (devices []string, groups []int64) {
+// amdAccess is the device and group flags for an AMD container handed count
+// GPUs (RunSpec.GPUCount; zero is the board): /dev/kfd plus the first count
+// AMD render nodes. That is what the AMD device plugin mounts for a pod
+// limited to count, and the form of #1108's NVIDIA isolation: the ROCm runtime
+// enumerates only the render nodes it can see, so the runner sees count
+// devices, which BURNIN_RESOURCE_LIMITS then confirms. /dev/kfd is shared by
+// every GPU and is always passed. A count at or above what the host shows is
+// the board.
+func amdAccess(count int) (devices []string, groups []int64) {
 	devices = amdDeviceNodes()
+	if count > 0 && count+1 < len(devices) {
+		devices = devices[:count+1]
+	}
 	return devices, amdGroupIDs(devices)
 }
 

@@ -635,6 +635,9 @@ void measureWindow(long windowSeconds, double flopsPerIteration, double toleranc
       fail("output contains NaN/Inf");
       return;
     case burnin::Judgement::ErrorNoYardstick:
+      // An Error emits no measurand: without a yardstick the error figures
+      // are not measurements, so this device is not folded or reported.
+      out->ranGemm = false;
       errored("the host reference GEMM came out all zeros; the comparison has no yardstick "
              "and nothing was measured about this part");
       return;

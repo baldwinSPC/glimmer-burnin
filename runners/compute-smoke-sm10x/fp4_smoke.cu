@@ -455,9 +455,13 @@ int run(DeviceResult *out) {
   // the back of it). Condemning a node because the harness could not build a
   // reference is precisely the confusion this exit contract exists to prevent,
   // so it is an Error, and it is checked before the two verdicts that rely on it.
-  if (max_abs_ref <= 0.0)
+  // Nor is anything captured above reported for it: an Error emits no
+  // measurand, and without a yardstick the error figures are not measurements.
+  if (max_abs_ref <= 0.0) {
+    out->ranGemm = false;
     return errored("the host reference GEMM came out all zeros; the comparison has no yardstick "
                    "and nothing was measured about this part");
+  }
 
   if (sum_abs_got <= 0.0) return fail("device output is all zeros");
   if (!(max_rel_error <= kTolerance)) return fail("numerical mismatch exceeds tolerance");

@@ -85,7 +85,21 @@ const (
 )
 
 // nvidiaGPUDir is where the NVIDIA driver publishes one directory per bound GPU.
-const nvidiaGPUDir = "/proc/driver/nvidia/gpus"
+var nvidiaGPUDir = filepath.Join(rootFromEnv("BURNIN_PROC_ROOT", "/proc"), "driver", "nvidia", "gpus")
+
+// ncclPair is the harness binary the image installs. BURNIN_PROC_ROOT and
+// BURNIN_NCCL_PAIR_BIN exist so a test can stage a node with GPUs and a
+// harness that is absent or never returns (runners/conformance_devicesim_test.go);
+// a pod sets neither, and the runner reads the node and runs the image's own
+// harness.
+var ncclPair = rootFromEnv("BURNIN_NCCL_PAIR_BIN", "/usr/local/bin/nccl_pair")
+
+func rootFromEnv(name, def string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return def
+}
 
 // ncclVersion is stamped by the image build (-ldflags -X). A collective's
 // bandwidth is only comparable across a fleet if the library that produced it is
@@ -342,7 +356,7 @@ func resolveCollective() (string, error) {
 // out for the same reason harnessArgs is, so the shape of the command line is
 // checked without invoking a process (TestNodeScopeArgs).
 func nodeScopeArgs(collective string, warmup, iters int, sizes string) []string {
-	a := []string{"/usr/local/bin/nccl_pair", "--local-multi-gpu", "--collective", collective,
+	a := []string{ncclPair, "--local-multi-gpu", "--collective", collective,
 		"--warmup", strconv.Itoa(warmup),
 		"--iters", strconv.Itoa(iters),
 	}
@@ -683,7 +697,7 @@ func reportCollective(s sweep, nranks int, peers string, collective string) int 
 // ── harness invocation ───────────────────────────────────────────────────────
 
 func harnessArgs(rank int, peer string, cfg plan) []string {
-	a := []string{"/usr/local/bin/nccl_pair",
+	a := []string{ncclPair,
 		"--rank", strconv.Itoa(rank),
 		"--nranks", "2",
 		"--port", strconv.Itoa(cfg.bootstrapPort),
@@ -1169,7 +1183,7 @@ const groupRootRankIndex = 0
 // from harnessArgs — which hard-codes --nranks 2 — rather than a parameter on it,
 // so that the Pair path's arguments cannot drift while this one changes.
 func groupHarnessArgs(rank, nranks int, peer string, cfg plan) []string {
-	a := []string{"/usr/local/bin/nccl_pair",
+	a := []string{ncclPair,
 		"--rank", strconv.Itoa(rank),
 		"--nranks", strconv.Itoa(nranks),
 		"--port", strconv.Itoa(cfg.bootstrapPort),

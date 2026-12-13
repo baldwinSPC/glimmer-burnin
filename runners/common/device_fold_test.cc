@@ -279,16 +279,37 @@ void testFold() {
   Folded g = fold(board, rules, "gpu_temp_c");
   check(g.worstIndex == 1, "under a Max primary the hottest device is the worst");
 
-  // A key one device did not report contributes nothing from that device —
-  // absence is not a zero — and a key no device reported stays absent.
+  // A key one device did not report is NOT folded over the devices that did:
+  // a minimum over seven of eight GPUs is not the node's minimum, and printing
+  // it as one fails open. The key is absent (fails closed downstream), the
+  // devices that did not report it are counted, and a key no device reported
+  // is absent without being counted.
   std::vector<DeviceReport> partial = {
-      dev(0, "a", "X", "1", {{"sustained_clock_pct", 90}}),
+      dev(0, "a", "X", "1", {{"sustained_clock_pct", 90}, {"elapsed_s", 300}}),
       dev(1, "b", "X", "1", {}),
   };
   Folded h = fold(partial, rules, "sustained_clock_pct");
-  check(near(h.values["sustained_clock_pct"], 90), "a device that reported nothing does not drag the fold to 0");
-  check(h.values.count("gpu_temp_c") == 0, "a key no device reported is absent from the fold (fails closed downstream)");
-  check(h.worstIndex == 0, "worst device is the only one that reported");
+  check(h.values.count("sustained_clock_pct") == 0, "a key one of two devices did not report is absent from the fold, not 90");
+  check(h.values.count("elapsed_s") == 0, "a Once key one device did not report is absent too");
+  check(h.unreported.count("sustained_clock_pct") == 1 && h.unreported["sustained_clock_pct"] == 1,
+        "the fold counts the one device that did not report the key");
+  check(h.values.count("gpu_temp_c") == 0 && h.unreported.count("gpu_temp_c") == 0,
+        "a key no device reported is absent, and not counted as partial");
+  check(h.worstIndex == 1 && h.worstBusId == "b", "a partial primary key names the device that did not report it as the worst");
+
+  // One of eight unreadable: the seven readings must not become the node's.
+  std::vector<DeviceReport> eight;
+  const char *const buses[] = {"a", "b", "c", "d", "e", "f", "g", "h"};
+  for (int i = 0; i < 8; i++) {
+    std::map<std::string, double> v = {{"sustained_clock_pct", 95.0 - i}, {"gpu_temp_c", 70.0 + i}, {"miscompares", 0}};
+    if (i == 5) v.erase("miscompares");  // its counter could not be read
+    eight.push_back(dev(i, buses[i], "X", "1", v));
+  }
+  Folded e = fold(eight, rules, "sustained_clock_pct");
+  check(e.values.count("miscompares") == 0, "a counter one of eight devices could not read is not summed over the other seven");
+  check(e.unreported["miscompares"] == 1, "and the unreadable device is counted");
+  check(near(e.values["sustained_clock_pct"], 88) && e.worstIndex == 7, "keys every device reported still fold");
+  check(e.unreported.count("sustained_clock_pct") == 0, "a key every device reported is not partial");
 
   // Heterogeneous board: identities read and different.
   std::vector<DeviceReport> mixed = {

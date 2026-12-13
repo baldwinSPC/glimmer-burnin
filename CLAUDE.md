@@ -326,7 +326,9 @@ internal/simdevice/  simulated nodes of every supported part for TESTS only:
                      sysfs/procfs trees, an NVML-shaped nvidia-smi stand-in,
                      injected faults, synthesised stdout for every
                      device-runner kind and a container-runtime stand-in
-                     (#771). No kernel runs; no fake NVML library.
+                     (#771). No kernel runs. The C++ runners' own host
+                     builds against stand-in runtimes and a stand-in
+                     libnvidia-ml are runners/hostharness_test.go
 test/envtest/        controller invariants against a real apiserver + etcd
 test/e2e/            the shipped manifests on a real kind cluster (tag `e2e`)
 ```

@@ -127,8 +127,10 @@ func ParseFaultWatch(kind, stdout string) (rep FaultWatchReport, ok bool) {
 	}
 	rep.Result.Artifacts = kept
 
-	rep.Started = unixMetric(rep.Result.Metrics, FaultWatchStartedKey)
-	rep.Through = unixMetric(rep.Result.Metrics, FaultWatchThroughKey)
+	// The window bounds are read whatever the verdict: an Error block still
+	// says which window it covered, and Parse keeps an Error's lines in Partial.
+	rep.Started = unixMetric(rep.Result.Printed(), FaultWatchStartedKey)
+	rep.Through = unixMetric(rep.Result.Printed(), FaultWatchThroughKey)
 	return rep, true
 }
 

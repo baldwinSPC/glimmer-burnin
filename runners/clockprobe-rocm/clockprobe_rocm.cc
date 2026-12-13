@@ -77,6 +77,7 @@
 
 #include <hip/hip_runtime.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -784,10 +785,12 @@ static int runMain() {
 		std::printf("gpu_temp_c=%.2f\n", it->second);
 	}
 	// #301: the worst device's memory clock as a percentage of its ladder top;
-	// n/a where device 0 has no memory ladder, nothing where it went unsampled.
+	// n/a where EVERY device has no memory ladder, nothing where any device went
+	// unsampled.
 	if (auto it = folded.values.find("mem_clock_pct"); it != folded.values.end()) {
 		std::printf("mem_clock_pct=%.2f\n", it->second);
-	} else if (!results.empty() && results.front().memClockPctNA) {
+	} else if (!results.empty() &&
+	           std::all_of(results.begin(), results.end(), [](const DeviceResult &r) { return r.memClockPctNA; })) {
 		std::printf("mem_clock_pct=n/a\n");
 	}
 	// #655: the worst device's ratios. power_limit_ratio_pct is the cap against
@@ -797,20 +800,23 @@ static int runMain() {
 	if (auto it = folded.values.find("power_limit_ratio_pct"); it != folded.values.end()) {
 		std::printf("power_limit_ratio_pct=%.2f\n", it->second);
 	}
-	if (!results.empty()) {
-		const speccheck::Result &sp = results.front().spec;
+	// n/a only when EVERY device's catalog answer is "no value for this part":
+	// device 0's answer says nothing about a device the fold left out.
+	{
 		const struct {
 			const char *key;
-			const speccheck::Ratio *first;
+			speccheck::Ratio speccheck::Result::*ratio;
 		} catalogKeys[] = {
-		    {"power_limit_catalog_pct", &sp.power},
-		    {"sm_clock_catalog_pct", &sp.sm},
-		    {"mem_clock_catalog_pct", &sp.mem},
+		    {"power_limit_catalog_pct", &speccheck::Result::power},
+		    {"sm_clock_catalog_pct", &speccheck::Result::sm},
+		    {"mem_clock_catalog_pct", &speccheck::Result::mem},
 		};
 		for (const auto &k : catalogKeys) {
 			if (auto it = folded.values.find(k.key); it != folded.values.end()) {
 				std::printf("%s=%.2f\n", k.key, it->second);
-			} else if (k.first->state == speccheck::State::NotApplicable) {
+			} else if (!results.empty() && std::all_of(results.begin(), results.end(), [&](const DeviceResult &r) {
+				           return (r.spec.*k.ratio).state == speccheck::State::NotApplicable;
+				         })) {
 				std::printf("%s=n/a\n", k.key);
 			}
 		}
@@ -824,7 +830,11 @@ static int runMain() {
 		std::printf("load_threads=%d\n", d0.loadThreads);
 		std::printf("load_iters_per_launch=%d\n", d0.loadItersPerLaunch);
 		std::printf("warmup_s=%ld\n", d0.warmupSeconds);
-		if (d0.ratedKnown) {
+		// The clock and throughput figures exist only once a post-warmup
+		// sample was taken: a run that faulted, hung up on its sysfs or was
+		// refused before the window prints no zero in their place.
+		const bool sampled = d0.ratedKnown && d0.samplesTaken > 0;
+		if (sampled) {
 			std::printf("sm_clock_mhz=%.0f\n", d0.smClockMHz);
 			std::printf("max_sm_clock_pct=%.2f\n", d0.maxSmClockPct);
 		}
@@ -840,7 +850,7 @@ static int runMain() {
 			std::printf("compute_unit_count=%d\n", d0.computeUnits);
 			std::printf("hip_count_unit=%s\n", d0.hipCountIsWgp ? "wgp" : "cu");
 		}
-		if (d0.ratedKnown) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
+		if (sampled) std::printf("sustained_fma_throughput_tflops=%.3f\n", d0.sustainedTflops);
 		std::printf("throttle_classification=%s\n", burnin::devices::sanitizeValue(d0.throttleClassification).c_str());
 		std::printf("idle_clock_lock_suspected=%s\n", burnin::devices::sanitizeValue(d0.idleClockLock).c_str());
 		if (d0.apu) {

@@ -572,8 +572,9 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 		}
 	case GPUAMD:
 		// AMD is device nodes rather than a runtime integration: /dev/kfd and
-		// the render nodes of this host's AMD GPUs, plus their numeric gids.
-		devs, gids := amdAccess()
+		// the render nodes of this host's AMD GPUs (the first GPUCount of
+		// them when the limit is below the board), plus their numeric gids.
+		devs, gids := amdAccess(spec.GPUCount)
 		if !spec.Privileged {
 			for _, d := range devs {
 				args = append(args, "--device", d)

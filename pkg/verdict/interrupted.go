@@ -30,6 +30,21 @@ func IsWindowedCount(name string) bool {
 		m.Aggregation == contract.AggSum
 }
 
+// WindowedCounts is the windowed counts (IsWindowedCount) among metrics, or nil
+// when there are none.
+func WindowedCounts(metrics map[string]string) map[string]string {
+	var counts map[string]string
+	for name, raw := range metrics {
+		if IsWindowedCount(name) {
+			if counts == nil {
+				counts = make(map[string]string)
+			}
+			counts[name] = raw
+		}
+	}
+	return counts
+}
+
 // InterruptedFaults returns the gates that the windowed counts of an
 // INTERRUPTED execution already violate beyond retraction.
 //
@@ -49,12 +64,7 @@ func IsWindowedCount(name string) bool {
 // here; it is an Error, which is what the execution already is). The result is
 // nil when nothing is proven.
 func InterruptedFaults(metrics map[string]string, thresholds []contract.Threshold) []Violation {
-	counts := make(map[string]string)
-	for name, raw := range metrics {
-		if IsWindowedCount(name) {
-			counts[name] = raw
-		}
-	}
+	counts := WindowedCounts(metrics)
 	if len(counts) == 0 {
 		return nil
 	}

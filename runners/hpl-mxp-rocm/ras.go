@@ -16,7 +16,7 @@ import (
 // rasWindowBin is ras_window.cc: the shared amd_ras.h window every -rocm runner
 // keeps around its run, built into the image beside this wrapper. A variable so
 // a test can stand a script in for it.
-var rasWindowBin = "/usr/local/bin/hpl-mxp-ras-window"
+var rasWindowBin = envOr("BURNIN_HPL_MXP_RAS_WINDOW", "/usr/local/bin/hpl-mxp-ras-window")
 
 const (
 	rasReady      = "open"

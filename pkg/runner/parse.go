@@ -161,8 +161,24 @@ type Result struct {
 	Verdict  Verdict
 	ExitCode int
 	// Metrics are keyed by CANONICAL name (see pkg/contract), not by whatever
-	// the runner printed.
+	// the runner printed. Empty whenever Verdict is Error: see Partial.
 	Metrics map[string]string
+	// Partial is what an execution that ended in Error printed as key=value
+	// lines, by canonical name: the progress snapshots a soak prints every
+	// interval, a stage breadcrumb, the identity it read before it gave up.
+	// The runner contract gives an Error no measurand (nothing finished, so
+	// nothing was measured), and a snapshot is the run so far, not its
+	// measurement. A Skip keeps its key=value lines in Metrics: what it prints
+	// is the identity it read to decide the part is out of scope, which no
+	// gate is evaluated against on that path.
+	//
+	// It is NEVER read by a gate. Its one reader is the interrupted-fault rule
+	// (verdict.InterruptedFaults), which takes only windowed fault counts
+	// under a ceiling: a count observed before the run was ended is a lower
+	// bound, so it can prove a fault and can never help a part pass.
+	//
+	// Metrics and Partial are never both non-empty. See WithholdMeasurands.
+	Partial map[string]string
 	// Unmeasurable is the set of canonical names the runner explicitly declared
 	// unmeasurable on this hardware (the "n/a" sentinel). It is kept SEPARATE
 	// from Metrics, and the two are disjoint: an unmeasurable name has no
@@ -204,6 +220,54 @@ type Result struct {
 // on the hardware it ran against.
 func (r Result) IsUnmeasurable(name string) bool { return r.Unmeasurable[name] }
 
+// WithholdMeasurands moves Metrics into Partial when the verdict is Error, and
+// returns the result unchanged otherwise. Parse applies it; a
+// dispatcher that turns a result into an Error after parsing (a pod killed at
+// its deadline, a log it could not read) applies it again, so an Error
+// carries no measurand however it became one.
+func (r Result) WithholdMeasurands() Result {
+	if r.Verdict != VerdictError {
+		return r
+	}
+	return r.Withhold()
+}
+
+// Withhold moves Metrics into Partial whatever the verdict. It is for a
+// dispatcher whose verdict on the execution is Error although the runner's was
+// not (a soak window that stopped short, a run its watchdog ended).
+func (r Result) Withhold() Result {
+	if len(r.Metrics) == 0 {
+		return r
+	}
+	partial := make(map[string]string, len(r.Partial)+len(r.Metrics))
+	for k, v := range r.Partial {
+		partial[k] = v
+	}
+	for k, v := range r.Metrics {
+		partial[k] = v
+	}
+	r.Partial = partial
+	r.Metrics = map[string]string{}
+	return r
+}
+
+// Printed is every key=value the runner printed with a value, judged or not:
+// Metrics, or Partial when the verdict withheld them. Only the interrupted-
+// fault rule may read it; a gate reads Metrics.
+func (r Result) Printed() map[string]string {
+	if len(r.Partial) == 0 {
+		return r.Metrics
+	}
+	out := make(map[string]string, len(r.Partial)+len(r.Metrics))
+	for k, v := range r.Partial {
+		out[k] = v
+	}
+	for k, v := range r.Metrics {
+		out[k] = v
+	}
+	return out
+}
+
 // ReportedNothing reports whether the parse found NO key=value line at all: no
 // metric, no "n/a" declaration, not even a name the contract rejected. Half of
 // the runner contract came back — the exit code — and the other half is simply
@@ -222,6 +286,9 @@ func (r Result) IsUnmeasurable(name string) bool { return r.Unmeasurable[name] }
 // this package, and a predicate this load-bearing must not be re-derived — two
 // callers disagreeing about whether a runner reported anything is two callers
 // disagreeing about whether a node is broken.
+//
+// Partial does not count: an Error reported no measurand, whatever it printed,
+// so nothing (a node agent's window, say) is merged into one.
 func (r Result) ReportedNothing() bool {
 	return len(r.Metrics) == 0 && len(r.Unmeasurable) == 0 && len(r.InvalidNames) == 0
 }
@@ -674,7 +741,10 @@ func Parse(kind, stdout string, exitCode int) Result {
 	if unregistered != "" {
 		res.Message = unregistered
 	}
-	return res
+	// An Error measured nothing, whatever it printed on the way: a soak
+	// SIGTERMed after a progress snapshot has the snapshot on stdout, and it is
+	// the run so far, not a measurement. It is kept, apart, in Partial.
+	return res.WithholdMeasurands()
 }
 
 // describeSet renders a kind's marker set for a message.

@@ -135,6 +135,12 @@ func (t *tally) add(s solve) {
 // emit prints the window's solve metrics. Only the root rank calls it: the
 // solve is one answer about the whole collective.
 func (t *tally) emit() {
+	if t.solves == 0 {
+		// No solve reported a residual: nothing was measured, so nothing is
+		// printed — a count of zero solves on an Error run would read as a
+		// measurement of the hardware.
+		return
+	}
 	metric("hplMxpSolves", strconv.Itoa(t.solves))
 	metric("hplMxpResidualFailures", strconv.Itoa(t.failures))
 	if t.haveGflops {

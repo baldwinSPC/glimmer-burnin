@@ -410,10 +410,10 @@ func TestParse_ComputeSmokeExitContract(t *testing.T) {
 			}
 			// Identity is printed before every gate, so even a run that never
 			// launched a kernel records which image met which part. An Error
-			// with no evidence is untriageable.
-			if got.Metrics["builtCudaArch"] != "sm_121a" {
+			// with no evidence is untriageable; an Error keeps it in Partial.
+			if got.Printed()["builtCudaArch"] != "sm_121a" {
 				t.Errorf("builtCudaArch = %q, want the arch to survive on every path: %v",
-					got.Metrics["builtCudaArch"], got.Metrics)
+					got.Printed()["builtCudaArch"], got.Printed())
 			}
 			if len(got.InvalidNames) != 0 {
 				t.Errorf("our own runner emitted names the contract rejects: %v", got.InvalidNames)
@@ -853,8 +853,73 @@ func TestParse_RunnerMalfunctionIsErrorNotFail(t *testing.T) {
 	if got.Verdict != VerdictError {
 		t.Errorf("Verdict = %q, want Error; a broken runner is not a broken GPU", got.Verdict)
 	}
-	if got.Metrics["dcgmVersion"] != "3.3.9" {
+	if got.Partial["dcgmVersion"] != "3.3.9" {
 		t.Error("evidence printed before the malfunction was discarded")
+	}
+	if len(got.Metrics) != 0 {
+		t.Errorf("an Error carries no measurement, but Metrics = %v", got.Metrics)
+	}
+}
+
+// A soak SIGTERMed after a progress snapshot has the snapshot on stdout. The
+// Error carries none of it as a measurement: every key goes to Partial, which
+// no gate reads, and a gate on a snapshot key fails closed.
+func TestParse_AnErrorAfterAProgressSnapshotCarriesNoMeasurand(t *testing.T) {
+	stdout := "snapshot_seq=1\npeak_temp_c=70.0\nsustained_throughput_tflops=268.4\nmiscompares=2\n" +
+		"snapshot_seq=2\npeak_temp_c=71.0\nsustained_throughput_tflops=268.1\nmiscompares=3\n"
+	for _, code := range []int{-1, 3, 137, 143} {
+		got := Parse("thermal-soak", stdout, code)
+		if got.Verdict != VerdictError {
+			t.Fatalf("exit %d: Verdict = %q, want Error", code, got.Verdict)
+		}
+		if len(got.Metrics) != 0 {
+			t.Errorf("exit %d: Metrics = %v, want none on an Error", code, got.Metrics)
+		}
+		if !got.ReportedNothing() {
+			t.Errorf("exit %d: an Error reported a measurement", code)
+		}
+		want := map[string]string{"snapshotSeq": "2", "gpuTempC": "71.0", "sustainedThroughputTflops": "268.1",
+			"miscompares": "3"}
+		for k, v := range want {
+			if got.Partial[k] != v {
+				t.Errorf("exit %d: Partial[%s] = %q, want %q (the last snapshot)", code, k, got.Partial[k], v)
+			}
+		}
+	}
+	// The same lines on a Pass or a Fail are the measurement.
+	for _, code := range []int{0, 1} {
+		got := Parse("thermal-soak", stdout, code)
+		if got.Metrics["gpuTempC"] != "71.0" || len(got.Partial) != 0 {
+			t.Errorf("exit %d: Metrics = %v, Partial = %v; want the readings in Metrics", code, got.Metrics, got.Partial)
+		}
+	}
+	// A Skip keeps the identity it read to decide.
+	if got := Parse("compute-smoke", "gpu_name=X\nFP4_GEMM_SKIP: out of scope\n", 2); got.Metrics["gpuName"] != "X" {
+		t.Errorf("a Skip's identity moved out of Metrics: %v", got.Metrics)
+	}
+}
+
+// A dispatcher's own Error (a deadline, an unreadable log) withholds as
+// Parse does; Withhold is unconditional, and both keep Partial's earlier keys.
+func TestWithholdMeasurands(t *testing.T) {
+	r := Parse("thermal-soak", "peak_temp_c=70\n", 0)
+	if same := r.WithholdMeasurands(); len(same.Metrics) != 1 || len(same.Partial) != 0 {
+		t.Fatalf("a Pass was withheld: %+v", same)
+	}
+	r.Verdict = VerdictError
+	w := r.WithholdMeasurands()
+	if len(w.Metrics) != 0 || w.Partial["gpuTempC"] != "70" {
+		t.Fatalf("WithholdMeasurands on an Error: Metrics %v, Partial %v", w.Metrics, w.Partial)
+	}
+	if r.Metrics["gpuTempC"] != "70" {
+		t.Fatal("WithholdMeasurands modified the receiver's map")
+	}
+	if p := w.Printed(); p["gpuTempC"] != "70" {
+		t.Fatalf("Printed() = %v", p)
+	}
+	pass := Parse("thermal-soak", "peak_temp_c=70\n", 0).Withhold()
+	if len(pass.Metrics) != 0 || pass.Partial["gpuTempC"] != "70" {
+		t.Fatalf("Withhold: Metrics %v, Partial %v", pass.Metrics, pass.Partial)
 	}
 }
 

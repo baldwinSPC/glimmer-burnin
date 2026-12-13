@@ -45,8 +45,8 @@ func TestAGPULimitBelowTheBoardIsolatesThatManyDevices(t *testing.T) {
 			[]string{"--gpus all"}, []string{"device="}, ""},
 		{"a MIG slice is not a device count", limited("nvidia.com/mig-1g.5gb", "1"), map[string]int{"nvidia": 4}, GPUFlagDockerNative,
 			[]string{"--gpus all"}, []string{"device="}, ""},
-		// AMD's devices are passed as nodes and not isolated here; the budget
-		// makes the runner refuse to fold devices it was not handed.
+		// AMD's render nodes are isolated too (amddevices_test.go, which needs
+		// a device tree); here, that the budget travels with them.
 		{"AMD below the board carries the budget", limited("amd.com/gpu", "1"), map[string]int{"amd": 8}, GPUFlagDockerNative,
 			[]string{"--device /dev/kfd"}, []string{"--gpus"}, "amd.com/gpu=1"},
 	}

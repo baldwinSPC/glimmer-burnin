@@ -144,8 +144,8 @@ func TestAMissingModuleIsAnErrorEvenThoughEverythingPresentPassed(t *testing.T) 
 	if code != exitError {
 		t.Fatalf("code %d\n%s", code, out)
 	}
-	if res.Metrics["testsNotRun"] != "1" || !strings.Contains(res.Metrics["diagModules"], "pebb=error") {
-		t.Errorf("metrics = %v", res.Metrics)
+	if res.Printed()["testsNotRun"] != "1" || !strings.Contains(res.Printed()["diagModules"], "pebb=error") {
+		t.Errorf("metrics = %v", res.Printed())
 	}
 }
 
@@ -306,8 +306,8 @@ func TestMarkerLineIsNeverParsedAsAMetric(t *testing.T) {
 		var out bytes.Buffer
 		code := finish(&out, rep, tc.code, tc.marker, tc.reason)
 		res := runner.Parse("rvs-diag", out.String(), code)
-		if !strings.HasPrefix(res.Message, tc.marker) || len(res.Metrics) != 1 {
-			t.Errorf("%s: message %q metrics %v", tc.marker, res.Message, res.Metrics)
+		if !strings.HasPrefix(res.Message, tc.marker) || len(res.Printed()) != 1 {
+			t.Errorf("%s: message %q metrics %v", tc.marker, res.Message, res.Printed())
 		}
 	}
 }

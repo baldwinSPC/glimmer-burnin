@@ -406,7 +406,7 @@ func TestModeMetricsAreRegisteredLabels(t *testing.T) {
 		"migMode", "ccMode", "virtualizationMode", "computePartition", "memoryPartition",
 		"acceleratorModesUndeclared",
 	} {
-		v, ok := r.res.Metrics[name]
+		v, ok := r.res.Printed()[name]
 		if !ok {
 			t.Errorf("%s not emitted:\n%s", name, r.out)
 			continue
@@ -423,7 +423,7 @@ func TestModeMetricsAreRegisteredLabels(t *testing.T) {
 			t.Errorf("%s must be registered as Evidence (not safe to threshold on)", name)
 		}
 	}
-	if got := r.res.Metrics["acceleratorModesUndeclared"]; got !=
+	if got := r.res.Printed()["acceleratorModesUndeclared"]; got !=
 		"mig:enabled,cc:on,virtualization:vgpu,computePartition:cpx,memoryPartition:nps4" {
 		t.Errorf("acceleratorModesUndeclared = %q", got)
 	}

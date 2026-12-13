@@ -341,12 +341,13 @@ void processDevice(int index, long windowSecondsTotal, long bufferMiB, long copy
 		// Fail > Error > Skip > Pass precedence across devices.
 		const long bad = burnin::firstMismatch(hostDst, hostSrc, elems, 0.0);
 		if (bad >= 0) {
-			cleanup();
+			// Format before cleanup(): it frees hostDst and hostSrc.
 			char why[256];
 			std::snprintf(why, sizeof(why),
 			              "device %d: data corruption: element %ld of the host->device->host round "
 			              "trip came back as %g, expected %g",
 			              index, bad, static_cast<double>(hostDst[bad]), static_cast<double>(hostSrc[bad]));
+			cleanup();
 			out->exitCode = kExitFail;
 			out->reason = why;
 			return;
@@ -416,11 +417,12 @@ void processDevice(int index, long windowSecondsTotal, long bufferMiB, long copy
 	// tolerance here would only mask a fault.
 	const long badTriad = burnin::firstMismatch(hostDst, want.data(), elems, 0.0);
 	if (badTriad >= 0) {
-		cleanup();
+		// Format before cleanup(): it frees hostDst.
 		char why[256];
 		std::snprintf(why, sizeof(why),
 		              "device %d: data corruption: triad element %ld is %g, expected %g", index, badTriad,
 		              static_cast<double>(hostDst[badTriad]), static_cast<double>(want[badTriad]));
+		cleanup();
 		out->exitCode = kExitFail;
 		out->reason = why;
 		return;
@@ -892,17 +894,26 @@ static int runMain() {
 	}
 	const KernelLog klog = collectKernelLog(&xidWatch, &xidTally, results);
 	const peermatrix::Summary ps = peermatrix::summarize(peer.cells);
-	if (ps.readMeasured) {
+	// n/a is a declaration about hardware this run LOOKED at. When no device
+	// got as far as a measurement (every one refused or errored in setup),
+	// nothing was looked at, and every measurand below is omitted instead.
+	bool anyMeasured = false;
+	for (const auto &r : results) anyMeasured = anyMeasured || !r.values.empty();
+	if (!anyMeasured) {
+		// Omitted: see above.
+	} else if (ps.readMeasured) {
 		std::printf("peer_read_bandwidth_gbs=%.2f\npeerReadBandwidthMaxGBs=%.2f\n", ps.readMin, ps.readMax);
 	} else {
 		std::printf("peer_read_bandwidth_gbs=n/a\npeerReadBandwidthMaxGBs=n/a\n");
 	}
-	if (ps.writeMeasured) {
+	if (!anyMeasured) {
+	} else if (ps.writeMeasured) {
 		std::printf("peer_write_bandwidth_gbs=%.2f\npeerWriteBandwidthMaxGBs=%.2f\n", ps.writeMin, ps.writeMax);
 	} else {
 		std::printf("peer_write_bandwidth_gbs=n/a\npeerWriteBandwidthMaxGBs=n/a\n");
 	}
-	if (ps.latencyMeasured) {
+	if (!anyMeasured) {
+	} else if (ps.latencyMeasured) {
 		std::printf("peerLatencyMaxUs=%.2f\n", ps.latencyMaxUs);
 	} else {
 		std::printf("peerLatencyMaxUs=n/a\n");
@@ -995,11 +1006,13 @@ static int runMain() {
 	// declaration a single device made before this conversion — "the runner
 	// looked and found nothing to report" — rather than an omission, which is
 	// what preserves this runner's meaning on the single-device path this
-	// conversion must leave unchanged.
+	// conversion must leave unchanged. A path SOME device timed and another
+	// did not is neither: the fold has no node figure for it (device_fold.h),
+	// and it is omitted so a gate on it fails closed.
 	for (const Case &c : kCopyCases) {
 		if (auto it = folded.values.find(c.minKey); it != folded.values.end()) {
 			std::printf("%s=%.2f\n", c.minKey, it->second);
-		} else {
+		} else if (anyMeasured && folded.unreported.count(c.minKey) == 0) {
 			std::printf("%s=n/a\n", c.minKey);
 		}
 	}
@@ -1007,7 +1020,7 @@ static int runMain() {
 	// Device 0's own max/spread evidence per copy path — not folded, mirroring
 	// how clockprobe.cu treats maxSmClockPct and the rest of its per-device
 	// evidence as "Once, device 0's" rather than a cross-device fold.
-	if (!results.empty()) {
+	if (!results.empty() && !results.front().values.empty()) {
 		const DeviceResult &d0 = results.front();
 		const burnin::Samples *sets[] = {&d0.h2d, &d0.d2h, &d0.d2d};
 		for (int i = 0; i < 3; i++) {
@@ -1034,7 +1047,7 @@ static int runMain() {
 	// on its own.
 	if (auto it = folded.values.find("memory_bandwidth_gbs"); it != folded.values.end()) {
 		std::printf("memory_bandwidth_gbs=%.2f\n", it->second);
-	} else {
+	} else if (anyMeasured && folded.unreported.count("memory_bandwidth_gbs") == 0) {
 		std::printf("memory_bandwidth_gbs=n/a\n");
 	}
 
