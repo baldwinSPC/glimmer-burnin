@@ -658,6 +658,9 @@ func podForTest(
 		volumes = append(volumes, scratch...)
 		container.VolumeMounts = append(container.VolumeMounts, scratchMount...)
 	}
+	shm, shmMount := sharedMemoryVolume(spec, container.VolumeMounts)
+	volumes = append(volumes, shm...)
+	container.VolumeMounts = append(container.VolumeMounts, shmMount...)
 
 	labels := map[string]string{
 		labelRun():     run.Name,
@@ -732,8 +735,8 @@ func podForTest(
 			// same reasoning as Volumes below.
 			InitContainers: initContainers,
 			// Nil unless the test declared host mounts or Prepare steps, or its
-			// kind runs with a read-only root (which gets a /tmp emptyDir), so
-			// a test that asked for no host access gets no hostPath volume.
+			// kind runs with a read-only root (which gets a /tmp emptyDir) or
+			// passes data through shared memory (a /dev/shm emptyDir), so a test that asked for no host access gets no hostPath volume.
 			Volumes: volumes,
 			// No runner talks to the apiserver: the runner contract is an exit
 			// code and stdout. A token nothing uses is a token anything can

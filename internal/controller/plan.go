@@ -236,6 +236,9 @@ func buildPlanWithLabels(
 	if err := refuseCapabilitiesWithoutRunAsUserZero(tests); err != nil {
 		return nil, err
 	}
+	if err := burninplan.RefuseInvalidSharedMemorySize(tests); err != nil {
+		return nil, err
+	}
 	// GPU count unknown here, so the 4-GPU basis; the runner rescales on the node.
 	if err := burninplan.RefuseDCGMDurationBelowLevel(tests, 0); err != nil {
 		return nil, err

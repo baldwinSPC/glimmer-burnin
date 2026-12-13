@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
@@ -847,6 +848,19 @@ type RunnerSpec struct {
 	// It is honoured at every scope; it is only load-bearing at Pair.
 	// +optional
 	ReadinessProbe *corev1.Probe `json:"readinessProbe,omitempty"`
+
+	// SharedMemorySize is the size of the runner's /dev/shm: a memory-backed
+	// emptyDir with this sizeLimit in a cluster, `--shm-size` under `burnin
+	// run`.
+	//
+	// Unset, the kinds whose runners pass data between ranks through shared
+	// memory (nccl, which covers RCCL images, and hpl-mxp) get 8Gi, and every
+	// other kind keeps the runtime's own 64 MB. Set, it applies to any kind,
+	// a custom one included. It is a ceiling, not a reservation: pages are
+	// charged to the container's memory only as they are written. A size that
+	// is not positive is refused at plan time.
+	// +optional
+	SharedMemorySize *resource.Quantity `json:"sharedMemorySize,omitempty"`
 }
 
 // VendorImage pins one accelerator vendor's runner image.
