@@ -30,6 +30,9 @@ package runners
 //	CUDASHIM_FAULT_AFTER     (default 1) completions have been asked for, the
 //	                         context faults, and that call and every later one
 //	                         answers the fault, as a real sticky context error
+//	CUDASHIM_COPY_MARK       a file path: one byte is appended to it for each of
+//	                         the first eight memcpy calls the runner makes, so
+//	                         a test can tell how far the runner has got
 //	CUDASHIM_CC              compute capability "major.minor" (default 9.0)
 //	HIPSHIM_GFX              gcnArchName (default gfx942:sramecc+:xnack-)
 //
@@ -136,6 +139,18 @@ inline bool driverMissing() { return std::strcmp(env("CUDASHIM_DRIVER", "ok"), "
 inline bool hung() { return std::getenv("CUDASHIM_HANG") != nullptr; }
 inline int deviceCount() { return static_cast<int>(buses().size()); }
 inline bool validDevice(int d) { return d >= 0 && d < deviceCount(); }
+// copied appends a byte to CUDASHIM_COPY_MARK for each of the first eight copy
+// calls: the file's size is how many copies the runner has issued, the
+// evidence a test waits on instead of a sleep.
+inline void copied() {
+  static std::atomic<int> n{0};
+  const char *p = std::getenv("CUDASHIM_COPY_MARK");
+  if (p == nullptr || *p == '\0' || n.fetch_add(1) >= 8) return;
+  if (FILE *f = std::fopen(p, "a")) {
+    std::fputc('.', f);
+    std::fclose(f);
+  }
+}
 // faultCode is the sticky error the context answers once it has faulted.
 inline cudaError_t faultCode() {
   const char *f = env("CUDASHIM_FAULT", "");
@@ -301,16 +316,19 @@ inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKi
   } else if (cudaError_t e = cudashim::gate()) {
     return e;
   }
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }
 inline cudaError_t cudaMemcpyAsync(void *dst, const void *src, size_t n, cudaMemcpyKind, cudaStream_t = nullptr) {
   if (cudaError_t e = cudashim::gate()) return e;
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }
 inline cudaError_t cudaMemcpyPeer(void *dst, int, const void *src, int, size_t n) {
   if (cudaError_t e = cudashim::gate()) return e;
+  cudashim::copied();
   std::memcpy(dst, src, n);
   return cudaSuccess;
 }

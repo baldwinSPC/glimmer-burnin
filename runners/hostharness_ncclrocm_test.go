@@ -191,7 +191,7 @@ func init() {
 		{
 			id: caseTelemetryMissing, name: "no amdgpu card in sysfs",
 			env:    with(),
-			during: amdFatalKmsgAfter(500*time.Millisecond, busA),
+			during: amdFatalKmsgAfter(busA),
 			want:   errorOrFail,
 			absent: []string{"amd_ras_umc_ue_window", "amd_bad_pages_window"},
 		},
