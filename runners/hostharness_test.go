@@ -503,3 +503,27 @@ var errorOrFail = []runner.Verdict{runner.VerdictError, runner.VerdictFail}
 
 // onlyError is an interrupted run that must not even claim a finding.
 var onlyError = []runner.Verdict{runner.VerdictError}
+
+// declareNotApplicable turns a gap into "not applicable", with the reason: a
+// fault that cannot arise for this runner at all (it drives no external tool,
+// it reads no such counter).
+func declareNotApplicable(dir string, id caseID, reason string) {
+	row := conformanceMatrix[dir]
+	delete(row.gaps, id)
+	if row.notApplicable == nil {
+		row.notApplicable = map[caseID]string{}
+	}
+	row.notApplicable[id] = reason
+	conformanceMatrix[dir] = row
+}
+
+// markNeedsHardware restates a gap as one only real hardware can close, with
+// the reason. Nothing a host can simulate may be left here.
+func markNeedsHardware(dir string, id caseID, reason string) {
+	row := conformanceMatrix[dir]
+	if row.gaps == nil {
+		row.gaps = map[caseID]string{}
+	}
+	row.gaps[id] = reason + "; " + needsHardware
+	conformanceMatrix[dir] = row
+}

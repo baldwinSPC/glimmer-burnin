@@ -69,6 +69,10 @@ var optionalCases = []caseID{caseUnusableRequest}
 // issue that builds those (fake NVML, fixture sysfs, stubbed kernels).
 const needsDeviceSimulation = "needs device simulation (#771)"
 
+// needsHardware is the gap text for a path only real hardware can reach: not a
+// fault a stand-in driver, a fixture tree or a fake tool can stage.
+const needsHardware = "needs real hardware (HW-ISSUE)"
+
 // conformance is one runner's row of the matrix.
 type conformance struct {
 	// measurands are the keys (as the runner PRINTS them) that only a real
