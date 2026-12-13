@@ -3,6 +3,7 @@ package simdevice
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -33,7 +34,33 @@ type Runner struct {
 	// mean the image has no such gate. A test holds both to the source.
 	KernelMajor int
 	ScopeMajors []int
+	// Spreads are the peer spreads the image prints, in its own order: its
+	// devices::SpreadSpec table (held to the source by a test), read from
+	// SpreadSource where that is not Source (the soak engines print theirs
+	// from the shared soak_core.cuh / soak_core_rocm.h).
+	Spreads      []Spread
+	SpreadSource string
 }
+
+// Spread is one peer spread a runner prints: Key is printed as
+// (hi − lo) / hi × 100 over the per-device values of Of, the way
+// device_fold.h's spreadOf computes it. Absolute mirrors SpreadSpec's
+// absoluteFigure (n/a on a heterogeneous board, which no simulated node is).
+// Literal is a spread the runner prints itself rather than through a
+// SpreadSpec table (p2p_soak.h's link spreads); an empty Of is a spread over
+// time windows, which simulated windows never have. Unreported says why a
+// spread in the table never reaches stdout on real hardware either, and is
+// then never printed here.
+type Spread struct {
+	Key, Of    string
+	Absolute   bool
+	Literal    bool
+	Unreported string
+}
+
+// soakSpreads is the soak engines' SpreadSpec table, the same in
+// soak_core.cuh and soak_core_rocm.h.
+var soakSpreads = []Spread{{Key: "sustainedClockSpreadPct", Of: "sustained_clock_pct"}}
 
 // Covers reports whether the image's kernel runs on part p at all.
 func (r *Runner) Covers(p Part) bool {
@@ -80,6 +107,9 @@ type DeviceKind struct {
 	Alt []*Runner
 	// PeerKeys are n/a with fewer than two devices: there is no peer path.
 	PeerKeys []string
+	// PeersOnly is a kind with nothing to measure on one device: p2p_soak.h
+	// skips it before measuring anything.
+	PeersOnly bool
 }
 
 // DeviceKinds is every TestKind whose runner measures accelerators device by
@@ -87,9 +117,13 @@ type DeviceKind struct {
 var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindThermalSoak,
 		NVIDIA: &Runner{Dir: "thermal-soak", Source: "thermal_soak.cu", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
+			// ecc_gate.h in main(), as gpu-burn (soakharness_test.go drives both).
+			FailsOnECC: true,
+			Spreads:    soakSpreads, SpreadSource: "soak_core.cuh",
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
 				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
 		AMD: &Runner{Dir: "thermal-soak-rocm", Source: "thermal_soak_rocm.cc", Marker: "THERMAL_SOAK", FailsOnThrottle: true,
+			Spreads: soakSpreads, SpreadSource: "soak_core_rocm.h",
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "temp_junction_max_c",
 				"temp_mem_max_c", "peak_power_w", "miscompares", "nonfinite_count"},
 			Unmeasurable: []string{"throttle_count", "ecc_errors"}},
@@ -97,28 +131,40 @@ var DeviceKinds = []DeviceKind{
 	{Kind: contract.KindGPUBurn,
 		// Correctness only: temperature and clock are thermal-soak's verdict.
 		NVIDIA: &Runner{Dir: "gpu-burn", Source: "gpu_burn.cu", Marker: "GPU_BURN", FailsOnECC: true,
+			Spreads: soakSpreads, SpreadSource: "soak_core.cuh",
 			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "throttle_events",
 				"errors", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected"}},
 		AMD: &Runner{Dir: "gpu-burn-rocm", Source: "gpu_burn_rocm.cc", Marker: "GPU_BURN",
+			Spreads: soakSpreads, SpreadSource: "soak_core_rocm.h",
 			Fold: []string{"sustained_clock_pct", "tflops", "gpu_temp_c", "power_draw_w", "errors", "nonfinite_count"}},
 	},
 	{Kind: contract.KindPowerSwing,
-		NVIDIA: &Runner{Dir: "power-swing", Source: "power_swing.cu", Marker: "POWER_SWING", FailsOnThrottle: true,
+		NVIDIA: &Runner{Dir: "power-swing", Source: "power_swing.cu", Marker: "POWER_SWING",
+			// main() fails on an uncorrected ECC count but leaves a throttle to a
+			// gate (soakharness_test.go drives both).
+			FailsOnECC: true,
+			Spreads:    soakSpreads, SpreadSource: "soak_core.cuh",
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
 				"throttle_count", "miscompares", "nonfinite_count", "ecc_errors", "ecc_corrected", "ecc_uncorrected", "swing_transitions",
 				"swing_worst_post_ramp_clock_pct", "swing_peak_ramp_power_w", "swing_new_throttle_events",
 				"sync_steps", "sync_step_lag_max_ms", "sync_step_lag_mean_ms"}},
 		AMD: &Runner{Dir: "power-swing-rocm", Source: "power_swing_rocm.cc", Marker: "POWER_SWING",
+			Spreads: soakSpreads, SpreadSource: "soak_core_rocm.h",
 			Fold: []string{"sustained_clock_pct", "sustained_throughput_tflops", "peak_temp_c", "peak_power_w",
 				"miscompares", "nonfinite_count", "swing_transitions", "swing_worst_post_ramp_clock_pct",
 				"swing_peak_ramp_power_w"}},
 	},
 	{Kind: contract.KindClockProbe,
 		NVIDIA: &Runner{Dir: "clockprobe", Source: "clockprobe.cu", Marker: "CLOCKPROBE", FailsOnThrottle: true,
+			Spreads: []Spread{{Key: "sustainedClockSpreadPct", Of: "sustained_clock_pct"},
+				{Key: "fmaThroughputSpreadPct", Of: "sustained_fma_throughput_tflops", Absolute: true,
+					Unreported: "clockprobe.cu never puts sustained_fma_throughput_tflops into a device's values, " +
+						"so spreadOf finds a device without it and omits the spread on every board"}},
 			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "throttled_samples", "throttle_events",
 				"power_limit_catalog_pct", "sm_clock_catalog_pct", "mem_clock_catalog_pct", "mem_clock_pct",
 				"sm_app_clock_default_pct", "mem_app_clock_default_pct"}},
 		AMD: &Runner{Dir: "clockprobe-rocm", Source: "clockprobe_rocm.cc", Marker: "CLOCKPROBE", FailsOnThrottle: true,
+			Spreads: soakSpreads,
 			Fold: []string{"sustained_clock_pct", "min_sm_clock_pct", "gpu_temp_c", "power_limit_catalog_pct",
 				"sm_clock_catalog_pct", "mem_clock_catalog_pct", "mem_clock_pct", "power_limit_ratio_pct"}},
 	},
@@ -131,12 +177,12 @@ var DeviceKinds = []DeviceKind{
 			Fold: []string{"nonfinite_count", "max_abs_error"}, KernelMajor: 10, ScopeMajors: []int{12, 10}}},
 	},
 	{Kind: contract.KindGemmSweep,
-		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP",
+		NVIDIA: &Runner{Dir: "gemm-sweep", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP", Spreads: gemmSpreads,
 			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
 				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples",
 				"throttle_events", "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
 				"enforced_power_limit_w"}},
-		AMD: &Runner{Dir: "gemm-sweep-rocm", Source: "gemm_sweep_rocm.cc", Marker: "GEMM_SWEEP",
+		AMD: &Runner{Dir: "gemm-sweep-rocm", Source: "gemm_sweep_rocm.cc", Marker: "GEMM_SWEEP", Spreads: gemmSpreads,
 			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
 				"gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
 	},
@@ -163,10 +209,13 @@ var DeviceKinds = []DeviceKind{
 	},
 	{Kind: contract.KindP2PLinkSoak,
 		// The engine and its fold table are p2p_soak.h, one copy in runners/common.
-		NVIDIA: &Runner{Dir: "p2p-link-soak", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
-		AMD:    &Runner{Dir: "p2p-link-soak-rocm", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold},
-		// Every key is a peer link's: one device has none.
-		PeerKeys: p2pLinkSoakFold,
+		NVIDIA: &Runner{Dir: "p2p-link-soak", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold,
+			Spreads: p2pLinkSoakSpreads},
+		AMD: &Runner{Dir: "p2p-link-soak-rocm", Source: "p2p_soak.h", Marker: "P2P_LINK_SOAK", Fold: p2pLinkSoakFold,
+			Spreads: p2pLinkSoakSpreads},
+		// Every key is a peer link's: one device has none, and the engine
+		// skips it.
+		PeerKeys: p2pLinkSoakFold, PeersOnly: true,
 	},
 	{Kind: contract.KindMemoryBW,
 		// nvbandwidth iterates the devices itself, so the CUDA image has no
@@ -175,7 +224,8 @@ var DeviceKinds = []DeviceKind{
 			Fold: []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs",
 				"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"}},
 		AMD: &Runner{Dir: "memory-bw-rocm", Source: "memory_bw_rocm.cc", Marker: "MEMORY_BW",
-			Fold: []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs", "memory_bandwidth_gbs"}},
+			Spreads: []Spread{{Key: "hostToDeviceBandwidthSpreadPct", Of: "h2d_bandwidth_gbs", Absolute: true}},
+			Fold:    []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs", "memory_bandwidth_gbs"}},
 		PeerKeys: []string{"peer_read_bandwidth_gbs", "peer_write_bandwidth_gbs"},
 	},
 }
@@ -185,6 +235,16 @@ var pcieLinkSoakFold = []string{"pcie_bandwidth_min_gbs", "pcie_h2d_min_gbs", "p
 	"pcie_h2d_mean_gbs", "pcie_d2h_mean_gbs", "pcie_bandwidth_drift_pct", "pcie_copy_miscompares",
 	"pcie_link_downgrades", "pcie_link_degraded_samples", "pcie_link_samples", "pcie_aer_correctable",
 	"pcie_aer_correctable_per_hour", "pcie_aer_uncorrectable"}
+
+// gemmSpreads is both gemm-sweep images' SpreadSpec table.
+var gemmSpreads = []Spread{{Key: "gemmThroughputSpreadPct", Of: "achieved_tflops", Absolute: true}}
+
+// p2pLinkSoakSpreads are the spreads p2p_soak.h prints itself: across the
+// links' worst-window floors, and across one link's windows over time.
+var p2pLinkSoakSpreads = []Spread{
+	{Key: "p2p_link_bandwidth_spread_pct", Of: "p2p_link_min_bandwidth_gbs", Literal: true},
+	{Key: "p2p_link_window_spread_pct", Literal: true},
+}
 
 // p2pLinkSoakFold is p2p_soak.h's kDeviceFold.
 var p2pLinkSoakFold = []string{"p2p_link_min_bandwidth_gbs", "p2p_miscompares", "p2p_link_errors",
@@ -272,16 +332,32 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 		b.WriteString(line)
 		return b.String(), code, nil
 	}
+	if k.PeersOnly && visible < 2 {
+		fmt.Fprintf(&b, "%s_SKIP: one device allocated; a peer link needs two, so there is nothing to soak\n", r.Marker)
+		return b.String(), 2, nil
+	}
 
 	peer := map[string]bool{}
 	for _, key := range k.PeerKeys {
 		peer[key] = true
+	}
+	// A straggler needs peers to straggle behind. Its figures are the worst
+	// device's, so the fold (Min for every figure a spread is taken of, which
+	// a test holds to pkg/contract) reports them.
+	straggling := n.Has(Straggler) && visible >= 2
+	spreadOf := map[string]bool{}
+	for _, s := range r.Spreads {
+		if s.Of != "" && s.Unreported == "" {
+			spreadOf[s.Of] = true
+		}
 	}
 	eccHit := false
 	eccKeys := map[string]bool{"ecc_errors": true, "ecc_corrected": true, "ecc_uncorrected": true}
 	for _, key := range r.Fold {
 		v := n.valueFor(kind, key)
 		switch {
+		case straggling && spreadOf[key]:
+			v = n.stragglerValue(kind, key)
 		case peer[key] && visible < 2:
 			v = "n/a" // no peer path with one device
 		case eccKeys[key] && !n.Part.ECC:
@@ -307,9 +383,17 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 	kv("worst_device_index", visible-1)
 	kv("worst_device_pci_bus_id", strings.ToUpper(buses[visible-1]))
 	kv("device_homogeneous", "true")
+	for _, s := range r.Spreads {
+		if v, ok := n.spread(kind, s, visible, straggling); ok {
+			kv(s.Key, v)
+		}
+	}
 
+	// A runner that judges its own clock floor judges the worst device's
+	// clock, and a straggler's is the throttled one.
+	clockStraggles := straggling && spreadOf["sustained_clock_pct"]
 	switch {
-	case r.FailsOnThrottle && n.Has(Throttle):
+	case r.FailsOnThrottle && (n.Has(Throttle) || clockStraggles):
 		fmt.Fprintf(&b, "%s_FAIL: the board throttled under load; sustained clock under the floor\n", r.Marker)
 		return b.String(), 1, nil
 	case r.FailsOnECC && eccHit:
@@ -320,13 +404,60 @@ func (n *Node) Stdout(kind string) (string, int, error) {
 	return b.String(), 0, nil
 }
 
+// spread is what the runner prints for one peer spread on this node, and
+// whether it prints it at all: device_fold.h's spreadOf over the visible
+// devices' figures, every peer reading the healthy figure and a straggler its
+// own. One device is n/a through printFold, and prints nothing from
+// p2p_soak.h, which has no link to measure.
+func (n *Node) spread(kind string, s Spread, visible int, straggling bool) (string, bool) {
+	if s.Unreported != "" {
+		return "", false
+	}
+	if visible < 2 {
+		if s.Literal {
+			return "", false
+		}
+		return "n/a", true
+	}
+	if s.Of == "" || !straggling {
+		return "0.00", true // identical devices, identical windows
+	}
+	hi, err1 := strconv.ParseFloat(n.valueFor(kind, s.Of), 64)
+	lo, err2 := strconv.ParseFloat(n.stragglerValue(kind, s.Of), 64)
+	if err1 != nil || err2 != nil || hi <= 0 {
+		return "", false // readings admit no ratio: omitted, never declared
+	}
+	if lo > hi {
+		hi, lo = lo, hi
+	}
+	return fmt.Sprintf("%.2f", (hi-lo)/hi*100), true
+}
+
+// stragglerValue is a straggling device's figure for key: the throttled
+// board's where the unit has one, half the healthy figure where it does not.
+func (n *Node) stragglerValue(kind, key string) string {
+	healthy := n.valueAt(kind, key, n.Has(Throttle))
+	if v := n.valueAt(kind, key, true); v != healthy {
+		return v
+	}
+	f, err := strconv.ParseFloat(healthy, 64)
+	if err != nil {
+		return healthy
+	}
+	return strconv.FormatFloat(f/2, 'f', -1, 64)
+}
+
 // valueFor picks a plausible value for one runner key from the UNIT the
 // contract registers for its canonical name, so a key whose meaning changes in
 // pkg/contract changes what is simulated for it.
 func (n *Node) valueFor(kind, key string) string {
+	return n.valueAt(kind, key, n.Has(Throttle))
+}
+
+// valueAt is valueFor on a device that is, or is not, throttled.
+func (n *Node) valueAt(kind, key string, hot bool) string {
 	name := CanonicalName(kind, key)
 	m, _ := contract.Lookup(name)
-	hot := n.Has(Throttle)
 	switch m.Unit {
 	case contract.UnitPercent:
 		if hot {

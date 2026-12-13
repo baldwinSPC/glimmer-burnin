@@ -1078,6 +1078,11 @@ struct Measurement {
   double elapsedS = 0.0;
   long iterations = 0;
 
+  // correctnessKnown: at least one device completed an iteration and reported
+  // its comparison, so miscompares and nonfinite are counts somebody made. A
+  // run in which no device ran (every device MIG-enabled, or every one failed
+  // setup) prints neither: a 0 there would be a clean result nobody measured.
+  bool correctnessKnown = false;
   unsigned long long miscompares = 0;
   unsigned long long nonfinite = 0;
   // Iterations in which at least one element differed. One corrupted region
@@ -1202,9 +1207,11 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
   std::printf("snapshot_seq=%ld\n", seq);
   std::printf("%s%.2f\n", k.elapsed, m.elapsedS);
   std::printf("%s%ld\n", k.iterations, m.iterations);
-  std::printf("%s%llu\n", k.miscompares, m.miscompares);
-  std::printf("sdc_detections=%ld\n", m.sdcDetections);
-  std::printf("nonfinite_count=%llu\n", m.nonfinite);
+  if (m.correctnessKnown) {
+    std::printf("%s%llu\n", k.miscompares, m.miscompares);
+    std::printf("sdc_detections=%ld\n", m.sdcDetections);
+    std::printf("nonfinite_count=%llu\n", m.nonfinite);
+  }
   if (m.sustainedTflopsKnown) std::printf("%s%.3f\n", k.tflops, m.sustainedTflops);
   if (m.clockKnown) std::printf("sustained_clock_pct=%.2f\n", m.sustainedClockPct);
   if (m.tempKnown) {
@@ -1897,7 +1904,10 @@ inline void fillMeasurementFromFold(Measurement *m, const devices::Folded &f) {
   if (m->powerKnown) m->peakPowerW = v;
   m->throttleKnown = get("throttle_count", &v) || get("throttle_events", &v);
   if (m->throttleKnown) m->throttleEvents = static_cast<long>(v);
-  if (get("miscompares", &v) || get("errors", &v)) m->miscompares = static_cast<unsigned long long>(v);
+  if (get("miscompares", &v) || get("errors", &v)) {
+    m->correctnessKnown = true;
+    m->miscompares = static_cast<unsigned long long>(v);
+  }
   if (get("nonfinite_count", &v)) m->nonfinite = static_cast<unsigned long long>(v);
   if (get("ecc_errors", &v)) {
     m->eccKnown = true;
@@ -2616,9 +2626,13 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   }
   nvmlrt::Return rc = nvml.init();
   if (rc != nvmlrt::kSuccess) {
+    // The reason is read BEFORE close(): nvmlErrorString lives in the library
+    // close() unloads, and calling it afterwards crashed the runner with no
+    // marker (soakharness_test.go found it).
+    const std::string why = std::string("nvmlInit: ") + nvml.errorString(rc);
     emitCommon();
     nvml.close();
-    return errored(k, std::string("nvmlInit: ") + nvml.errorString(rc));
+    return errored(k, why);
   }
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};

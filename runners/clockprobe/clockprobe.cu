@@ -1116,9 +1116,11 @@ int main() {
   }
   nvmlrt::Return rc = nvml.init();
   if (rc != nvmlrt::kSuccess) {
+    // Read before close(), which unloads the library nvmlErrorString lives in.
+    const std::string why = std::string("nvmlInit: ") + nvml.errorString(rc);
     emitCommon();
     nvml.close();
-    return errored(std::string("nvmlInit: ") + nvml.errorString(rc));
+    return errored(why);
   }
   if (nvml.systemGetDriverVersion != nullptr) {
     char driver[96] = {0};

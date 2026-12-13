@@ -243,6 +243,14 @@ func TestSynthesisedOutputSpeaksEachRunnersVocabulary(t *testing.T) {
 						}
 						continue
 					}
+					if k.PeersOnly && p.GPUs < 2 {
+						// p2p_soak.h skips one device before measuring, and
+						// prints no device bookkeeping.
+						if code != 2 {
+							t.Errorf("%s on %s %v: exit %d, want 2", k.Kind, p.Name, faults, code)
+						}
+						continue
+					}
 					if got := res.Metrics["deviceCount"]; got != fmt.Sprint(p.GPUs) {
 						t.Errorf("%s on %s %v: deviceCount = %q, want %d", k.Kind, p.Name, faults, got, p.GPUs)
 					}
