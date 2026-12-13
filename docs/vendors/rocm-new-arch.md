@@ -10,14 +10,14 @@ The [AMD page](amd.md) covers what is shipped and how to run it.
 
 ## 1. Build targets
 
-Every ROCm image compiles device code only for the targets in its Dockerfile's
-`GPU_TARGETS`. AMD has no JIT fallback between targets: `gfx1151` code does not
+Every ROCm image compiles device code only for the targets in
+`runners/common/rocm_targets`, or in a `GPU_TARGETS` build argument that
+overrides it. AMD has no JIT fallback between targets: `gfx1151` code does not
 run on `gfx1100`.
 
-- [ ] Add the target to `ARG GPU_TARGETS` in each image that should cover it:
-  `runners/clockprobe-rocm`, `compute-smoke-rocm`, `gpu-burn-rocm`,
-  `memory-bw-rocm`, `nccl-rocm`, `thermal-soak-rocm`. Update the comment above
-  each list, which says what part each target is.
+- [ ] Add the target to `runners/common/rocm_targets`, the one list every
+  `-rocm` runner builds for. `check_offload.sh` fails an image build whose
+  binary lacks a code object for a listed target.
 - [ ] Check the base image's ROCm version supports the target. For each target
   the compiler must emit code (`--offload-arch=<gfx>`) and the runtime must load
   it. If it does not, raise the `ROCM_IMAGE`/`ROCM_VERSION` pin for that runner
@@ -40,12 +40,17 @@ run on `gfx1100`.
 - [ ] `scopeOf`: can the part do matrix-core GEMM at all? RDNA3+ (WMMA) and
   CDNA (`gfx908` and later, MFMA) are in scope. A new family needs a branch and
   a test case.
-- [ ] `kernelCovers`: does this image's kernel implement that matrix path? The
-  WMMA tile in `wmma_tile.h` is gfx11 builtins. A new family is out of scope for
-  compute-smoke-rocm until its kernel exists. That is an honest skip, not a pass.
-- [ ] `gfx_offload.h` is one copy in `runners/common`, taken by clockprobe-rocm,
-  gpu-burn-rocm, memory-bw-rocm and thermal-soak-rocm with `COPY --from=common`.
-  One change reaches all four.
+- [ ] `kernelCovers` and `matrixPathFor`: does this image's kernel implement
+  that matrix path? `compute_smoke_rocm.cc` has a gfx11 WMMA kernel and a CDNA
+  MFMA kernel (`gfx90a` and later). A part in scope with no kernel is an Error
+  (exit 3, hardware unjudged), not a skip and not a pass.
+- [ ] `gfx_offload.h` is one copy in `runners/common`, taken with
+  `COPY --from=common` by every `-rocm` runner except compute-smoke-rocm,
+  hpl-mxp-rocm and pcie-link-soak-rocm. One change reaches all of them.
+- [ ] Per-target tables in other runners: `gemm-sweep-rocm/gfx_precision.h`
+  (a target with no row is refused, exit 3), `thermal-soak-rocm/thermal_ceiling.h`
+  (per-class temperature ceilings), and `judgedTargets` in
+  `hpl-mxp-rocm/devices.go` (any other target is refused as unjudged).
 
 ## 3. sysfs readers
 
@@ -53,7 +58,8 @@ The ROCm runners read amdgpu's sysfs directly. On some parts the management
 library reports N/A where the driver's files answer.
 
 - [ ] `runners/clockprobe-rocm/sysfs_clocks.h` reads `pp_dpm_sclk`,
-  `gpu_busy_percent`, hwmon `temp1_input` and `power1_average` (falling back to
+  `gpu_busy_percent`, hwmon temperature by `tempN_label` (else `temp1_input`)
+  and `power1_average` (falling back to
   `power1_input`). Check which files the new part exposes, and whether its DPM
   table has the format the parser expects. APUs and discrete parts differ.
   Capture real files into the header's tests. Do not write fixtures from the
@@ -69,14 +75,16 @@ library reports N/A where the driver's files answer.
 
 ## 4. Fault signature tables
 
-- [ ] The soak family's kernel-log watch (`soak_core_rocm.h` in gpu-burn-rocm
-  and thermal-soak-rocm) counts lines matching its amdgpu pattern list
-  (`amdgpu` + `reset`, `amdgpu` + `uncorrectable`). It reports them under the
-  canonical `xidEvents`, which thresholds may also call `acceleratorFaultEvents`.
-  Check the new part's reset and RAS messages still match it. Take the message
-  shapes from a real fault log, not from the driver source alone.
-- [ ] `runners/host-health/kernlog.go` has a broader heuristic,
-  `(?i)amdgpu.*(gpu reset|ras)`. Check it against the same captured lines.
+- [ ] The soak family's kernel-log watch (`runners/common/soak_core_rocm.h`,
+  taken by gpu-burn-rocm, power-swing-rocm and thermal-soak-rocm) counts the
+  lines the FATAL amdgpu rows of `pkg/kernsig` match, generated into
+  `runners/common/kmsg/kernsig_table.h`. It reports them under the canonical
+  `xidEvents`, which thresholds may also call `acceleratorFaultEvents`. Check
+  the new part's reset and RAS messages still match. Take the message shapes
+  from a real fault log, not from the driver source alone.
+- [ ] `runners/host-health` classifies with the same `pkg/kernsig` table (its
+  generated `zz_kernsig.go`); the broad `(?i)amdgpu.*(?:gpu reset|ras)` row
+  is `amdgpu_unclassified`. Check it against the same captured lines.
 
 ## 5. Thresholds and verification
 
@@ -86,5 +94,6 @@ library reports N/A where the driver's files answer.
 - [ ] Do not change a runner's state in `docs/roadmap.md` or `amd.md` until it
   has run on the new part. Until then, the new target is "in tree" for that
   runner.
-- [ ] Rebuild and republish only the images whose `GPU_TARGETS` changed, each
-  with its own pin bump in `pkg/runnerimages/images.go`.
+- [ ] Rebuild and republish only the images whose targets changed (every
+  `-rocm` image, when `rocm_targets` changed), each with its own pin bump in
+  `pkg/runnerimages/images.go`.

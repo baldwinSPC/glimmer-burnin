@@ -14,7 +14,7 @@ verdict should not have to pull in client-go to do it.
 
 ---
 
-## What a receiver must do, in five lines
+## What a receiver must do, in six lines
 
 1. **Reject an envelope whose `version` you do not recognise, or whose
    `schemaVersion` major is newer than yours.** Do not guess at its shape.
@@ -377,15 +377,18 @@ needs either reads the object; the envelope does not carry them.
 
 `kind` currently takes `Unsatisfied`, `NotReported`, `NonNumeric`,
 `NonFinite`, `Contradictory`, `UnmeasurableRequired`,
-`ThresholdValueNonNumeric`, `ThresholdValueNonFinite`. It is finer-grained
+`ThresholdValueNonNumeric`, `ThresholdValueNonFinite`, `FleetOutlier`
+(a fleet gate; its `index` is the gate's position in `spec.fleetGates`, not
+`spec.thresholds`). It is finer-grained
 precisely so new routes can be added without reclassifying the ones already
 there — so **switch on `cause`, and treat an unfamiliar `kind` as its stated
 `cause`**. A single `Failed` test can mix causes.
 
 ### `results[].notEvaluated[]`
 
-`{"metric": …, "reason": …}`. Today the only reason is
-`unmeasurable on this hardware`.
+`{"metric": …, "reason": …}`. For a threshold the reason is
+`unmeasurable on this hardware`; a fleet gate or rack alignment that could not
+judge the node adds an entry with its own reason (`fleet gate …`).
 
 ### `results[].applied[]`
 
@@ -530,7 +533,7 @@ the safe rule.
 
 ---
 
-## The three sinks
+## The sinks
 
 A profile names sinks by name in `spec.sinks`; they must be BurnInSink objects
 **in the same namespace as the run**. The list is pinned into the run's plan at
@@ -543,6 +546,8 @@ its verdict lives only on the BurnInRun object.
 | `Webhook` | push, over HTTPS | The real integration. An external control plane, an ingest service, anything that must not lose a verdict. | Your endpoint must answer one attempt within 15 s. |
 | `ConfigMap` | write, in-cluster | Fleets with no egress. | ~900 KiB for the **whole ConfigMap**, across every run delivering to it. |
 | `Prometheus` | pull, scraped | Dashboards and alerts. | Not durable. Never gate acceptance on it. |
+| `S3` | push, to an S3-compatible bucket | Archive and [history](#s3-sink). | `https` endpoints only. |
+| `OTLP` | push, OTLP/HTTP JSON | An OpenTelemetry collector. See [OTLP](#otlp). | Metrics and verdict logs, not the envelope itself. |
 
 ### Webhook
 
@@ -790,7 +795,9 @@ Reject on `version` and the `schemaVersion` major alone.
   at [`pkg/contract/schema/envelope.schema.json`](../pkg/contract/schema/envelope.schema.json).
   Regenerate it with `go run ./hack/envelopeschema`; `go test ./hack/envelopeschema`
   fails when the committed copy is stale. The schema does not set
-  `additionalProperties: false`, on purpose.
+  `additionalProperties: false`, on purpose. Systems that import envelopes
+  validate against it rather than importing Go packages
+  ([importing-run-summaries.md](importing-run-summaries.md)).
 - `schemaVersion` is `v1`, written as `"v<major>"`. Refuse an envelope whose
   major is greater than the one you understand, and one whose value you cannot
   parse; treat an absent value as `v1`. In Go, `contract.DecodeEnvelope` does

@@ -9,7 +9,7 @@ this repository offered. The consequence was that every consumer wrote its own
 renderer, and they disagreed about the same run; an operator running this project
 standalone got nothing at all, and the only report anybody could produce was a
 closed one. `pkg/report` exists to end that: one assembled input, one shared view
-model, four renderers that cannot contradict each other because they all read the
+model, six renderers that cannot contradict each other because they all read the
 same derived facts.
 
 ---
@@ -50,7 +50,10 @@ A run that has delivered nothing to a ConfigMap sink is the one exception: inste
 of refusing, the command renders the run's current status as ONE delivery, built
 by the operator's own envelope builder (so it is not a second mapping), and says
 so on stderr. It has no checkpoint history, so no history, charts or fault
-timeline. A missing `NodeFingerprint` is best-effort — the report then says less about the hardware,
+timeline. Only `-o html` and `-o markdown`, which carry a banner saying so,
+render it unprompted; every machine-readable format refuses unless
+`--allow-status-fallback` is passed, because a pipeline would read it as a
+delivered record. A missing `NodeFingerprint` is best-effort — the report then says less about the hardware,
 which is honest — but a ConfigMap key that will not decode is a hard error, because
 a report describing three of a run's four deliveries with nothing saying so is the
 one failure mode this package must not have.
@@ -577,7 +580,8 @@ page with inline SVG.
 
 A BurnInSink of type `S3` writes each delivery to an S3-compatible bucket (see
 [sinks](./sinks.md#s3-sink)); sync the bucket to disk and ingest it. Pushing
-metrics to a remote backend is covered by the OTLP format in #816.
+metrics to a remote backend is covered by the `otlp-json` format below and the
+`OTLP` sink ([sinks](./sinks.md#otlp)).
 
 `deploy/grafana/burnin-fleet.json` is a reference Grafana dashboard over the
 operator's own `/metrics`. Those series last only as long as the exporter holds
@@ -622,7 +626,8 @@ An `ExportMetricsServiceRequest` in OTLP/JSON, gauges only:
 `burnin.metric.name`) and `burnin.run.tests` (summary counts). Run identity,
 `final` and `baseline` are resource attributes. Non-numeric or uncaptured metrics
 produce no point (absence is not zero); `Error` and `Failed` stay distinct values.
-Events/logs are not exported.
+This format exports no logs; the `OTLP` sink also posts verdict events to
+`/v1/logs` ([sinks](./sinks.md#otlp)).
 
 ## What a report does not claim
 

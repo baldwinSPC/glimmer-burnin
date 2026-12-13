@@ -180,8 +180,10 @@ metal: CPU, EDAC, NVMe, NIC, thermal zones and accelerator hwmon, at
 `raw/<test>/node-telemetry.jsonl`, and its window aggregates join the test's
 metrics as `nodeEdacUncorrectedErrors`, `nodeCpuPackageTempC`,
 `nodeGpuEccUncorrectedErrors` and the rest
-([node-telemetry.md](../node-telemetry.md#fields)). The operator does not
-publish these yet, so in a cluster they are absent.
+([node-telemetry.md](../node-telemetry.md#fields)). In a cluster the window
+aggregates are merged only when the profile sets `spec.nodeAgent` (a
+`node-telemetry` sidecar beside each runner); without it they are absent, and
+the per-sample series is bare metal only.
 
 Each window is a header line, one line per sample (`v` holds the values,
 keyed `field[label=id]`) and a summary line with the folded metrics and every

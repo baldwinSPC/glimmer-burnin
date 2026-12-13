@@ -179,10 +179,10 @@ merely slow. A fleet with measured baselines should gate
 `peerReadBandwidthGBs`/`peerWriteBandwidthGBs` in its profile, and can set
 `MEMORY_BW_PEER_FLOOR=off` to leave the judgement there.
 
-**The gfx950 rows (MI350X, MI355X) have no effect yet.** This image builds
-device code for `gfx1151 gfx1100 gfx942` only, so a gfx950 device is refused
-(exit 3) before anything runs. The rows are there for when the offload list
-grows.
+**The gfx950 rows (MI350X, MI355X) apply to an image built from this source**,
+which compiles device code for every entry of the shared `rocm_targets` list,
+gfx950 included. An image built before gfx950 joined that list has no code
+for it and refuses a gfx950 device (exit 3) before anything runs.
 
 ### What the matrix decides
 

@@ -8,10 +8,14 @@ so the operator ships a tenancy model and an opt-in set of
 
 ## The model
 
-- **One namespace per team.** Every burn-in object (`BurnInTest`,
+- **One namespace per team.** Every burn-in object a team writes (`BurnInTest`,
   `BurnInProfile`, `BurnInRun`, `BurnInSchedule`, `BurnInSink`) is namespaced,
   and a profile, test or sink is only ever referenced from its own namespace.
   The namespace is the unit of RBAC and the unit of policy.
+- **The operator's own policy is cluster-scoped.** An optional `BurnInPolicy`
+  named `default` lists which namespaces may run at all, which nodes each may
+  target and its ceilings; the operator enforces it at admission. See
+  [concepts](concepts.md#2b-pre-flight-and-occupancy).
 - **Cluster-scoped objects are admin-only.** Namespace labels (below), Nodes,
   node labels and the policies themselves are cluster-scoped. A team can edit its
   own namespace's objects and cannot change the labels that decide what those
@@ -31,7 +35,7 @@ gets the matching access to burn-in objects. Nothing is bound by the chart.
 
 | Role | Burn-in objects |
 |---|---|
-| `burnin-view` | read everything, including `NodeFingerprint` and status |
+| `burnin-view` | read tests, profiles, runs, schedules, sinks and `NodeFingerprint`, including status |
 | `burnin-edit` | create, update, delete tests, profiles, runs, schedules, sinks |
 | `burnin-admin` | edit, plus delete `NodeFingerprint` (the operator recaptures it) |
 
@@ -52,8 +56,9 @@ helm upgrade ... --set 'rbac.watchNamespaces={team-a,team-b}'
 The chart then renders a Role in each listed namespace and in the release
 namespace, and a minimal ClusterRole for what has to stay cluster-wide: Nodes,
 reading the `kube-system` Namespace, `get`/`list` on BurnInRuns everywhere (for
-admission and the cordon reaper) and Pod `list`/`watch` everywhere (so
-pre-flight sees every pod on a target node). It starts the manager with
+admission and the cordon reaper), Pod `list`/`watch` everywhere (so
+pre-flight sees every pod on a target node), and the cluster-scoped
+`BurnInPolicy` and `BurnInFacilityCeiling`. It starts the manager with
 `--watch-namespaces`, which always adds the manager's own namespace, because
 NodeFingerprints live there. BurnInRuns and BurnInSchedules outside the list
 are not reconciled.
@@ -68,7 +73,8 @@ kubectl apply -f config/admission                  # from the manifests
 helm upgrade ... --set admissionPolicies.enabled=true   # from the chart
 ```
 
-The chart renders a byte-identical copy, kept in step by `hack/chart`.
+The chart carries a byte-identical copy, kept in step by `hack/chart`, and
+rewrites the namespace label keys below under its `labelDomain`.
 
 | Policy | Applies to | Denies |
 |---|---|---|

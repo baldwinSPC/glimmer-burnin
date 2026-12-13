@@ -5,14 +5,14 @@ has its own architecture coverage and pinned image. [Hardware results](../../REA
 
 ## Coverage
 
-Every built-in `TestKind` appears here. The state vocabulary — shipped,
+Every built-in `TestKind` that runs on NVIDIA appears here. The state vocabulary — shipped,
 verified, in tree, planned — is defined once in
 [the roadmap](../roadmap.md#the-test-matrix); this table does not invent its own.
 
 | Kind | Measures | State |
 |---|---|---|
 | `compute-smoke` | FP4 block-scaled GEMM, exact instruction path | shipped (burst-only) |
-| `gemm-sweep` | GEMM across FP64→FP4/INT8, one precision per cell | **verified** on GB10; publish [#350] |
+| `gemm-sweep` | GEMM across FP64→FP4/INT8, one precision per cell | shipped ([#350]) |
 | `gpu-burn` | sustained compute, SDC detection | shipped |
 | `thermal-soak` | power and thermal behaviour, throttling | shipped |
 | `power-swing` | power-delivery transient: alternating load on/off, response after each ramp | in tree, **not hardware-verified** ([runner README](../../runners/power-swing/README.md)) |
@@ -24,9 +24,17 @@ verified, in tree, planned — is defined once in
 | `nccl` | collective bandwidth (Pair and Group) | shipped |
 | `memory-stress`, `ib-write-bw` | host memory, RDMA wire | shipped (vendor-free) |
 | `fabric-soak` | iterated RDMA writes over hours | in tree (vendor-free), verify [#283] |
-| `tcp-baseline` | plain TCP throughput and retransmits | in tree (vendor-free), verify [#237] |
-| `disk-io` | storage throughput and latency (direct I/O) | in tree (vendor-free), verify [#242] |
+| `tcp-baseline` | plain TCP throughput and retransmits | shipped (vendor-free); [#237] partial |
+| `disk-io` | storage throughput and latency (direct I/O) | shipped (vendor-free); [#242] partial |
 | `fingerprint-probe` | what the hardware says about itself | in tree (vendor-free), verify [#354] |
+| `vram-pattern` | device memory patterns over the VRAM the soaks never touch | in tree |
+| `p2p-link-soak` | NVLink/P2P peer links held for the soak, per directed link | in tree |
+| `pcie-link-soak` | sustained host↔device copies with link speed/width and AER watch | in tree |
+| `gpudirect-storage` | NVMe↔GPU memory through GPUDirect Storage (host libcufile) | in tree |
+| `hpl-mxp` | sustained mixed-precision solve with a residual check (in-house CUTLASS solver) | in tree |
+| `fabric-bw` | libfabric bandwidth and latency over any provider | in tree (vendor-free) |
+| `memory-retention`, `cpu-soak`, `disk-soak`, `redfish-oob`, `node-cycle` | host memory retention, host CPU and storage soaks, BMC over Redfish, reboot and power-cycle loops | in tree (vendor-free) |
+| `cpu-bench` | host CPU FMA and STREAM bandwidth | **verified** (vendor-free) on GB10 |
 
 [#237]: https://github.com/baldwinSPC/glimmer-burnin/issues/237
 [#242]: https://github.com/baldwinSPC/glimmer-burnin/issues/242

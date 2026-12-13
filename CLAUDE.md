@@ -49,10 +49,10 @@ repo are stated here directly rather than by reference:
 - **Implementation issues are filed here**, in the repo where the code lands,
   and linked to the workstream's tracking issue in the planning repo when one
   exists.
-- **Significant design changes are written up as a design proposal (a GEP,
-  `docs/geps/NNNN-name.md`) and tracked outside this repo**, even when the code
-  lands here — not as a design document in this repo. This project's own design
-  is GEP-0178.
+- **Significant design changes are written up as a numbered design proposal
+  in this repo, `docs/design/NNNN-name.md`**, from `docs/design/0000-template.md`.
+  The process is in `GOVERNANCE.md`. This project's original design predates
+  that and is GEP-0178, kept outside this repo.
 - The dependency and license rules in this file apply most strictly to this
   repo, because it is the one that gets published.
 
@@ -1364,8 +1364,8 @@ as bare TODOs in code:
   workstream's tracking issue in the design-tracking repo when one exists.
 - Bugs, security issues, untested paths → a GitHub issue with a minimal
   reproduction, written so someone without the session's context can act on it.
-- New workstreams or significant design changes → a GEP (`docs/geps/`) in the
-  design-tracking repo, not a design document here.
+- New workstreams or significant design changes → a numbered proposal in
+  `docs/design/` (see `GOVERNANCE.md`).
 
 ---
 

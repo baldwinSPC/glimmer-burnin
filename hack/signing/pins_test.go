@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // A third-party action is code that runs with this repository's token — and, in
@@ -59,15 +61,96 @@ func TestWorkflowToolsPinned(t *testing.T) {
 	if rel := read(t, ".github/workflows/release-cli.yml"); strings.Contains(rel, "~>") {
 		t.Error("release-cli.yml floats goreleaser with a range; pin an exact version")
 	}
-	cosign := regexp.MustCompile(`(?m)cosign-release:\s*v\d+\.\d+\.\d+\s*$`)
-	for _, wf := range []string{
-		".github/workflows/release-cli.yml",
-		".github/workflows/publish-operator.yml",
-		".github/workflows/publish-runner.yml",
-	} {
-		body := read(t, wf)
-		if n := strings.Count(body, "sigstore/cosign-installer@"); n != len(cosign.FindAllString(body, -1)) {
-			t.Errorf("%s: every cosign-installer step needs an exact cosign-release", wf)
+}
+
+// Every sigstore/cosign-installer step, in every workflow, pins the cosign it
+// installs. Without `cosign-release` the action installs its own default, so a
+// cosign-installer bump (v4 defaults to cosign v3) silently changes the signer.
+func TestCosignReleasePinned(t *testing.T) {
+	cosignRelease := regexp.MustCompile(`^\s*cosign-release:\s*v\d+\.\d+\.\d+\s*$`)
+	seen := 0
+	for _, f := range workflowFiles(t) {
+		lines := strings.Split(read(t, strings.TrimPrefix(filepath.ToSlash(f), "../../")), "\n")
+		for i, line := range lines {
+			if !strings.Contains(line, "sigstore/cosign-installer@") || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			seen++
+			if !stepHas(lines, i, cosignRelease) {
+				t.Errorf("%s:%d cosign-installer step has no exact `cosign-release: vX.Y.Z`", filepath.Base(f), i+1)
+			}
 		}
+	}
+	if seen == 0 {
+		t.Fatal("no cosign-installer steps found; the scan is broken")
+	}
+}
+
+// stepHas reports whether the workflow step starting at lines[start] (a
+// `- uses:` line) contains a line matching re before the next step or the end
+// of the steps list.
+func stepHas(lines []string, start int, re *regexp.Regexp) bool {
+	dash := len(lines[start]) - len(strings.TrimLeft(lines[start], " "))
+	for _, l := range lines[start+1:] {
+		trimmed := strings.TrimSpace(l)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if indent := len(l) - len(strings.TrimLeft(l, " ")); indent <= dash {
+			return false
+		}
+		if re.MatchString(l) {
+			return true
+		}
+	}
+	return false
+}
+
+// Dependabot must not propose a base-distro major or a Go major/minor from a
+// FROM line: those need go.mod, every runner GO_IMAGE, the docs and the lint
+// GOTOOLCHAIN to move together, and a distro major is a hardware verification.
+func TestDependabotDockerIgnores(t *testing.T) {
+	var cfg struct {
+		Updates []struct {
+			Ecosystem string `json:"package-ecosystem"`
+			Ignore    []struct {
+				Name  string   `json:"dependency-name"`
+				Types []string `json:"update-types"`
+			} `json:"ignore"`
+		} `json:"updates"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, ".github/dependabot.yml")), &cfg); err != nil {
+		t.Fatalf("parse dependabot.yml: %v", err)
+	}
+	want := map[string][]string{
+		"ubuntu":         {"version-update:semver-major"},
+		"library/ubuntu": {"version-update:semver-major"},
+		"golang":         {"version-update:semver-major", "version-update:semver-minor"},
+	}
+	docker := 0
+	for i, u := range cfg.Updates {
+		if u.Ecosystem != "docker" {
+			continue
+		}
+		docker++
+		got := map[string]map[string]bool{}
+		for _, ig := range u.Ignore {
+			if got[ig.Name] == nil {
+				got[ig.Name] = map[string]bool{}
+			}
+			for _, ty := range ig.Types {
+				got[ig.Name][ty] = true
+			}
+		}
+		for name, types := range want {
+			for _, ty := range types {
+				if !got[name][ty] {
+					t.Errorf("dependabot.yml updates[%d] (docker): missing ignore %s on %s", i, name, ty)
+				}
+			}
+		}
+	}
+	if docker == 0 {
+		t.Fatal("dependabot.yml has no docker entry; the scan is broken")
 	}
 }

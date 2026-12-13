@@ -261,6 +261,9 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 			q := resource.MustParse(fmt.Sprint(count))
 			spec.Resources = corev1.ResourceRequirements{Limits: corev1.ResourceList{res: q}}
 		}
+		if tp.kind == contract.KindHostHealth {
+			spec.Runner = kernelLogGrant()
+		}
 		tests = append(tests, burninv1alpha1.ProfileTest{Inline: &spec})
 	}
 	return &burninv1alpha1.BurnInProfile{
@@ -275,6 +278,24 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 			},
 		},
 		Spec: burninv1alpha1.BurnInProfileSpec{Tests: tests},
+	}
+}
+
+// kernelLogGrant is the three-part /dev/kmsg grant node-acceptance.yaml's
+// host-fault-counters test carries: privileged, uid 0 and the character
+// device mounted. host-health's xidEvents gate is Required, and without a
+// readable kernel log the runner omits the metric (xid_source=none) rather
+// than report a false zero, so a generated host-health test without the grant
+// failed closed on every node that runs no node agent, healthy or not.
+func kernelLogGrant() *burninv1alpha1.RunnerSpec {
+	root := int64(0)
+	charDev := corev1.HostPathCharDev
+	return &burninv1alpha1.RunnerSpec{
+		Privileged: true,
+		RunAsUser:  &root,
+		HostPaths: []burninv1alpha1.HostPathMount{
+			{Path: "/dev/kmsg", MountPath: "/dev/kmsg", Type: &charDev},
+		},
 	}
 }
 
