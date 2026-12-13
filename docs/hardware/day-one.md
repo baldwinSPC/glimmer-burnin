@@ -36,7 +36,7 @@ locally for the first runs, verified, and published afterwards.
 |---|---|---|
 | every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `fabric-bw`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `memory-retention` | in tree, **not published**: build from `runners/<kind>` and set `spec.runner.image` |
 | every platform | the runner changes on main since the pins: exit codes that match the contract, fault counters gated, NVIDIA ECC/row-remap/PCIe/Xid around `vram-pattern`, `memory-bw`, `clockprobe` and `gemm-sweep`, amdgpu RAS deltas in every `-rocm` runner, `cpu-bench` under load, `clockprobe` erroring on an unreadable rated clock | in tree; the pinned images predate them. Build from `runners/<kind>` to get them |
-| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only. Build with `NCCL_GENCODE`, or publish with the workflow's `nccl_gencode` input; the build asserts the device code covers the targets asked for |
+| RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only. `v0.11.1-unverified` was published with `nccl_gencode=catalog`, which covers every catalog target including `sm_120`, so RTX PRO 6000 needs no site build; for another part, build with `NCCL_GENCODE` or publish with the workflow's `nccl_gencode` input (the build asserts the device code covers the targets asked for) |
 | B300, GB300 | `compute-smoke` on `sm_10x` | in tree, **not published**: build from `runners/compute-smoke-sm10x` (default `sm_100f`) |
 | B300, GB300 | `gemm-sweep` on `sm_10x` | not built (#651) |
 | MI355X | every `-rocm` runner for `gfx950` | in tree, **not published**: every `-rocm` runner is on ROCm 7.14.0 with `gfx950` in `rocm_targets`; build from `runners/<kind>-rocm` |
@@ -346,15 +346,15 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |
 | #708 | message-size and precision sweeps | B3.10, R3.4, G3.6 | validates |
 | #717 | run-scoped fault watcher | R3.3, M3.4 (`spec.faultWatch`, #884) | validates |
-| #721 | cpu-bench on a high-core-count part | none | **no step**: the runner change is not built |
+| #721 | cpu-bench on a high-core-count part | R3.6 (`cpu-bench` per-core, NUMA and channels) | validates the x86 vendor the node has; the other x86 vendor stays open |
 | #763 | cross-segment reference and drift | R3.8, B3.7, M3.8 | validates |
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
 | #775 | predicted MI300X, MI325X, MI355X profiles | M5 | MI355X only; MI300X and MI325X not on the list |
-| #941 | NVLink/XGMI peer soak | none | **no step**: runner not built |
-| #942 | PCIe link soak | none | **no step**: runner not built |
-| #943 | thermal and power cycling soak | none | **no step**: runner not built |
-| #944 | GPUDirect Storage soak | none | **no step**: runner not built |
+| #941 | NVLink/XGMI peer soak | R3.11 (`p2p-link-soak`) | validates the PCIe P2P path; NVLink and XGMI need a part that has them |
+| #942 | PCIe link soak | R3.11 (`pcie-link-soak`) | validates the CUDA runner; the ROCm runner needs an AMD node |
+| #943 | thermal and power cycling soak | R3.8 (`soak.thermalCycle`, operator only) | validates load and idle cycling; the power-cycle option needs a BMC and `node-cycle` |
+| #944 | GPUDirect Storage soak | R3.11 (`gpudirect-storage`) | validates only on a host with GDS installed; without it the run Errors naming why |
 | #948 | fabric error and congestion counters per window | B3.9, B3.11, G3.6, M3.11 | validates: `fabric-soak` files the per-window series; the pinned `ib-write-bw` predates the counters, so build it from source |
 | #949 | one node telemetry sampler for every soak | every `burnin run` step | validates on bare metal; the operator does not publish the `node*` metrics yet |
 | #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; the Grace sensors need a `cpu-bench` run on a GB300 tray, which no step has yet |
@@ -364,10 +364,9 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
 | #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
 
-Of the 57 labelled tickets, 40 have a validating step on these five
-platforms. Twelve have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692, #721, #941, #942, #943 and #944 need code that
-is not built. Five more, #656, #675, #679, #954 and #955, get **captures
+Of the 57 labelled tickets, 45 have a validating step on these five
+platforms. Seven have **no step**: #61, #320, #456, #474, #534 and #772 need
+hardware not on the list; #692 needs self-hosted runners. Five more, #656, #675, #679, #954 and #955, get **captures
 only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts
