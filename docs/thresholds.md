@@ -616,7 +616,9 @@ not evaluated, never satisfied.
 | `fingerprint-probe` | `manifestNonConformant` and the `*Conformant` figures | **opt-in** | `fingerprint-probe` (commented) | Derived only with `spec.manifestRef` |
 | `pcie-link-soak` (both vendors) | `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares` | runner exit 1; `Equal 0` | `pcie-link-soak` | A downgrade must persist for `BURNIN_PCIE_DOWNGRADE_SAMPLES` samples taken while a copy is in flight. The bandwidth floor and the correctable-AER rate are calibrated per platform, commented in the sample |
 | `gpudirect-storage` | `gdsMiscompares`, `gdsHostMiscompares`, `gdsIoErrors` | runner exit 1; `Equal 0` | `gpudirect-storage` | No direct path, or no host `libcufile`, is an Error, never a pass over POSIX I/O |
-| `p2p-link-soak` (AMD) | `p2pLinkUncorrectedErrors` | **opt-in**, `Equal 0` | (no sample) | XGMI RAS ue + de delta over the soak. Always `n/a` on NVIDIA, where an uncorrectable NVLink fault is Xid 74 and fails the runner. A corrupted word fails the runner on both vendors |
+| `p2p-link-soak` (both vendors) | `p2pMiscompares`, `xidFatalEvents` | runner exit 1; `Equal 0` | `p2p-link-soak` | A corrupted word, or a fatal kernel-log line on a device under test, fails the runner itself; the gates make the profile say so. `xidWindowsWatched GreaterThanOrEqual 1` refuses a window without the `/dev/kmsg` grant. The bandwidth floor and spread are calibrated per platform, commented in the sample |
+| `p2p-link-soak` (NVIDIA) | `p2pLinkErrors` | **opt-in**, ceiling | `p2p-link-soak` (commented) | NVLink replay, recovery and CRC counts summed over the soak; a healthy link may raise them at a rate no fleet here has measured. `n/a` over PCIe P2P |
+| `p2p-link-soak` (AMD) | `p2pLinkUncorrectedErrors` | **opt-in**, `Equal 0` | `p2p-link-soak` (commented) | XGMI RAS ue + de delta over the soak. Always `n/a` on NVIDIA, where an uncorrectable NVLink fault is Xid 74 and fails the runner. A corrupted word fails the runner on both vendors |
 
 The opt-in rows are opt-in for one of two reasons, and the comment beside each
 says which: the runner cannot read the counter under the operator today, so the

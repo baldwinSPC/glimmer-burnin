@@ -577,7 +577,7 @@ published, so a test names an image you built from `runners/<kind>` (and its
 | Kind | Holds | What fails it | Sample |
 |---|---|---|---|
 | `pcie-link-soak` | host-to-device and device-to-host copies on every allocated device, reading each link's speed, width and AER at both ends while a copy is in flight | a downgrade that persists, uncorrectable AER, a corrupted copy, a fatal kernel-log line | [`pcie-link-soak.yaml`](../config/samples/pcie-link-soak.yaml) |
-| `p2p-link-soak` | GPU-to-GPU copies over every directed peer link (NVLink, XGMI or PCIe P2P), every word verified | a corrupted word, a fatal kernel event; a pair with no peer path is an Error | none |
+| `p2p-link-soak` | GPU-to-GPU copies over every directed peer link (NVLink, XGMI or PCIe P2P), every word verified | a corrupted word, a fatal kernel event; a pair with no peer path is an Error | [`p2p-link-soak.yaml`](../config/samples/p2p-link-soak.yaml) |
 | `gpudirect-storage` | NVMe-to-GPU writes and reads through the host's cuFile (NVIDIA only), every word verified | a miscompare or an I/O error; no direct path is an Error | [`gpudirect-storage.yaml`](../config/samples/gpudirect-storage.yaml) |
 
 Bandwidth is reported, not judged by the runner: calibrate the floor on the

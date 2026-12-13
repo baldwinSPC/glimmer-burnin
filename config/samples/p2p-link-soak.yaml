@@ -1,0 +1,82 @@
+# GPU-to-GPU peer link soak (#941): copy engines drive every directed peer link
+# of the node (NVLink, XGMI, or P2P over a PCIe switch) for the whole window,
+# one link at a time, and the receiver checks every word that crossed. See
+# runners/p2p-link-soak/README.md for what a pass claims.
+#
+# The gates below are fault counters a healthy node holds at 0, safe on day
+# one. A node whose GPUs cannot all reach each other is an Error naming the
+# pair, never a pass over the pairs that worked, so schedule this kind only on
+# a node with a full peer mesh. On a PCIe box that means P2P allowed by the
+# IOMMU/ACS settings (nccl-node-pcie.yaml has the same prerequisite).
+#
+# Two more gates belong in a fleet's profile once it has been CALIBRATED on the
+# platform, because the right numbers depend on the part, the link generation
+# and the topology, and this project ships no guess:
+#
+#   - metric: p2pLinkMinBandwidthGBs       # the worst directed link's worst window
+#     comparison: GreaterThanOrEqual
+#     value: "<calibrated floor>"
+#   - metric: p2pLinkBandwidthSpreadPct    # one slow link among healthy ones
+#     comparison: LessThanOrEqual
+#     value: "<calibrated ceiling>"
+#
+# Two link-error counters are opt-in. NVIDIA's p2pLinkErrors sums NVLink
+# replay, recovery and CRC counts, which a healthy link may raise at a low
+# rate; no fleet here has measured what that rate is, and it is n/a over PCIe.
+# AMD's p2pLinkUncorrectedErrors (XGMI RAS ue + de) is always n/a on NVIDIA,
+# where an uncorrectable NVLink fault is Xid 74 and already fails the runner:
+#
+#   - metric: p2pLinkErrors
+#     comparison: LessThanOrEqual
+#     value: "<calibrated ceiling>"
+#     applicability: RequiredIfMeasurable
+#   - metric: p2pLinkUncorrectedErrors
+#     comparison: Equal
+#     value: "0"
+#     applicability: RequiredIfMeasurable
+#
+# The kernel-log watch needs /dev/kmsg with the same three-part grant as
+# node-acceptance.yaml's host-health test (privileged, uid 0, the mount).
+# Without it the watch reports xid_source=none and the two Xid gates fail
+# closed; drop them if the grant is not acceptable.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: p2p-link-soak
+spec:
+  kind: p2p-link-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    # No image is published yet for either vendor; build runners/p2p-link-soak
+    # and runners/p2p-link-soak-rocm and name them here. Both report the same
+    # metrics, so the gates below hold on either.
+    imagesByVendor:
+      - vendor: nvidia
+        image: ghcr.io/baldwinspc/glimmer-burnin-p2p-link-soak:REPLACE-ME
+      - vendor: amd
+        image: ghcr.io/baldwinspc/glimmer-burnin-p2p-link-soak-rocm:REPLACE-ME
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - metric: p2pMiscompares
+      comparison: Equal
+      value: "0"
+    # The runner fails a fatal kernel event on a device under test itself;
+    # these make the profile say so, and refuse a window nobody watched.
+    - metric: xidFatalEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "1"
+  resources:
+    limits:
+      # Request the whole board: every directed pair among the devices the pod
+      # is handed is soaked, and only those. Set this to the node's accelerator
+      # count (at least 2) — on an AMD fleet, amd.com/gpu instead.
+      nvidia.com/gpu: "8"
