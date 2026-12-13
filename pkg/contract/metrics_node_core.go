@@ -116,9 +116,16 @@ func init() {
 		},
 		Metric{
 			Name: "nodeTelemetryUnreadable", Unit: UnitNone,
-			Description:  "how many field readings were omitted as unreadable during the window, summed over samples. Never zero-filled: an unreadable field is absent from its record and counted here." + nodeAggregateNote,
+			Description:  "how many field reads FAILED during the window, summed over samples: a source this node has that did not answer (permission denied, a parse error, a driver that stopped responding). Never zero-filled: a failed field is left out of its record and counted here. A source the node does not have is not a failed read and is counted in nodeTelemetryAbsent instead; 0 means every source the node has answered on every sample." + nodeAggregateNote,
 			Aggregation:  AggSum,
 			Combination:  CombineSum,
+			ThresholdUse: ThresholdUseEvidence,
+		},
+		Metric{
+			Name: "nodeTelemetryAbsent", Unit: UnitNone,
+			Description:  "how many distinct fields (per instance) were absent by design during the window: sources this node does not have, such as no NVMe drive, no EDAC driver or no RDMA port, each with its reason in the series summary. Counted once per window, not per sample, and never as a failed read." + nodeAggregateNote,
+			Aggregation:  AggMax,
+			Combination:  CombineMax,
 			ThresholdUse: ThresholdUseEvidence,
 		},
 	)

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 )
 
 // The amdras source reads amdgpu RAS error counters per block, the node-wide
@@ -103,26 +105,43 @@ func parseRASCount(body string) (map[string]int64, bool) {
 func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	root := filepath.Join(env.Sysfs(), "bus", "pci", "devices")
 	ents, _ := os.ReadDir(root)
+	// The same rule the gpu source applies (hostinfo, #1090): the CPU's
+	// integrated GPU beside NVIDIA is not an AMD accelerator, so its absent
+	// RAS block is not 57 unreadable fields on every sample (#1133).
+	roles := hostinfo.AMDDisplayGPURoles(env.Sysfs())
 	addrs := make([]string, 0, len(ents))
+	var undetermined []string
 	for _, e := range ents {
 		dev := filepath.Join(root, e.Name())
 		class := readString(filepath.Join(dev, "class"))
-		if readString(filepath.Join(dev, "vendor")) == "0x1002" &&
-			(strings.HasPrefix(class, "0x03") || strings.HasPrefix(class, "0x1200")) {
+		if readString(filepath.Join(dev, "vendor")) != "0x1002" ||
+			!(strings.HasPrefix(class, "0x03") || strings.HasPrefix(class, "0x1200")) {
+			continue
+		}
+		switch role, ruled := roles[e.Name()]; {
+		case !ruled || role == hostinfo.DisplayGPUAccelerator:
 			addrs = append(addrs, e.Name())
+		case role == hostinfo.DisplayGPUUndetermined:
+			undetermined = append(undetermined, e.Name())
 		}
 	}
 	sort.Strings(addrs)
+	sort.Strings(undetermined)
 
-	unreadAll := func(id, reason string) {
+	absentAll := func(id, reason string) {
 		for _, b := range amdRASBlocks {
 			for _, k := range amdRASCounters {
-				s.Unread(amdRASField(b, k.key), id, reason)
+				s.Absent(amdRASField(b, k.key), id, reason)
 			}
 		}
 	}
+	for _, addr := range undetermined {
+		absentAll(addr, hostinfo.DisplayGPUUndetermined.String())
+	}
 	if len(addrs) == 0 {
-		unreadAll("", "no AMD accelerator on the PCI bus")
+		if len(undetermined) == 0 {
+			absentAll("", "no AMD accelerator on the PCI bus")
+		}
 		return
 	}
 
@@ -132,7 +151,7 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	for _, addr := range addrs {
 		ras := filepath.Join(root, addr, "ras")
 		if st, err := os.Stat(ras); err != nil || !st.IsDir() {
-			unreadAll(addr, why(ras, errOr(err, "not a directory"))+" (no RAS on this part, or RAS disabled)")
+			absentAll(addr, why(ras, errOr(err, "not a directory"))+" (no RAS on this part, or RAS disabled)")
 			continue
 		}
 		for _, b := range amdRASBlocks {
@@ -152,7 +171,7 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 				case !ok:
 					s.Unread(f, addr, p+": "+strings.TrimSpace(firstLine(string(raw))))
 				case !has:
-					s.Unread(f, addr, p+": the kernel prints no "+k.key+" line for this block")
+					s.Absent(f, addr, p+": the kernel prints no "+k.key+" line for this block")
 				default:
 					s.Set(f, addr, float64(v))
 				}
@@ -164,9 +183,9 @@ func (amdRASCollector) Collect(_ context.Context, env Env, s *Sample) {
 	for _, m := range missing {
 		for _, k := range amdRASCounters {
 			if seen[m.block] {
-				s.Unread(amdRASField(m.block, k.key), m.addr, m.reason)
+				s.Absent(amdRASField(m.block, k.key), m.addr, m.reason)
 			} else {
-				s.Unread(amdRASField(m.block, k.key), "", "no amdgpu card exposes ras/"+m.block+"_err_count")
+				s.Absent(amdRASField(m.block, k.key), "", "no amdgpu card exposes ras/"+m.block+"_err_count")
 			}
 		}
 	}

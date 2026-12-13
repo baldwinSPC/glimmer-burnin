@@ -41,5 +41,13 @@ type fabricCollector struct{}
 func (fabricCollector) Name() string { return "fabric" }
 
 func (fabricCollector) Collect(_ context.Context, env Env, s *Sample) {
-	fabriccounters.FabricCollect(env.Sysfs(), fabriccounters.FabricSystemEthtool(), s.Set, s.Unread)
+	// FabricCollect reports a field with id "" only when the node has no
+	// ACTIVE RDMA port at all: absent by design, not a failed read.
+	fabriccounters.FabricCollect(env.Sysfs(), fabriccounters.FabricSystemEthtool(), s.Set, func(field, id, reason string) {
+		if id == "" {
+			s.Absent(field, id, reason)
+			return
+		}
+		s.Unread(field, id, reason)
+	})
 }

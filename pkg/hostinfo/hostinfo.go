@@ -405,23 +405,24 @@ func accelerators(sysfsRoot string) []Accelerator {
 		return nil
 	}
 
-	nvidiaOnBus, nvidiaAbsent := nvidiaEvidence(sysfsRoot, filepath.Join(sysfsRoot, "bus", "pci", "devices"), entries)
+	roles := amdDisplayGPURoles(sysfsRoot, entries)
 	var out []Accelerator
 	for _, e := range entries {
 		dir := filepath.Join(sysfsRoot, "bus", "pci", "devices", e.Name())
 		class := readTrimmed(filepath.Join(dir, "class"))
 		vendorID := readTrimmed(filepath.Join(dir, "vendor"))
+		role, ruled := roles[e.Name()]
 
 		switch {
 		case isAccelerator(class) || knownAcceleratorDevice(vendorID, readTrimmed(filepath.Join(dir, "device"))):
 			// An unambiguous accelerator class. No further question.
-		case isDisplay(class) && amdDisplayGPUShape(class, driverOf(dir), hasRAS(dir)):
+		case ruled:
 			// An AMD display GPU with no RAS block: the integrated GPU on the
 			// CPU package beside NVIDIA GPUs (not an accelerator), or an APU
 			// such as gfx1151 on a node with none (the accelerator). The rule
 			// is the one the runners carry in zz_runnerlib.go; undetermined is
 			// dropped, as the ambiguous case below is.
-			if amdDisplayGPURoleOn(nvidiaOnBus, nvidiaAbsent) != displayGPUAccelerator {
+			if role != DisplayGPUAccelerator {
 				continue
 			}
 		case isDisplay(class) && hasRenderNode(dir):
@@ -585,14 +586,75 @@ func readInt(path string) int64 {
 // stamps into fingerprint-probe and host-health (this package cannot import a
 // runner, nor a runner this package). runners/fingerprint-probe's conformance
 // test holds the two scans to the same answer, iGPU and APU cases included.
+// pkg/nodetelemetry reads it through AMDDisplayGPURoles rather than keeping a
+// third copy, so the node sampler and this scan cannot disagree (#1133).
 
-type displayGPURole int
+// DisplayGPURole is what the AMD display-GPU rule says about one PCI function
+// of its shape: an amdgpu-bound display-class (0x0300, 0x0380) function with
+// no ras/ directory.
+type DisplayGPURole int
 
 const (
-	displayGPUAccelerator displayGPURole = iota
-	displayGPUBesideNVIDIA
-	displayGPUUndetermined
+	// DisplayGPUAccelerator: an APU on a node positively without NVIDIA
+	// hardware. It is the node's accelerator and is counted.
+	DisplayGPUAccelerator DisplayGPURole = iota
+	// DisplayGPUBesideNVIDIA: the CPU package's integrated GPU on a node with
+	// an NVIDIA GPU on the bus. Not an accelerator; never counted or sampled.
+	DisplayGPUBesideNVIDIA
+	// DisplayGPUUndetermined: NVIDIA was neither seen nor ruled out, so
+	// whether the function is an accelerator cannot be established.
+	DisplayGPUUndetermined
 )
+
+// String names the role for a reason or a log line.
+func (r DisplayGPURole) String() string {
+	switch r {
+	case DisplayGPUAccelerator:
+		return "AMD display GPU without RAS on a node without NVIDIA: the accelerator"
+	case DisplayGPUBesideNVIDIA:
+		return "AMD display GPU without RAS beside an NVIDIA GPU: the CPU's integrated GPU, not an accelerator"
+	default:
+		return "AMD display GPU without RAS, NVIDIA neither seen nor ruled out: not established as an accelerator"
+	}
+}
+
+// AMDDisplayGPURoles applies the AMD display-GPU rule to every PCI function
+// under sysfsRoot (/sys when empty), keyed by PCI address. A function absent
+// from the map is outside the rule: not of its shape, or an accelerator by
+// class (0x0302, 0x1200) or catalogued device ID, which the rule never
+// overrides. It is the same decision Probe's accelerator list makes.
+func AMDDisplayGPURoles(sysfsRoot string) map[string]DisplayGPURole {
+	if sysfsRoot == "" {
+		sysfsRoot = "/sys"
+	}
+	entries, err := os.ReadDir(filepath.Join(sysfsRoot, "bus", "pci", "devices"))
+	if err != nil {
+		return map[string]DisplayGPURole{}
+	}
+	return amdDisplayGPURoles(sysfsRoot, entries)
+}
+
+func amdDisplayGPURoles(sysfsRoot string, entries []os.DirEntry) map[string]DisplayGPURole {
+	base := filepath.Join(sysfsRoot, "bus", "pci", "devices")
+	out := map[string]DisplayGPURole{}
+	var nvidiaOnBus, nvidiaAbsent, evidenceRead bool
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		class := readTrimmed(filepath.Join(dir, "class"))
+		if isAccelerator(class) || knownAcceleratorDevice(readTrimmed(filepath.Join(dir, "vendor")), readTrimmed(filepath.Join(dir, "device"))) {
+			continue
+		}
+		if !isDisplay(class) || !amdDisplayGPUShape(class, driverOf(dir), hasRAS(dir)) {
+			continue
+		}
+		if !evidenceRead {
+			nvidiaOnBus, nvidiaAbsent = nvidiaEvidence(sysfsRoot, base, entries)
+			evidenceRead = true
+		}
+		out[e.Name()] = amdDisplayGPURoleOn(nvidiaOnBus, nvidiaAbsent)
+	}
+	return out
+}
 
 // amdDisplayGPUShape: an amdgpu-bound display-class (0x0300, 0x0380) function
 // with no ras/ directory.
@@ -603,14 +665,14 @@ func amdDisplayGPUShape(class, driver string, hasRAS bool) bool {
 
 // amdDisplayGPURoleOn: beside an NVIDIA GPU it is not an accelerator; on a
 // node positively without NVIDIA hardware it is; otherwise undetermined.
-func amdDisplayGPURoleOn(nvidiaGPUOnBus, nvidiaAbsent bool) displayGPURole {
+func amdDisplayGPURoleOn(nvidiaGPUOnBus, nvidiaAbsent bool) DisplayGPURole {
 	switch {
 	case nvidiaGPUOnBus:
-		return displayGPUBesideNVIDIA
+		return DisplayGPUBesideNVIDIA
 	case nvidiaAbsent:
-		return displayGPUAccelerator
+		return DisplayGPUAccelerator
 	default:
-		return displayGPUUndetermined
+		return DisplayGPUUndetermined
 	}
 }
 

@@ -84,7 +84,11 @@ func TestMachineChecksUnreadableNeverZero(t *testing.T) {
 		if len(s.Values) != 0 {
 			t.Errorf("%s: values %v, want none", name, s.Values)
 		}
-		if r := s.Unreadable["mce.uncorrectedErrors"]; !strings.Contains(r, want) {
+		r := s.Unreadable["mce.uncorrectedErrors"]
+		if r == "" {
+			r = s.NotApplicable["mce.uncorrectedErrors"]
+		}
+		if !strings.Contains(r, want) {
 			t.Errorf("%s: reason %q, want it to mention %q", name, r, want)
 		}
 	}
@@ -140,7 +144,7 @@ func TestGracePowerMeters(t *testing.T) {
 
 	s = NewSample()
 	powerMeterCollector{}.Collect(context.Background(), Env{SysfsRoot: t.TempDir()}, s)
-	if len(s.Values) != 0 || !strings.Contains(s.Unreadable["powermeter.gracePowerW"], "not a Grace node") {
-		t.Errorf("no meter: %v %v", s.Values, s.Unreadable)
+	if len(s.Values) != 0 || !strings.Contains(s.NotApplicable["powermeter.gracePowerW"], "not a Grace node") {
+		t.Errorf("no meter: %v %v", s.Values, s.NotApplicable)
 	}
 }

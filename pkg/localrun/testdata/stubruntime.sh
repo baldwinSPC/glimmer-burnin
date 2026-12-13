@@ -10,6 +10,8 @@
 #   STUB_PULL_SECONDS how long a pull takes; an image is present unless
 #                     STUB_IMAGE_ABSENT is 1
 #   STUB_DAEMON_DOWN  when 1, kill and rm fail as they do with no daemon
+#   STUB_IMAGE_USER   what `image inspect --format {{.Config.User}}` prints
+#   STUB_SECURITY_OPTIONS what `info --format {{.SecurityOptions}}` prints
 #   STUB_HEARTBEAT    "once" prints heartbeat_seq=1 and then never again (a
 #                     hung runner); "tick" prints an advancing one every tick
 state=${STUB_STATE:?}
@@ -65,6 +67,13 @@ kill | rm)
 	;;
 image)
 	if [ "${STUB_IMAGE_ABSENT:-}" = 1 ]; then exit 1; fi
+	# `image inspect --format {{.Config.User}}` prints the image's USER.
+	if [ "$2" = inspect ] && [ "$3" = --format ]; then echo "${STUB_IMAGE_USER:-}"; fi
+	exit 0
+	;;
+info)
+	# `info --format {{.SecurityOptions}}`: a rootful daemon unless told.
+	echo "${STUB_SECURITY_OPTIONS:-[name=seccomp,profile=builtin]}"
 	exit 0
 	;;
 pull)

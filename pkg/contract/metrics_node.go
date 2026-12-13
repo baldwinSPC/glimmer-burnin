@@ -33,7 +33,7 @@ var nodeMetrics = map[string]bool{}
 
 // nodeAggregateNote is appended to every node metric's description: what n/a
 // means for it.
-const nodeAggregateNote = " Read by the node-telemetry sampler during the test's window; n/a when the source could not be read on this node, with the reason in the test's evidence."
+const nodeAggregateNote = " Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence."
 
 // NodeTelemetryMetrics returns the names registered as node-telemetry window
 // aggregates, sorted.

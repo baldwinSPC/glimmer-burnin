@@ -36,8 +36,8 @@ func TestFieldMetricsAreRegistered(t *testing.T) {
 		metrics[f.Metric] = f.Name
 	}
 	for _, name := range contract.NodeTelemetryMetrics() {
-		if name == "nodeTelemetrySamples" || name == "nodeTelemetryUnreadable" {
-			continue // the window's own heartbeat and gap count
+		if name == "nodeTelemetrySamples" || name == "nodeTelemetryUnreadable" || name == "nodeTelemetryAbsent" {
+			continue // the window's own heartbeat, failed-read count and absent-field count
 		}
 		if name == "nodeUncleanStops" {
 			continue // the node agent's boot record, not a sampler field (pkg/nodeagent/boots.go)
@@ -99,17 +99,17 @@ func TestWindowFoldsAndNeverZeroFills(t *testing.T) {
 		func(s *Sample) {
 			s.Set("edac.correctedErrors", "0", 10)
 			s.Set("cpu.packageTempC", "0", 50)
-			s.Unread("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
+			s.Absent("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
 		},
 		func(s *Sample) {
 			s.Set("edac.correctedErrors", "0", 12)
 			s.Set("cpu.packageTempC", "0", 71.5)
-			s.Unread("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
+			s.Absent("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
 		},
 		func(s *Sample) {
 			s.Set("edac.correctedErrors", "0", 1) // reset: 1 new since
 			s.Set("cpu.packageTempC", "0", 60)
-			s.Unread("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
+			s.Absent("nvme.compositeTempC", "", "no NVMe controller has an nvme hwmon device")
 		},
 	}}
 	s := New(Options{Interval: time.Second, Collectors: []Collector{fc}, Now: func() time.Time { clock = clock.Add(time.Second); return clock }})
@@ -131,8 +131,8 @@ func TestWindowFoldsAndNeverZeroFills(t *testing.T) {
 	if r := agg.Reasons["nodeNvmeTempC"]; !strings.Contains(r, "no NVMe controller") {
 		t.Errorf("nodeNvmeTempC reason = %q", r)
 	}
-	if agg.Samples != 3 || agg.Unreadable < 3 {
-		t.Errorf("samples=%d unreadable=%d", agg.Samples, agg.Unreadable)
+	if agg.Samples != 3 || agg.Unreadable != 0 || agg.Absent != 1 {
+		t.Errorf("samples=%d unreadable=%d absent=%d, want 3, 0 failed reads and 1 absent field", agg.Samples, agg.Unreadable, agg.Absent)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 5 {
@@ -163,8 +163,10 @@ func TestPanickingCollectorIsUnreadableNotFatal(t *testing.T) {
 	w := s.Open("x", 1, nil)
 	s.Sample(context.Background())
 	agg := s.Close(w)
-	if agg.Metrics["nodeEdacCorrectedErrors"] != NotAvailable || !strings.Contains(agg.Reasons["nodeEdacCorrectedErrors"], "panicked") {
-		t.Errorf("got %q / %q", agg.Metrics["nodeEdacCorrectedErrors"], agg.Reasons["nodeEdacCorrectedErrors"])
+	// A panic is a failed read, not a source the node lacks: the metric is
+	// omitted, so no gate can set it aside as n/a.
+	if v, ok := agg.Metrics["nodeEdacCorrectedErrors"]; ok || !strings.Contains(agg.Reasons["nodeEdacCorrectedErrors"], "panicked") {
+		t.Errorf("got %q (present %v) / %q", v, ok, agg.Reasons["nodeEdacCorrectedErrors"])
 	}
 }
 

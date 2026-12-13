@@ -52,10 +52,10 @@ func (nicCollector) Collect(_ context.Context, env Env, s *Sample) {
 		case lastErr != "":
 			s.Unread("nic.tempC", dev, lastErr)
 		default:
-			s.Unread("nic.tempC", dev, "hwmon device has no temperature sensor")
+			s.Absent("nic.tempC", dev, "hwmon device has no temperature sensor")
 		}
 	}
 	if !found {
-		s.Unread("nic.tempC", "", "no network device exposes a hwmon temperature")
+		s.Absent("nic.tempC", "", "no network device exposes a hwmon temperature")
 	}
 }

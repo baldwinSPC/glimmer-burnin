@@ -95,7 +95,7 @@ func cpuPackageTemps(sys string, s *Sample) {
 		}
 	}
 	if !found {
-		s.Unread("cpu.packageTempC", "", "no coretemp or k10temp hwmon device with a package sensor")
+		s.Absent("cpu.packageTempC", "", "no coretemp or k10temp hwmon device with a package sensor")
 	}
 }
 
@@ -124,7 +124,7 @@ func cpuThrottle(cpus []string, s *Sample) {
 		if pv, err := readInt(filepath.Join(tt, "package_throttle_count")); err == nil {
 			s.Set("cpu.packageThrottleEvents", pkg, float64(pv))
 		} else {
-			s.Unread("cpu.packageThrottleEvents", pkg, why(tt, err))
+			s.unreadErr("cpu.packageThrottleEvents", pkg, tt, err)
 		}
 	}
 	if seen {
@@ -134,8 +134,8 @@ func cpuThrottle(cpus []string, s *Sample) {
 		}
 	} else {
 		const r = "no cpuN/thermal_throttle counters (the therm_throt driver is Intel-only)"
-		s.Unread("cpu.coreThrottleEvents", "", r)
-		s.Unread("cpu.packageThrottleEvents", "", r)
+		s.Absent("cpu.coreThrottleEvents", "", r)
+		s.Absent("cpu.packageThrottleEvents", "", r)
 	}
 }
 
@@ -148,8 +148,8 @@ func cpuFreq(cpus []string, s *Sample) {
 	}
 	if len(mhz) == 0 {
 		const r = "no cpufreq scaling_cur_freq (no cpufreq driver, or a VM)"
-		s.Unread("cpu.freqMinMHz", "", r)
-		s.Unread("cpu.freqMedianMHz", "", r)
+		s.Absent("cpu.freqMinMHz", "", r)
+		s.Absent("cpu.freqMedianMHz", "", r)
 		return
 	}
 	sort.Float64s(mhz)
@@ -209,6 +209,6 @@ func (c *cpuCollector) rapl(sys string, s *Sample) {
 		s.Set("cpu.packagePowerW", id, d/1e6/dt)
 	}
 	if !got {
-		s.Unread("cpu.packagePowerW", "", "no powercap intel-rapl package zone")
+		s.Absent("cpu.packagePowerW", "", "no powercap intel-rapl package zone")
 	}
 }

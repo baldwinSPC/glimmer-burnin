@@ -22,9 +22,12 @@ type Aggregates struct {
 	Reasons map[string]string
 	// Samples is how many samples fell inside the window.
 	Samples int
-	// Unreadable is how many readings were omitted as unreadable, summed over
-	// samples.
+	// Unreadable is how many reads FAILED, summed over samples: a source that
+	// exists and did not answer. Absent-by-design fields are not in it.
 	Unreadable int
+	// Absent is how many distinct fields (per instance) were absent by design
+	// in the window: sources this node does not have.
+	Absent int
 	// WriteErr is the first error writing the series, if any. The aggregates
 	// stay valid: they do not depend on the file.
 	WriteErr error
@@ -39,6 +42,7 @@ type Window struct {
 	omit   int
 	keys   map[string]*keyAgg
 	unread map[string]*unreadTally
+	absent map[string]string
 	done   bool
 	agg    Aggregates
 	err    error
@@ -100,11 +104,16 @@ func (w *Window) add(r Record) {
 		}
 		t.count++
 	}
+	for k, reason := range r.NotApplicable {
+		if _, ok := w.absent[k]; !ok {
+			w.absent[k] = reason
+		}
+	}
 	w.writeLine(line{
 		Seq: r.Seq, TS: r.At.UTC().Format(time.RFC3339Nano),
 		T:       round3(r.At.Sub(w.start).Seconds()),
 		V:       r.Values,
-		Omitted: len(r.Unreadable),
+		Omitted: len(r.Unreadable) + len(r.NotApplicable),
 	})
 }
 
@@ -120,6 +129,7 @@ type summaryLine struct {
 type summary struct {
 	Samples    int                    `json:"samples"`
 	Unreadable map[string]unreadEntry `json:"unreadable,omitempty"`
+	Absent     map[string]string      `json:"absent,omitempty"`
 	Metrics    map[string]string      `json:"metrics"`
 	Reasons    map[string]string      `json:"reasons,omitempty"`
 }
@@ -134,7 +144,7 @@ func (w *Window) close() Aggregates {
 		return w.agg
 	}
 	w.done = true
-	agg := Aggregates{Metrics: map[string]string{}, Reasons: map[string]string{}, Samples: w.n, Unreadable: w.omit}
+	agg := Aggregates{Metrics: map[string]string{}, Reasons: map[string]string{}, Samples: w.n, Unreadable: w.omit, Absent: len(w.absent)}
 	byField := map[string][]string{}
 	for k := range w.keys {
 		byField[FieldOf(k)] = append(byField[FieldOf(k)], k)
@@ -144,16 +154,26 @@ func (w *Window) close() Aggregates {
 			continue
 		}
 		v, ok, reason := w.fold(f, byField[f.Name])
-		if ok {
+		switch {
+		case ok:
 			agg.Metrics[f.Metric] = strconv.FormatFloat(v, 'f', -1, 64)
-			continue
+		case w.failed(f):
+			// A source that exists and did not answer is a gap, not n/a: the
+			// metric is omitted, so Required and RequiredIfMeasurable alike
+			// fail closed on it (#1133).
+			agg.Reasons[f.Metric] = "omitted, so a gate on it fails closed: " + reason
+		default:
+			agg.Metrics[f.Metric] = NotAvailable
+			agg.Reasons[f.Metric] = reason
 		}
-		agg.Metrics[f.Metric] = NotAvailable
-		agg.Reasons[f.Metric] = reason
 	}
 	agg.Metrics["nodeTelemetrySamples"] = strconv.Itoa(w.n)
 	agg.Metrics["nodeTelemetryUnreadable"] = strconv.Itoa(w.omit)
+	agg.Metrics["nodeTelemetryAbsent"] = strconv.Itoa(len(w.absent))
 	sum := summary{Samples: w.n, Metrics: agg.Metrics}
+	if len(w.absent) > 0 {
+		sum.Absent = w.absent
+	}
 	if len(agg.Reasons) > 0 {
 		sum.Reasons = agg.Reasons
 	}
@@ -199,6 +219,20 @@ func (w *Window) fold(f Field, keys []string) (float64, bool, string) {
 	return 0, false, w.reasonFor(f, len(keys) > 0)
 }
 
+// failed reports whether any read of f failed in the window, with samples
+// taken and none of its instances read: the case a gate may not set aside.
+func (w *Window) failed(f Field) bool {
+	if w.n == 0 {
+		return false
+	}
+	for k := range w.unread {
+		if FieldOf(k) == f.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Window) reasonFor(f Field, someRead bool) string {
 	if w.n == 0 {
 		return "no node-telemetry sample fell inside the window"
@@ -220,6 +254,22 @@ func (w *Window) reasonFor(f Field, someRead bool) string {
 		if !seen[r] {
 			seen[r] = true
 			reasons = append(reasons, r)
+		}
+	}
+	if len(reasons) == 0 {
+		// Only absent-by-design instances: the node does not have the source.
+		var as []string
+		for k := range w.absent {
+			if FieldOf(k) == f.Name {
+				as = append(as, k)
+			}
+		}
+		sort.Strings(as)
+		for _, k := range as {
+			if r := w.absent[k]; !seen[r] {
+				seen[r] = true
+				reasons = append(reasons, "not on this node: "+r)
+			}
 		}
 	}
 	if len(reasons) == 0 {

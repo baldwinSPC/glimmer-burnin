@@ -125,6 +125,8 @@ func main() {
 		err = runSanitize(os.Args[2:])
 	case "agent":
 		err = runAgent(os.Args[2:])
+	case "hostpath-probe":
+		err = runHostPathProbe(os.Args[2:], os.Stderr)
 	case "integrate":
 		err = runIntegrate(os.Args[2:])
 	case "gate":
