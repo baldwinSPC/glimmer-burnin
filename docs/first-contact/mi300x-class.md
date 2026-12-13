@@ -38,8 +38,9 @@ Documented sysfs paths, all under `/sys/class/drm/card*/device/`:
 | `gpu_metrics` | current GPU metrics, including throttler status | [amdgpu thermal][k-thermal] |
 | `product_name`, `serial_number`, `unique_id`, `pcie_replay_count` | identity and PCIe replays | [amdgpu misc][k-misc] |
 
-`host-health` already reads `ras/*_err_count`. Nothing in this project reads
-the others yet.
+`host-health` reads `ras/*_err_count` and `gpu_vram_bad_pages`,
+`memory-bw-rocm` reads `xgmi_hive_info/` for its peer matrix, the `-rocm`
+soak runners read `gpu_metrics`, and `fingerprint-probe` reads `unique_id`.
 
 ## Capture, in order
 
@@ -67,10 +68,9 @@ the others yet.
 
 Every run below uses a profile with no thresholds and `spec.baseline: true`.
 The `-rocm` images are built by the site from this repository: their default
-`GPU_TARGETS` is `gfx1151 gfx1100 gfx942`, which covers MI300X and MI325X but
-**not MI355X** — an MI355X node needs `gfx950` added to the build first, or
-every GPU runner reports an error (hardware unjudged) instead of a
-measurement: HIP has no JIT fallback.
+targets (`runners/common/rocm_targets`) include `gfx942` and `gfx950`, which
+cover all three parts. A part missing from a build's `GPU_TARGETS` reports an
+error (hardware unjudged) instead of a measurement: HIP has no JIT fallback.
 
 1. `fingerprint-probe` (`acceleratorCount` should be 8), `host-health`
    (compare its `amd_ras_*` metrics against step 5's raw files).
@@ -80,13 +80,12 @@ measurement: HIP has no JIT fallback.
    Infinity Fabric.
 4. `clockprobe`, `thermal-soak`, `gpu-burn` with their `-rocm` images, one GPU
    before all eight, step 3's readings logged throughout.
-5. `nccl` with the `nccl-rocm` (rccl-tests) image at Node scope.
+5. `nccl` with the `nccl-rocm` (RCCL) image at Node scope.
 6. A site-supplied diagnostic image (RVS, or a licensed AGFHC) through
    `spec.runner.image`.
 
-Expected outcomes that are not faults: `compute-smoke-rocm` carries gfx11
-code only and reports a CDNA part as an error (hardware unjudged), by design;
-`dcgm-diag` and `gpudirect-rdma` do not apply to AMD.
+Expected outcomes that are not faults: `dcgm-diag` and `gpudirect-rdma` do
+not apply to AMD.
 
 ## Open questions
 
@@ -102,8 +101,9 @@ code only and reports a CDNA part as an error (hardware unjudged), by design;
   **unconfirmed**. Whether `amd-smi metric` names throttle reasons is also
   unconfirmed.
 - **Power envelopes** for MI300X and MI325X, read in step 3.
-- **ROCm build on `gfx950`**: whether each `-rocm` runner builds and runs
-  with `gfx950` added; the CI assertion is [#775]'s work.
+- **ROCm runners on `gfx950`**: the build asserts each code object carries
+  `gfx950` (`runners/common/check_offload.sh`); whether each `-rocm` runner
+  runs correctly on the part is settled only on the device.
 
 ## Go/no-go
 

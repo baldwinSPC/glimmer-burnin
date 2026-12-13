@@ -36,9 +36,11 @@ spec:
 
 In Kubernetes the AMD device plugin advertises the resource and makes the
 allocated devices available to the pod. On bare metal the CLI translates the
-request into access to `/dev/kfd` and `/dev/dri`. Check the permissions of
-`/dev/kfd` and the render nodes on the target. For group-only devices, add the
-owning GIDs under `spec.runner.supplementalGroups` for the non-root runner.
+request into access to `/dev/kfd` and the host's AMD render nodes under
+`/dev/dri`, and adds the groups that own them. In a cluster, check the
+permissions of `/dev/kfd` and the render nodes on the target; for group-only
+devices, add the owning GIDs under `spec.runner.supplementalGroups` for the
+non-root runner.
 Bare-metal GPU access covers all visible GPUs of the requested vendor.
 
 For tests that span vendors, each image entry can declare its own resource
@@ -59,8 +61,7 @@ The upstreams behind the AMD images are permissively licensed:
 | Tool | Licence | Becomes |
 |---|---|---|
 | ROCm Validation Suite (RVS) | MIT; its `mem` module NCSA; links the distro's GPL libpci; `babel` (BabelStream) left out — see [`rvs-diag`](../../runners/rvs-diag/README.md#licensing) | `rvs-diag` (RVS bundled) |
-| rccl-tests | BSD-3-Clause | the `nccl` AMD image |
-| TransferBench | MIT | the `memory-bw` AMD image |
+| RCCL | BSD-3-Clause | the `nccl` AMD image (its own harness, `runners/nccl-rocm`, links RCCL) |
 
 ## AGFHC: a site-built image
 

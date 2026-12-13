@@ -42,7 +42,7 @@ rule that came out of it is to ship thresholdless, measure the fleet, then pin.
 
 ## Where it is today
 
-Node, Pair and Group scopes all execute. Fourteen runner images (see `pkg/runnerimages/images.go`) and the operator
+Node, Pair, Group and Rack scopes all execute. Runner images for fourteen kinds, five of them with a ROCm sibling (see `pkg/runnerimages/images.go`), and the operator
 publish for `linux/amd64` and `linux/arm64`. Verdicts carry every violated
 threshold classified by cause, so a reader can tell a hardware shortfall from an
 unusable report from a broken gate. Thresholds are linted at three surfaces:
@@ -104,7 +104,7 @@ scarce resource, which is time on silicon.
 | `gpu-burn` | Sustained compute, SDC detection | Node | shipped | shipped (gfx1151) | — | shipped |
 | `thermal-soak` | Power and thermal behaviour, throttling | Node | shipped | shipped (gfx1151) | — | shipped |
 | `clockprobe` | Sustained clock under load | Node | shipped | shipped (gfx1151) | — | shipped |
-| `power-swing` | Load transients, VRM/PSU behaviour | Node | in tree | in tree | — | in tree, not hardware-verified · [#166] |
+| `power-swing` | Load transients, VRM/PSU behaviour | Node, Group | in tree | in tree | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | shipped (gfx1151) | — | shipped · [#170] |
 | *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
 | `p2p-link-soak` | NVLink/XGMI peer links held for the soak, judged per directed link | Node | in tree | in tree | — | in tree, not hardware-verified · [#941] |
@@ -196,8 +196,8 @@ is the property the whole design rests on, and only two Sparks can confirm it.
 
 ### R3 — Test matrix and soak engine
 
-A seven-day soak is currently one pod. Any eviction, drain or kubelet restart
-ends the week, and a retry starts it over.
+A seven-day soak was one pod. Any eviction, drain or kubelet restart
+ended the week, and a retry started it over.
 
 - [#155] One test, many cells: the matrix has no word in the API
 - [#156] The pinned plan cannot hold a matrix
@@ -211,7 +211,7 @@ ends the week, and a retry starts it over.
 
 - [#160] One precision is not a compute verdict: sweep the GEMM — all five
   precisions have now been measured on a GB10 and their output is captured as
-  fixtures ([#265], closed); only publication remains ([#350])
+  fixtures ([#265], closed), and the image is published ([#350])
 - [#161] `memory-bw` never measures the links between devices — the all-pairs
   peer matrix is in tree, reporting the worst cell; unmeasurable (`n/a`) on a
   single-GPU node rather than absent, so a gate does not condemn a Spark
@@ -223,11 +223,11 @@ ends the week, and a retry starts it over.
   (p99, min, max, message rate) now reaches the result; asking for latency as its
   own gated execution still waits on variants ([#155])
 - [#164] When a fabric test fails, nothing answers whether plain TCP works — the
-  runner is in tree with its management-path guard; publishing waits on hardware
-  verification ([#237])
-- [#165] Storage is the one subsystem the suite never touches — the runner is in
-  tree, standard-library-only because fio, IOR and elbencho are all GPL;
-  publishing waits on hardware verification ([#242])
+  runner is published with its management-path guard; hardware verification is
+  partial ([#237])
+- [#165] Storage is the one subsystem the suite never touches — the runner is
+  published, standard-library-only because fio, IOR and elbencho are all GPL;
+  hardware verification is partial ([#242])
 - [#166] Steady load never tests the power path's transients
 
 ### R6 — Heterogeneous fleets
@@ -287,9 +287,10 @@ evidence portable. Ordered as it will land.
 
 ### R-loop — Test factory
 
-Adding a TestKind is currently a research project, because the rules that govern
-one are spread across a design document, eleven runner READMEs, and a set of
-guard tests. Writing them down once is what makes a new runner a routine change.
+Adding a TestKind was a research project, because the rules that govern one
+were spread across a design document, eleven runner READMEs, and a set of guard
+tests. Writing them down once, in [docs/dev/new-testkind-playbook.md], is what
+makes a new runner a routine change.
 
 - [#180] Adding a TestKind is a research project every time
 - [#181] A runner proposal has no shape

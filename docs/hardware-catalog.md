@@ -5,8 +5,12 @@ by the PCI vendor and device ID the device itself reports (`/sys/bus/pci/devices
 and `device`). Before it existed, these facts were spread across Dockerfile
 comments, samples and docs, and only for parts someone had run.
 
-Two things read it:
+These read it:
 
+- **`clockprobe` (CUDA and ROCm)** compares its rated clocks and power limit
+  to each part's catalog values through a generated header,
+  `runners/common/hwcatalog_gen.h`. Regenerate it with
+  `go run ./hack/genclockprobecatalog` after changing the catalog.
 - **The `fingerprint-probe` runner** emits `acceleratorModels` and
   `acceleratorArchTargets`, parallel to `pciAddresses`, with `unknown` in the
   position of any ID the catalog does not hold, and logs those IDs. A runner

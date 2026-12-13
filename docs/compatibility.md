@@ -43,7 +43,9 @@ release from v0.2.0 to v0.10.4. There has been no API version bump, so there is
 no conversion to run. Within `v1alpha1`, fields are added between releases:
 the CRDs of a newer release accept objects an older release's CRDs reject
 (for example `RunnerSpec.supplementalGroups`, added in v0.10.0). Upgrade the
-CRDs before, or with, the operator. See [upgrading.md](upgrading.md).
+CRDs before, or with, the operator. See [upgrading.md](upgrading.md). The
+unreleased tree adds four CRDs and serves `v1beta1` beside `v1alpha1`, which
+stays the storage version; see [api-versioning.md](api-versioning.md).
 
 ## Operator and default runner images
 
@@ -161,14 +163,17 @@ whose field-id header is checked at build time. Regenerate with
 
 ### AMD (`-rocm`) images
 
-The `-rocm` runners (`clockprobe-rocm`, `compute-smoke-rocm`, `gpu-burn-rocm`,
-`memory-bw-rocm`, `nccl-rocm`, `thermal-soak-rocm`) are not in the default
-table: a vendor-variant image is selected through a test's `imagesByVendor` list,
-not by default. They target gfx1151 (added in v0.6.3) and were
-rebased on ROCm 7.2.3 in v0.10.0. Their tags are published separately from the
-operator and are not pinned by it; the release notes say only that
-thermal-soak-rocm v0.1.0 was built on 2026-10-04. See
-[vendors/amd.md](vendors/amd.md).
+The `-rocm` runners are not in the default table above. Through v0.10.4 a
+vendor-variant image is selected only through a test's `imagesByVendor` list,
+and their tags are not pinned by the operator. Since then (unreleased),
+`pkg/runnerimages` pins five of them at v0.1.0 (`clockprobe-rocm`,
+`compute-smoke-rocm`, `gpu-burn-rocm`, `memory-bw-rocm`, `thermal-soak-rocm`)
+as the default on a node fingerprinted as AMD; `imagesByVendor` still wins, and
+the other `-rocm` runners (`nccl-rocm` among them) have no pin. They first
+targeted gfx1151 (added in v0.6.3) and were rebased on ROCm 7.2.3 in v0.10.0;
+the current source builds for the list in `runners/common/rocm_targets`. The
+release notes say only that thermal-soak-rocm v0.1.0 was built on 2026-10-04.
+See [vendors/amd.md](vendors/amd.md).
 
 ## Hardware the images were run on
 
@@ -183,7 +188,9 @@ hardware.
   runners) and the multi-device conversion at v0.7.0.
 - DCGM is not shipped in `dcgm-diag`; the site mounts its own. Its driver and
   DCGM versions are the site's.
-- ROCm: gfx1151 is the target of the `-rocm` images. The repository records no
-  AMD fleet verification of the republished images.
+- ROCm: one gfx1151 machine ran the five pinned `-rocm` runners on ROCm 7.2.3
+  (the v0.10.0 rebase, recorded in its commit and referenced from
+  `pkg/runnerimages/images.go`). The repository records no AMD fleet
+  verification.
 
 For vendor behaviour see [vendors/](vendors/README.md).

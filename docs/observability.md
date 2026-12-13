@@ -9,7 +9,7 @@ Three surfaces, each for a different question:
 | What happened, in order? | **Logs**: JSON, info level (`--zap-devel` restores console debug output) |
 
 None of them is a verdict. The verdict is the BurnInRun's status and the
-envelope delivered to a Webhook or ConfigMap sink. Events expire after about an
+envelope delivered to a sink. Events expire after about an
 hour and can be dropped under load; metrics reset when the operator restarts
 (counters) or are recomputed from the cluster (gauges). Never gate acceptance on
 either.
@@ -20,7 +20,7 @@ Emitted on the BurnInRun, source `burnin-operator`:
 
 | Reason | Type | When |
 |---|---|---|
-| `TargetsAvailable` / `AdmittedByForce` / `TargetsBusy` | Normal / Warning / Warning | the admission decision (same reasons as the `RunAdmitted` condition) |
+| `TargetsAvailable` / `AdmittedByForce` / `TargetsBusy` | Normal / Warning / Warning | the admission decision (same reasons as the `Admitted` condition; a refusal or a queued run carries that reason instead, e.g. `Queued`, `PreflightFailed`, `NotPermittedByPolicy`) |
 | `RunStarted` | Normal | the run entered `Running` |
 | `NodeCordoned` | Normal | a node was held for a wave; this is the wave-start signal, because nodes are held one wave at a time immediately before load lands |
 | `TestPassed` / `TestSkipped` | Normal | an execution settled |
@@ -35,6 +35,10 @@ resolution error) is announced the same way. A write that fails after the phase
 moved can announce a transition twice; the recorder folds identical Events into a
 count.
 
+Warnings about the run's own machinery rather than its hardware — `Stalled`,
+`DeadlineExceeded`, `StatusWriteFailing`, and the delivery Events listed in
+[sinks](sinks.md) — come from source `burninrun-controller`.
+
 ## Metrics
 
 Always on, no sink required, served by the manager's `/metrics`. These are
@@ -48,6 +52,7 @@ separate from the per-run series a Prometheus **sink** exposes (`burnin_run_*`).
 | `burnin_operator_attempts_total{outcome}` | counter | attempts reaching a verdict: Passed, Failed, Error, Skipped |
 | `burnin_operator_sink_deliveries_total{result}` | counter | `ok`, `build_error` (sink could not be constructed, e.g. missing token Secret), `send_error` (retries exhausted or permanent rejection). A sink object that cannot be fetched is logged but not counted |
 | `burnin_operator_run_scrape_errors_total` | counter | scrapes where the run list failed |
+| `burnin_operator_sink_outbox_depth`, `burnin_operator_sink_outbox_attempts_total`, `burnin_operator_sink_outbox_failures_total`, `burnin_operator_sink_circuit_state` | gauge / counter | the delivery outbox and each sink's circuit breaker, per sink; see [sinks](sinks.md) |
 
 **Reconcile duration and errors** are not duplicated: controller-runtime already
 exports `controller_runtime_reconcile_time_seconds` and
@@ -55,8 +60,8 @@ exports `controller_runtime_reconcile_time_seconds` and
 `burninschedule`, `nodefingerprint`), and the dashboard and alerts use those.
 
 Not yet exported: harvest truncations. The log tail the operator reads is
-bounded, but truncation is not currently detected, so there is nothing honest to
-count.
+bounded; a harvest that lost the log's head is detected (a missing metric then
+settles `Error`, not `Fail`), but it is not counted as a series.
 
 ## Dashboard and alerts
 

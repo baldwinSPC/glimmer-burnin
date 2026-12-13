@@ -132,8 +132,8 @@ runners that include it have not been rebuilt.
 |---|---|---|---|
 | `thermal-soak`, `gpu-burn`, `power-swing` | each MIG device is a declared per-device Skip; when every device is MIG, the test is a declared `<PREFIX>_SKIP` (exit 2) | the fold groups partitions by part; spreads are `n/a` | not detected by the runner |
 | `clockprobe` | each MIG device is skipped with a reason | as above | not detected by the runner |
-| `compute-smoke`, `gemm-sweep`, `memory-bw` (and `-rocm`) | tests each allocated instance; `deviceCount` counts instances; spreads are `n/a` | tests each partition; `deviceParts` names the parts | not detected by the runner; under CC, host-device bandwidth is the encrypted path |
-| `dcgm-diag`, `nccl`, `ib-write-bw`, `gpudirect-rdma` | not handled in the runner and not verified on hardware | not verified | not detected by the runner |
+| `compute-smoke`, `gemm-sweep` (and `-rocm`), `memory-bw-rocm` | tests each allocated instance; `deviceCount` counts instances; spreads are `n/a` | tests each partition; `deviceParts` names the parts | not detected by the runner; under CC, host-device bandwidth is the encrypted path |
+| `memory-bw`, `dcgm-diag`, `nccl`, `ib-write-bw`, `gpudirect-rdma` | not handled in the runner and not verified on hardware | not verified | not detected by the runner |
 | `host-health` | records and refuses unless declared | records and refuses unless declared | records and refuses unless declared |
 | `fingerprint-probe` | not visible in sysfs | records per PCI device | records SR-IOV VFs |
 

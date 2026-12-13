@@ -34,7 +34,9 @@ and InfiniBand link state, AMD RAS, EDAC and NVML counters are windowed over
 every test, not just read at idle ([concepts](concepts.md#burninprofile)).
 Under `burnin run`, one node sampler reads CPU, DRAM, NVMe, NIC and thermal
 zones under every test and files a `node-telemetry.jsonl` beside its results
-([node telemetry](node-telemetry.md)); the operator does not run it yet.
+([node telemetry](node-telemetry.md)). The operator merges the same `node*`
+metrics only when the profile sets `spec.nodeAgent` and the node agent runs on
+the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 
 ---
 
@@ -48,10 +50,11 @@ zones under every test and files a `node-telemetry.jsonl` beside its results
    every peer link of a node and reads NVLink or XGMI error counters, but
    nothing reads a switch tray, SXid or an NVL72 domain. Tracked in #679, #660
    and #675.
-3. **The operator does not run the node sampler.** In a cluster the node's
-   CPU, DRAM, NVMe and NIC have no series under load, so a profile gating a
-   `node*` metric fails closed there. The node agent (`burnin agent`) collects
-   evidence nothing reads yet. Tracked in #949 and #647.
+3. **In a cluster the node series needs the node agent.** The operator does
+   not sample the node itself. Without `spec.nodeAgent` and the agent
+   (`burnin agent`) on the node, its CPU, DRAM, NVMe and NIC have no series
+   under load, and a profile gating a `node*` metric fails closed there. No
+   shipped sample gates one. Tracked in #949 and #647.
 4. **Scale-out congestion and optics are recorded, not gated.** Every fabric
    runner reads port counters before and after, and `fabric-soak` per window,
    but only the error class gates by default. FEC, BER, DOM and PFC/ECN have no
@@ -144,7 +147,7 @@ zones under every test and files a `node-telemetry.jsonl` beside its results
 | Telemetry | memory-stress and memory-retention: EDAC `mc*/{ce,ue}_count` and per-DIMM counts B/A (one `edac.go`, shared with host-health). EDAC is windowed over the whole run under `faultWatch`. cpu-bench: DIMM population from EDAC or SMBIOS (one-shot). `fingerprint-probe`: SMBIOS type 17 (count, speed). |
 | Gates | Runner: stressapptest incidents and miscompares, `retentionBitFlips`, a SIGBUS with an uncorrected error. Sample: `memoryErrors`, `miscompares`, coverage, `dimmUncorrectedDelta` (`node-acceptance`; fails closed with no EDAC driver), `dimmsBelowRatedSpeed`. `dimmCount` is commented out. |
 | Recorded | `edacCeDelta`, per-DIMM corrected deltas, bandwidth. |
-| Gaps | Unpopulated channel (#721). An EDAC series under the operator (#949). |
+| Gaps | Unpopulated channel (#721). An EDAC series under the operator without the node agent (#949). |
 
 ### NICs, InfiniBand and RoCE, including optics
 
@@ -209,7 +212,7 @@ zones under every test and files a `node-telemetry.jsonl` beside its results
 
 | Row | Coverage |
 |---|---|
-| Telemetry | One kernel-signature table (`pkg/kernsig`) matches every kmsg reader: the GPU soaks and link soaks for their load window, the Go load runners, cpu-bench, and `host-health` at idle or, under `faultWatch`, for the whole run (Xid, MCE, AER, EDAC, amdgpu RAS, GHES, panic). Privileged or `/dev/kmsg`-granted pods only. The soaks' hang watchdog ends a run whose kernel stays in flight too long, as an Error. The node agent keeps a kmsg ring and a heartbeat across reboots, read by nothing yet. |
+| Telemetry | One kernel-signature table (`pkg/kernsig`) matches every kmsg reader: the GPU soaks and link soaks for their load window, the Go load runners, cpu-bench, and `host-health` at idle or, under `faultWatch`, for the whole run (Xid, MCE, AER, EDAC, amdgpu RAS, GHES, panic). Privileged or `/dev/kmsg`-granted pods only. The soaks' hang watchdog ends a run whose kernel stays in flight too long, as an Error. With `spec.nodeAgent`, host-health reads the kernel log through the node agent instead, unprivileged, and the agent's record of boots that ended without a clean stop is gateable as `nodeUncleanStops` ([node agent](node-agent.md#a-lock-up-as-run-evidence-nodeuncleanstops)). |
 | Gates | Sample: `xidEvents`, `xidWindowsWatched`, `kernelFatalErrors` (`node-acceptance`), `amdgpuFatalEvents` (runner). |
 | Gaps | Verification against real faults (#418, #665). |
 

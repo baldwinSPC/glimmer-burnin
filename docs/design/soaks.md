@@ -14,7 +14,7 @@ to be disrupted.
   eviction, drain or reboot costs one segment, not the run. The verdict is still
   rendered once, over the clean segments.
 - Each registered metric declares how it **combines** across segments (`Sum`,
-  `Min`, `Max` or `Last`) in `pkg/contract`, beside its name, because the
+  `Min`, `Max`, `Last` or `Attribution`) in `pkg/contract`, beside its name, because the
   distinction that bites is lifetime versus windowed: summing a lifetime ECC total
   across three windows would report four remapped rows as twelve.
 - The capacity arithmetic is stated up front, and a run says what it expanded to.

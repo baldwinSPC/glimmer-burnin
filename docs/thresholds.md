@@ -84,7 +84,7 @@ errors is a tolerance for ECC errors.**
 string exactly. It will not, so the gate fails on every healthy node forever, and
 each failure is reported in the same shape as a hardware verdict. A metric whose
 name ends in a registered unit suffix (`Gbps`, `GBs`, `MBs`, `GB`, `Us`, `Ms`, `S`,
-`C`, `W`, `Pct`, `Tflops`, `Gflops`, `MHz`) is continuous by construction — gate it with
+`C`, `W`, `Pct`, `Tflops`, `Gflops`, `MHz`, `Lpm`) is continuous by construction — gate it with
 `GreaterThanOrEqual` and/or `LessThanOrEqual`. The linter says so at authoring
 time; see below.
 
@@ -229,6 +229,9 @@ itself, so they apply on day one to any part with nothing measured first:
 | `gpu-burn`, `thermal-soak`, `power-swing` | `sustainedClockSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `clockprobe` | `sustainedClockSpreadPct <= 10`, `fmaThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `fabric-soak` | `railBandwidthSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `p2p-link-soak` | `p2pLinkBandwidthSpreadPct <= 10`, `p2pLinkWindowSpreadPct <= 10` | `RequiredIfMeasurable` |
+| `memory-stress` | `memoryErrors == 0` | `Required` |
 | `host-health` | `xidEvents == 0` | `Required` |
 | `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
 | `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
@@ -482,10 +485,11 @@ Two things worth remembering while reading one:
 
 `pkg/contract.Metric.Aggregation` declares how a metric combines when the same
 test runs more than once and one verdict must be rendered across all of it —
-`Sum`, `Min`, `Max` or `Last`. It is required on every registered metric. It is
-consumed by the segmented-soak path in `internal/controller/soak.go`
-(`combineMetric` folds each window's metrics through `contract.AggregationFor`,
-and threshold evaluation over a segmented run picks its rule the same way), so it
+`Sum`, `Min`, `Max`, `Last` or `Attribution`. It is required on every registered
+metric. It is consumed by the segmented-soak path of both dispatchers
+(`contract.FoldMetrics` in `pkg/contract/fold.go` folds each window's metrics
+through `contract.AggregationFor`, and threshold evaluation over a segmented run
+picks its rule the same way), so it
 **does** decide a verdict for a soak; the answer lives beside the metric's name
 rather than in a per-metric switch inside the reconciler.
 
@@ -630,12 +634,13 @@ gives each one's reason. The groups are:
 - **Node telemetry** (`node*`, #949). This covers the uncorrected
   `nodeEdacUncorrectedErrors`, `nodeMceUncorrectedErrors`,
   `nodeGpuEccUncorrectedErrors`, `nodeFabricErrors` and every
-  `nodeAmdRas<Block>Ue` and `De`. The operator does not publish node
-  metrics yet ([node telemetry](./node-telemetry.md)), so a gate in a
-  shipped sample would fail every in-cluster node closed. Under `burnin run`,
-  gate the uncorrected ones `Equal 0`, `RequiredIfMeasurable`, in your own
-  profile. In a cluster the runners' own counters in the rows above cover the
-  same faults. The corrected node counters (`nodeEdacCorrectedErrors`,
+  `nodeAmdRas<Block>Ue` and `De`. The operator publishes node metrics only
+  when the profile sets `spec.nodeAgent` and the node agent is installed
+  ([node agent](./node-agent.md#test-windows-node-metrics-in-a-cluster)), so a
+  gate in a shipped sample would fail closed on every in-cluster node without
+  it. Under `burnin run`, or with the agent, gate the uncorrected ones
+  `Equal 0`, `RequiredIfMeasurable`, in your own profile. In a cluster the
+  runners' own counters in the rows above cover the same faults. The corrected node counters (`nodeEdacCorrectedErrors`,
   `nodeMceCorrectedErrors`, `nodeGpuEccCorrectedErrors`) and the CPU throttle
   counts have no measured ceiling either.
 - **`fabricFecUncorrectableBlocksDelta`**. It is already counted in

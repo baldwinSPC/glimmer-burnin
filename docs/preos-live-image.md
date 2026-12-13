@@ -40,7 +40,7 @@ docs/verifying-images.md, with `cosign verify-blob`.
 | Key | Meaning |
 |---|---|
 | `burnin.suite_url` | required, `https://` only |
-| `burnin.suite_sha256` | required, 64 hex; the suite is not run unless its SHA-256 matches (`sha256sum suite.yaml`) |
+| `burnin.suite_sha256` | required, 64 lowercase hex; the suite is not run unless its SHA-256 matches (`sha256sum suite.yaml`) |
 | `burnin.profile`, `burnin.node` | optional, passed to `burnin run` |
 | `burnin.sink_url` | optional, `https://` only, passed as `--sink-url` |
 | `burnin.sink_token_url` | optional, `https://` only; the bearer token is fetched into a 0600 tmpfs file and passed as `--sink-token-file` |

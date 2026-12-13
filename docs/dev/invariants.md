@@ -101,9 +101,10 @@ which reach the decision by different routes — settles the test where it
 happened, with the retry budget left unspent. **Re-running a measurement until it
 comes out clean launders a hardware fault into an acceptance.**
 
-There is exactly one place that decision is made, `completeAttempt` in
-`internal/controller/burninrun_controller.go`, shared by every scope. Keep it
-that way. `TestAttempt.Trigger` records why each attempt happened, so the rule
+There is exactly one place that decision is made, `Loop.Next` in
+`pkg/engine/loop.go`, shared by every scope and by both dispatchers (the
+operator reaches it through `completeAttempt` in
+`internal/controller/burninrun_controller.go`). Keep it that way. `TestAttempt.Trigger` records why each attempt happened, so the rule
 stays auditable from a stored result long after the run.
 
 The consequence for runner authors is [in the runner
@@ -327,8 +328,8 @@ the box. And the operator refuses the same case at plan time (issue #118), which
 is the half that protects a fleet running already-published tags — those are
 immutable and would skip forever.
 
-`groupCapableKinds` in `internal/controller/plan.go` currently holds `nccl`
-alone: rank 0 serves the ncclUniqueId to the other N−1 ranks. `ib-write-bw` and
+`groupCapableKinds` in `internal/controller/plan.go` holds `nccl` (rank 0
+serves the ncclUniqueId to the other N−1 ranks), `hpl-mxp` and `power-swing`. `ib-write-bw` and
 `gpudirect-rdma` refuse and always will, because a point-to-point RDMA write and
 a GPUDirect peer-memory check have no N-rank form.
 
@@ -521,6 +522,12 @@ execution whose detail cannot be shown settles `Error`.
 filesystem. A test that declares nothing gets a pod with no volumes at all: no
 default `/dev`, no convenience `/sys`, nothing.
 
+The one addition the operator makes is the node agent's socket, and only when
+the profile opts in with `spec.nodeAgent`: the telemetry sidecar gets the socket
+directory read-only, and the runner container gets it only for a kind that
+reads the socket itself (`host-health`). See `withNodeAgent` and
+`withNodeAgentSocket` in `internal/controller/nodeagent.go`.
+
 The shape is a curated `HostPathMount{path, mountPath, readOnly, type}` rather
 than `[]corev1.Volume` + `[]corev1.VolumeMount`, because every mount a burn-in
 runner has ever needed is a host device or a host log path, and the curated form
@@ -676,8 +683,8 @@ kind this page exists to prevent. The full design, reviewed before code, is
   only when every device declared it. `runners/deviceoutcomes_test.go` holds
   every runner with a per-device skip to that.
 
-The fold lives in one CUDA-free header, `device_fold.h`, byte-identical across
-the runners that carry it and unit-tested under `make test`;
+The fold lives in one CUDA-free header, `runners/common/device_fold.h`, shared
+by the runners that carry it and unit-tested under `make test`;
 `runners/devicefold_test.go` holds every runner directory to one of CONVERTED,
 EXEMPT with a reason, or PENDING with the delivery step, so a new accelerator
 runner cannot regress to device 0 silently.
@@ -729,7 +736,7 @@ silently skips in CI is worse than no suite.
 - [docs/concepts.md](../concepts.md) — the CRDs, the scopes, how a run proceeds
 - [docs/thresholds.md](../thresholds.md) — authoring thresholds, applicability,
   the linter
-- [docs/sinks.md](../sinks.md) — the delivery envelope, idempotency, the three
+- [docs/sinks.md](../sinks.md) — the delivery envelope, idempotency, the
   sinks
 - [docs/soaks.md](../soaks.md) — capacity arithmetic for a multi-day run
 - [docs/verifying-images.md](../verifying-images.md) — signature verification

@@ -17,8 +17,8 @@ is parked unless `spec.runner.image` is set.
 |---|---|---|
 | `memory-stress` | host DIMM stress | **shipped** (vendor-free) |
 | `ib-write-bw` | RDMA write bandwidth over verbs | **shipped** (vendor-free) |
-| `tcp-baseline` | plain TCP throughput and retransmits | in tree (vendor-free) |
-| `disk-io` | storage throughput and latency | in tree (vendor-free) |
+| `tcp-baseline` | plain TCP throughput and retransmits | **shipped** (vendor-free) |
+| `disk-io` | storage throughput and latency | **shipped** (vendor-free) |
 | `xpu-diag` | XPU Manager diagnostics | **parked** — source in tree, unverified, no image, unsupported |
 | everything else | — | no image, none planned |
 
