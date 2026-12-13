@@ -25,12 +25,14 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Record is one sample: every value read, and why each unread one was not.
+// Record is one sample: every value read, why each failed read failed, and
+// why each absent-by-design field is absent.
 type Record struct {
-	Seq        int64
-	At         time.Time
-	Values     map[string]float64
-	Unreadable map[string]string
+	Seq           int64
+	At            time.Time
+	Values        map[string]float64
+	Unreadable    map[string]string
+	NotApplicable map[string]string
 }
 
 // Sampler takes one sample of every collector per interval and hands it to
@@ -73,7 +75,7 @@ func (s *Sampler) Sample(ctx context.Context) Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	r := Record{Seq: s.seq, At: s.o.Now(), Values: smp.Values, Unreadable: smp.Unreadable}
+	r := Record{Seq: s.seq, At: s.o.Now(), Values: smp.Values, Unreadable: smp.Unreadable, NotApplicable: smp.NotApplicable}
 	for w := range s.sub {
 		w.add(r)
 	}
@@ -113,7 +115,7 @@ func (s *Sampler) Run(ctx context.Context) {
 // Close is written to w as one node-telemetry.jsonl record and folded into the window's aggregates.
 // The header line is written now. A nil w keeps only the aggregates.
 func (s *Sampler) Open(test string, attempt int32, w io.Writer) *Window {
-	win := &Window{test: test, w: w, start: s.o.Now(), keys: map[string]*keyAgg{}, unread: map[string]*unreadTally{}}
+	win := &Window{test: test, w: w, start: s.o.Now(), keys: map[string]*keyAgg{}, unread: map[string]*unreadTally{}, absent: map[string]string{}}
 	win.writeLine(header{
 		Schema: SchemaName, Version: SchemaVersion, Test: test, Attempt: attempt,
 		IntervalS: s.o.Interval.Seconds(), Start: win.start.UTC().Format(time.RFC3339Nano),
@@ -163,7 +165,8 @@ func headerFields() []headerField {
 
 // line is one sample as written: t is seconds since the window opened, ts the
 // wall clock shared by every window open at once, omitted how many readings
-// were unreadable in this sample (their reasons are in the summary line).
+// this sample did not take, failed or absent by design (their reasons are in
+// the summary line).
 type line struct {
 	Seq     int64              `json:"seq"`
 	TS      string             `json:"ts"`

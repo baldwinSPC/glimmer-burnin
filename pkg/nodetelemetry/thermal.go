@@ -21,7 +21,7 @@ func (thermalCollector) Collect(_ context.Context, env Env, s *Sample) {
 	zones, _ := filepath.Glob(filepath.Join(env.Sysfs(), "class", "thermal", "thermal_zone[0-9]*"))
 	sortNumeric(zones)
 	if len(zones) == 0 {
-		s.Unread("thermal.zoneTempC", "", "no thermal zone on this node")
+		s.Absent("thermal.zoneTempC", "", "no thermal zone on this node")
 		return
 	}
 	for _, z := range zones {

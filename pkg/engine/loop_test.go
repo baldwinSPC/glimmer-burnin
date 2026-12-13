@@ -51,6 +51,38 @@ func TestNext_ErrorBudget(t *testing.T) {
 	}
 }
 
+// A configuration Error (a scratch directory the runner's uid cannot write) is
+// not a transient failure: the retry and interruption budgets are not spent on
+// it, in a plain test or a soak, and a soak's measured windows are kept.
+func TestNext_PermanentErrorIsNotRetried(t *testing.T) {
+	perm := engine.Executed{Attempt: 1, Phase: api.RunError, Message: "HostPathNotWritable: x", Permanent: true, Interrupted: true}
+	for _, tc := range rules {
+		t.Run(tc.name, func(t *testing.T) {
+			plain := engine.Loop{RepeatsRequired: 1, RetryLimit: 3}
+			s := plain.Next(perm, tc.r)
+			if s.Reason != engine.Errored || s.Final != api.RunError || s.Loop.ErrorRetries != 0 || s.Message != perm.Message {
+				t.Errorf("a permanent Error must settle at once, retry budget unspent: %+v", s)
+			}
+			// The same Error without the flag is retried: the flag is the whole difference.
+			transient := perm
+			transient.Permanent = false
+			if r := (engine.Loop{RepeatsRequired: 1, RetryLimit: 3}).Next(transient, tc.r); r.Reason != engine.ErrorRetry {
+				t.Errorf("control: a transient Error = %+v, want ErrorRetry", r)
+			}
+
+			soak := engine.Loop{RepeatsRequired: 1, RetryLimit: 3, SegmentsRequired: 4, MaxInterruptions: 3}
+			s = soak.Next(perm, tc.r)
+			if s.Reason != engine.Errored || s.Charged || s.Loop.Interruptions != 0 || s.Loop.ErrorRetries != 0 {
+				t.Errorf("a permanent Error in a soak spends neither budget: %+v", s)
+			}
+			soak.Aggregated = true
+			if s = soak.Next(perm, tc.r); s.Reason != engine.SoakKeptOnError || s.Final != api.RunError {
+				t.Errorf("a permanent Error must keep a soak's measured windows: %+v", s)
+			}
+		})
+	}
+}
+
 func TestNext_ProvenFaultsFailUnretried(t *testing.T) {
 	l := engine.Loop{RepeatsRequired: 1, RetryLimit: 5, SegmentsRequired: 4, MaxInterruptions: 5}
 	e := errored(3, "PodVanished: gone")

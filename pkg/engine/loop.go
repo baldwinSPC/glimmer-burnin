@@ -66,6 +66,11 @@ type Executed struct {
 	// machinery around the hardware, not the hardware. Each dispatcher has its
 	// own cause vocabulary.
 	Interrupted bool
+	// Permanent is whether an Error is a configuration fault that no retry
+	// changes (a scratch directory the runner's uid cannot write): the retry
+	// and interruption budgets are not spent on it, and it settles at once.
+	// Read only for an Error.
+	Permanent bool
 }
 
 // Reason is why the loop took the step it did. A dispatcher switches on it to
@@ -226,6 +231,14 @@ func (l Loop) Next(e Executed, r Rules) Step {
 	if len(e.Proven) > 0 {
 		msg, violations := InterruptedFailure(e.Attempt, e.Message, e.Proven)
 		return Step{Reason: FaultsProven, Loop: l, Final: api.RunFailed, Message: msg, Violations: violations}
+	}
+	if e.Permanent {
+		// Not a transient failure: a second pod meets the same directory. The
+		// soak's windows already measured are kept, as for any Error.
+		if l.Segmented() && l.Aggregated {
+			return Step{Reason: SoakKeptOnError, Loop: l, Final: api.RunError, Message: e.Message}
+		}
+		return Step{Reason: Errored, Loop: l, Final: api.RunError, Message: e.Message}
 	}
 	charged := false
 	if l.Segmented() && e.Interrupted {

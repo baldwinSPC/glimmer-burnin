@@ -190,7 +190,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 func main() {
 	var metricsAddr, probeAddr, clusterName, allowNodeCycling string
 	var enableLeaderElection bool
-	var watchNamespaces, labelDomain string
+	var watchNamespaces, labelDomain, hostPathProbeImage string
 	var allowEviction bool
 	var maxConcurrentReconciles int
 	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
@@ -283,6 +283,10 @@ func main() {
 			"(gpu-arch, hw-class) are <domain>/.... The API group stays burnin.glimmer.ai whatever this is. "+
 			"Changing it on a running install orphans every key written under the old domain; "+
 			"see docs/label-domain.md before you do.")
+	flag.StringVar(&hostPathProbeImage, "hostpath-probe-image", "",
+		"Image for the init step that checks a runner pod's writable hostPath scratch directory is writable by the "+
+			"runner's uid before the runner starts (disk-io, disk-soak). It must carry /burnin: this operator's own "+
+			"image does. Empty adds no probe, and the runner's own \"could not write\" Error stands.")
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -373,6 +377,8 @@ func main() {
 		Client:  mgr.GetClient(),
 		Scheme:  mgr.GetScheme(),
 		Cluster: clusterRef(context.Background(), mgr.GetAPIReader(), clusterName),
+		// #1137: the init step that checks a runner's hostPath scratch dir.
+		HostPathProbeImage: hostPathProbeImage,
 		// #764: off unless whoever runs the operator turned it on.
 		AllowedCycleMethods: allowedCycles,
 		// Sink delivery runs on the outbox's own workers, never inside a

@@ -32,14 +32,14 @@ func TestAMDRASCollector(t *testing.T) {
 	wantValue(t, s, "amdras.umcCe[device="+mi300+"]", 7)
 	wantValue(t, s, "amdras.umcDe[device="+mi300+"]", 2)
 	wantValue(t, s, "amdras.xgmiWaflCe[device="+mi300+"]", 3)
-	wantUnread(t, s, "amdras.xgmiWaflDe[device="+mi300+"]", "no de line")
+	wantAbsent(t, s, "amdras.xgmiWaflDe[device="+mi300+"]", "no de line")
 	wantUnread(t, s, "amdras.gfxCe[device="+mi300+"]", "Query currently inaccessible")
 	wantValue(t, s, "amdras.gfxCe[device="+mi355+"]", 4)
 	wantValue(t, s, "amdras.vcnCe[device="+mi355+"]", 1)
-	wantUnread(t, s, "amdras.vcnCe[device="+mi300+"]", "absent")
-	wantUnread(t, s, "amdras.xgmiWaflUe[device="+mi355+"]", "absent")
-	wantUnread(t, s, "amdras.mp0Ue", "no amdgpu card exposes")
-	wantUnread(t, s, "amdras.umcUe[device="+apu+"]", "no RAS on this part")
+	wantAbsent(t, s, "amdras.vcnCe[device="+mi300+"]", "absent")
+	wantAbsent(t, s, "amdras.xgmiWaflUe[device="+mi355+"]", "absent")
+	wantAbsent(t, s, "amdras.mp0Ue", "no amdgpu card exposes")
+	wantAbsent(t, s, "amdras.umcUe[device="+apu+"]", "no RAS on this part")
 	for k := range s.Values {
 		if strings.Contains(k, nv) {
 			t.Errorf("an NVIDIA device was read as amdgpu RAS: %s", k)
@@ -47,7 +47,7 @@ func TestAMDRASCollector(t *testing.T) {
 	}
 
 	s = collect(t, amdRASCollector{}, t.TempDir())
-	wantUnread(t, s, "amdras.umcUe", "no AMD accelerator")
+	wantAbsent(t, s, "amdras.umcUe", "no AMD accelerator")
 }
 
 func TestAMDRASFieldNames(t *testing.T) {

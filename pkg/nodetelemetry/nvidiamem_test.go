@@ -93,19 +93,19 @@ func TestNvidiaMemNeverZeroFills(t *testing.T) {
 	s := collectSettled(t, c, env)
 
 	off := Key("nvidiamem.eccUncorrected", "0000:01:00.0")
-	if _, ok := s.Values[off]; ok || s.Unreadable[off] == "" {
-		t.Errorf("ECC switched off must be unreadable, not a zero: %v %q", s.Values[off], s.Unreadable[off])
+	if _, ok := s.Values[off]; ok || s.NotApplicable[off] == "" {
+		t.Errorf("ECC switched off must be absent, not a zero: %v %q", s.Values[off], s.NotApplicable[off])
 	}
 	if _, ok := s.Values[Key("nvidiamem.pcieLinkGen", "0000:01:00.0")]; !ok {
 		t.Error("ECC off must not hide the link")
 	}
 	none := Key("nvidiamem.remapPending", "0000:02:00.0")
-	if _, ok := s.Values[none]; ok || s.Unreadable[none] == "" {
-		t.Errorf("a part with no ECC subsystem is unreadable with a reason: %q", s.Unreadable[none])
+	if _, ok := s.Values[none]; ok || s.NotApplicable[none] == "" {
+		t.Errorf("a part with no ECC subsystem is absent with a reason: %q", s.NotApplicable[none])
 	}
 	ns := Key("nvidiamem.eccCorrected", "0000:03:00.0")
-	if _, ok := s.Values[ns]; ok || s.Unreadable[ns] == "" {
-		t.Errorf("[Not Supported] is unreadable, not zero: %q", s.Unreadable[ns])
+	if _, ok := s.Values[ns]; ok || s.NotApplicable[ns] == "" {
+		t.Errorf("[Not Supported] is absent, not zero: %q", s.NotApplicable[ns])
 	}
 	for k := range s.Values {
 		if _, both := s.Unreadable[k]; both {
@@ -144,8 +144,8 @@ func TestNvidiaMemNoNvidiaDevice(t *testing.T) {
 	}}
 	s := NewSample()
 	c.Collect(context.Background(), fakePCI(t, map[string]string{"0000:c1:00.0": "0x1002"}), s)
-	if s.Unreadable["nvidiamem.eccUncorrected"] != "no NVIDIA accelerator on the PCI bus" {
-		t.Errorf("got %q", s.Unreadable["nvidiamem.eccUncorrected"])
+	if s.NotApplicable["nvidiamem.eccUncorrected"] != "no NVIDIA accelerator on the PCI bus" {
+		t.Errorf("got %q", s.NotApplicable["nvidiamem.eccUncorrected"])
 	}
 	if calls.Load() != 0 {
 		t.Error("nvidia-smi must not run on a node with no NVIDIA device")

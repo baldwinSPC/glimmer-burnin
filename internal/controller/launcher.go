@@ -192,6 +192,7 @@ func (l *podLauncher) Start(ctx context.Context, attempt int32) (engine.Status, 
 	newPod, buildErr := podForTest(run, l.index, attempt, t.Name, &t.Spec, t.Axes, node, r.vendorFor(ctx, node), run.Spec.Target, nil)
 	withNodeAgent(newPod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt) // see nodeagent.go
 	withNodeAgentSocket(newPod, p.NodeAgent, t.Spec.Kind)                     // host-health: the agent's socket
+	withHostPathProbe(newPod, r.HostPathProbeImage, &t.Spec)                  // see hostpathprobe.go
 	r.expectAccelerators(ctx, node, newPod)
 	setRunNodeCount(newPod, len(p.Targets))
 	if buildErr != nil {

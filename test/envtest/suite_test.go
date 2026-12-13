@@ -27,6 +27,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
 var (
@@ -251,6 +252,11 @@ type script struct {
 	// nodeTelemetry is the termination message the node-agent window sidecar
 	// leaves, for a pod that has one (spec.nodeAgent, #647).
 	nodeTelemetry string
+	// probeFailure is what the hostpath-probe init container says when it
+	// cannot write the scratch directory (#1137). Set, the pod's init step
+	// exits with the probe's failure code and the runner never starts, which
+	// is the pod the kubelet leaves behind: Failed, the runner still Waiting.
+	probeFailure string
 }
 
 // driver runs one BurnInRun to completion, playing kubelet in between
@@ -391,6 +397,26 @@ func (d *driver) playKubelet(runName string) {
 		s := d.scriptFor(&pod)
 
 		switch {
+		case (pod.Status.Phase == "" || pod.Status.Phase == corev1.PodPending) && s.probeFailure != "":
+			now := metav1.NewTime(d.now)
+			pod.Status.Phase = corev1.PodFailed
+			pod.Status.StartTime = &now
+			pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+				Name: "hostpath-probe",
+				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+					ExitCode: runner.HostPathProbeExit, Reason: "Error", Message: s.probeFailure, FinishedAt: now,
+				}},
+			}}
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name:  "runner",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}},
+			}}
+			if err := d.kube.Status().Update(ctx, &pod); err != nil && !apierrors.IsNotFound(err) {
+				d.t.Fatalf("fail pod %s: %v", pod.Name, err)
+			}
+			d.started[pod.Name] = true
+			d.seen[pod.Name] = pod.DeepCopy()
+
 		case pod.Status.Phase == "" || pod.Status.Phase == corev1.PodPending:
 			now := metav1.NewTime(d.now)
 			pod.Status.Phase = corev1.PodRunning
