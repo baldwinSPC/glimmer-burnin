@@ -68,6 +68,10 @@ const (
 	// hardware's dense rate; the MI350 table gives dense and sparse figures in
 	// separate columns. Both are read as dense without halving.
 	mi300Peak = srcROCmMI300 + ": peak TFLOPS from FLOPS/clock/CU, a dense rate"
+	// The MI325X data sheet's "AI peak theoretical performance" table has two
+	// columns, the plain figure and one headed "with sparsity" at twice it; the
+	// plain column is the dense rate. Checked 2026-12-13.
+	mi325Peak = srcMI325X + ": peak theoretical performance, the column beside \"with sparsity\", a dense rate"
 	mi350Peak = srcROCmMI350 + ", peak theoretical performance table: the figure beside, not the \"Sparsity\" one"
 )
 
@@ -367,12 +371,15 @@ var entries = []Entry{
 		LinkCount:           ds(7, srcMI325X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		LinkRateGBps:        ds(128, srcMI325X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		AggregateLinkGBps:   dv(896, srcMI325X+": 7 links x 128 GB/s"),
+		PeakFP64Tflops:      ds(81.7, mi325Peak+": FP64 vector 81.7"),
+		PeakTF32Tflops:      ds(653.7, mi325Peak+": TF32 653.7"),
+		PeakBF16Tflops:      ds(1307.4, mi325Peak+": FP16 and BFLOAT16 1307.4"),
+		PeakFP8Tflops:       ds(2614.9, mi325Peak+": FP8 2614.9"),
 		Platform: Platform{
 			Name:        ds("AMD Instinct MI325X Platform (UBB 2.0)", srcMI325X),
 			GPUsPerNode: ds(8, srcMI325X+": eight accelerators on a UBB 2.0"),
 			Topology:    ds("seven Infinity Fabric links per GPU, fully connecting eight GPUs", srcMI325X),
 		},
-		Notes: "Peak TFLOPS are unknown: the ROCm MI300 table covers only MI300X, and the MI325X data sheet could not be retrieved when they were catalogued.",
 	},
 	{
 		Key: Key{VendorAMD, 0x75a0}, Model: "AMD Instinct MI350X", IDSources: amdIDs,

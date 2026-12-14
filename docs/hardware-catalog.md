@@ -100,9 +100,16 @@ gemm-sweep floors use the peak TFLOPS fields and, because that runner's fixed
 problem does not scale with peak, also need the measured GB10 reference. See
 [thresholds](./thresholds.md#before-anyone-has-measured-predicted-thresholds).
 
-AMD MI325X peak TFLOPS, and every RTX PRO 6000 Server Edition figure, are left
-unknown: the first data sheet could not be retrieved, and the second page does
-not say whether its figures are dense or sparse.
+Every RTX PRO 6000 Server Edition figure is left unknown: its page does not
+say whether its figures are dense or sparse. (AMD MI325X peak TFLOPS were
+unknown until its data sheet was read; it gives the dense figure beside a
+separate "with sparsity" column.)
+
+AMD Instinct clocks and the default power limit are left unknown on purpose.
+The data sheets give a peak engine clock (MI300X and MI325X 2100 MHz, MI350X
+2.2 GHz, MI355X 2.4 GHz) and a maximum TBP, but no published source confirms
+that the peak engine clock is the top `pp_dpm_sclk` level the driver reports,
+or what `power1_cap_default` is; the first hardware run reads both.
 
 ## Coverage
 
