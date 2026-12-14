@@ -1,0 +1,46 @@
+# SYNTHETIC: derived from rtx-pro-6000-peer-matrix.txt, NOT captured on hardware.
+# Every cell that involves GPU 3 is halved (rounded to two places), which is
+# what one card trained at Gen5 x8 instead of x16 does to a peer copy whose
+# other end runs at x16: the narrow link caps the pair. All other cells are the
+# captured values unchanged, so the read maximum (0 -> 1, 54.15) and the write
+# maximum (2 <- 0, 54.08) do not involve GPU 3 and must not move. #279 asks for
+# this case; no link could be forced narrower on the node the capture came
+# from. scan_test.cc reads this file; lines before the first ---- marker are
+# not nvbandwidth output.
+---- device_to_device_memcpy_read_ce ----
+nvbandwidth Version: v0.10.0
+Built from Git version: v0.10.0
+
+CUDA Runtime Version: 13.0 (13000)
+CUDA Driver Version (API): 13.2 (13020)
+Driver Version: 595.112.07
+
+Running device_to_device_memcpy_read_ce.
+memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)
+           0         1         2         3
+ 0       N/A     54.15     53.67     26.78
+ 1     53.57       N/A     53.86     27.05
+ 2     53.85     53.67       N/A     26.92
+ 3     26.94     27.03     26.97       N/A
+
+SUM device_to_device_memcpy_read_ce 484.46
+COEFFICIENT_OF_VARIATION device_to_device_memcpy_read_ce 0.33
+
+---- device_to_device_memcpy_write_ce ----
+nvbandwidth Version: v0.10.0
+Built from Git version: v0.10.0
+
+CUDA Runtime Version: 13.0 (13000)
+CUDA Driver Version (API): 13.2 (13020)
+Driver Version: 595.112.07
+
+Running device_to_device_memcpy_write_ce.
+memcpy CE GPU(row) <- GPU(column) bandwidth (GB/s)
+           0         1         2         3
+ 0       N/A     53.60     53.74     26.85
+ 1     53.63       N/A     53.67     26.74
+ 2     54.08     53.98       N/A     26.80
+ 3     26.86     26.72     26.85       N/A
+
+SUM device_to_device_memcpy_write_ce 483.52
+COEFFICIENT_OF_VARIATION device_to_device_memcpy_write_ce 0.33
