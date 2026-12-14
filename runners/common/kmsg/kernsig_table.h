@@ -50,6 +50,7 @@ inline const char *kXidUnparsed = "unparsed";
 inline const char *kXidUnclassified = "unclassified";
 inline const char *kXidLinePattern = R"sig(NVRM:\s*Xid\s*(?:\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\))?\s*:\s*(\d+))sig";
 inline const char *kXidAnyPattern = R"sig(NVRM:\s*Xid)sig";
+inline const char *kSXidLinePattern = R"sig(\bSXid\s*\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\)\s*:\s*(\d+),\s*(fatal|non-fatal)\b(?:,\s*Link\s+(\d+))?)sig";
 inline const char *kAmdgpuDevicePattern = R"sig(amdgpu\s+([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]):)sig";
 inline const char *kPciAddressPattern = R"sig(\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?\b)sig";
 

@@ -1960,17 +1960,60 @@ var registry = map[string]Metric{
 	},
 	"p2pLinkErrors": {
 		Name: "p2pLinkErrors", Unit: UnitNone,
-		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
+		Description:  "link-level error events counted over the soak window, each link differenced on its own and summed over devices: on NVLink 4 and earlier the replay, recovery, CRC and ECC counters through NVML, on NVLink 5 the NVML_FI_DEV_NVLINK_COUNT_* packet-error, integrity, discard and link-recovery fields, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI); omitted when a link went down and its counts could not be differenced",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"p2pLinkUncorrectedErrors": {
 		Name: "p2pLinkUncorrectedErrors", Unit: UnitNone,
-		Description:  "uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
+		Description:  "uncorrectable link error events over the soak window, summed over devices: XGMI ue + de through the amdgpu RAS sysfs, or on NVLink 5 the link recoveries that failed and took the link down (NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS). n/a on NVLink 4 and earlier, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// NVLink per-link health (#679), read through NVML at both ends of the
+	// p2p-link-soak window (runners/common/nvlink_health.h). Every one is n/a on
+	// a node with no NVLink and omitted when a device's links could not be read.
+	"nvlinkLinksDown": {
+		Name: "nvlinkLinksDown", Unit: UnitNone,
+		Description:       "NVLinks that were active at the start of the soak window and are not at the end, summed over devices. A link NVML reports asleep (a power state) is not down; one reported active with traffic disabled is. Any nonzero is a link lost under load",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkLinksSlowed": {
+		Name: "nvlinkLinksSlowed", Unit: UnitNone,
+		Description:       "active NVLinks whose NVML-reported speed (NVML_FI_DEV_NVLINK_GET_SPEED) is lower at the end of the soak window than at the start — retrained to a slower rate under load — summed over devices",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkLinkSpeedMinMBs": {
+		Name: "nvlinkLinkSpeedMinMBs", Unit: UnitMegabytesPerSecond,
+		Description:       "the lowest per-link NVLink speed NVML reports over every active link of every device, at either end of the soak window, in MB/s (NVML_FI_DEV_NVLINK_GET_SPEED, \"NVLink Speed in MBps\"). What NVML reports for a healthy link of each generation is not published, so calibrate it before gating; n/a where the driver has no speed field",
+		Aggregation:       AggMin,
+		Combination:       CombineMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkSymbolErrors": {
+		Name: "nvlinkSymbolErrors", Unit: UnitNone,
+		Description:       "NVLink 5 receive symbol errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS). These are corrected by FEC and a healthy link raises them at its raw error rate, so they are NOT in p2pLinkErrors; gate a calibrated ceiling, never Equal 0. n/a before NVLink 5",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkEffectiveErrors": {
+		Name: "nvlinkEffectiveErrors", Unit: UnitNone,
+		Description:       "NVLink 5 effective errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS, \"Sum of the number of errors in each Nvlink packet\"). Kept apart from p2pLinkErrors until a fleet has measured its healthy rate; n/a before NVLink 5",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
 	},
 	"p2pActiveLinksMin": {
 		Name: "p2pActiveLinksMin", Unit: UnitNone,
@@ -3575,6 +3618,12 @@ var registry = map[string]Metric{
 	"xidCodes": {
 		Name: "xidCodes", Unit: UnitNone,
 		Description:  "every Xid code seen in the window with its count, e.g. \"48x2,79x1\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"sxidCodes": {
+		Name: "sxidCodes", Unit: UnitNone,
+		Description:  "every NVSwitch error (SXid) logged in the window, by switch PCI address then code and port, e.g. \"0000:05:00.0=20034:link12x1,28002:link5x1\" (pkg/kernsig SXidLine). A label; absent when none were seen. HGX H100/H200-class NVSwitch systems only: the Fabric Manager user guide says SXids no longer apply to HGX B200/B300",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

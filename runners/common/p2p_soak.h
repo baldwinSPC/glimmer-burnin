@@ -119,7 +119,7 @@ struct Counter {
 // activeLinks is how many scale-up links the device has up, read once at the
 // end of the soak (not a delta). It defaults to Absent: a backend that does not
 // read a link count (the ROCm one; XGMI link state is not read here) declares
-// so, and only the NVIDIA backend fills it (nvlink_counters.h ActiveLinks).
+// so, and only the NVIDIA backend fills it (nvlink_health.h ActiveLinks).
 struct ErrorSnapshot {
   Counter linkErrors;
   Counter uncorrected;
@@ -650,6 +650,11 @@ struct KernelWatch {
       const std::string label = tally.FatalLabel();
       if (!label.empty()) std::fprintf(out, "kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(label).c_str());
     }
+    // Every NVSwitch error (SXid) the window logged, by switch, code and port:
+    // evidence for the link soak, never a verdict here — an SXid names a
+    // switch, not a device under test (pkg/kernsig SXidLine).
+    const std::string sx = tally.SXidLabel();
+    if (clean && !sx.empty()) std::fprintf(out, "sxid_codes=%s\n", burnin::devices::sanitizeValue(sx).c_str());
     return onTest;
   }
 };

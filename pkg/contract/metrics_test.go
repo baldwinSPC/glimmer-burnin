@@ -301,6 +301,11 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"p2pMiscompares":             {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkErrors":              {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkUncorrectedErrors":   {UnitNone, ThresholdUseAcceptance},
+		"nvlinkLinksDown":            {UnitNone, ThresholdUseAcceptance},
+		"nvlinkLinksSlowed":          {UnitNone, ThresholdUseAcceptance},
+		"nvlinkLinkSpeedMinMBs":      {UnitMegabytesPerSecond, ThresholdUseAcceptance},
+		"nvlinkSymbolErrors":         {UnitNone, ThresholdUseAcceptance},
+		"nvlinkEffectiveErrors":      {UnitNone, ThresholdUseAcceptance},
 		"p2pActiveLinksMin":          {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkCount":               {UnitNone, ThresholdUseEvidence},
 		"p2pBufferBytes":             {UnitNone, ThresholdUseEvidence},
@@ -392,6 +397,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"amdRasUnmeasurableReason":   {UnitNone, ThresholdUseEvidence},
 		"xidFatalOtherDevices":       {UnitNone, ThresholdUseEvidence},
 		"xidCodes":                   {UnitNone, ThresholdUseEvidence},
+		"sxidCodes":                  {UnitNone, ThresholdUseEvidence},
 		"amdgpuSignatures":           {UnitNone, ThresholdUseEvidence},
 		"kernelFatalDevices":         {UnitNone, ThresholdUseEvidence},
 		"testsWarned":                {UnitNone, ThresholdUseAcceptance},
@@ -1374,5 +1380,17 @@ func TestRetiredNamesPointAtRegisteredReplacements(t *testing.T) {
 	}
 	if _, ok := ReplacementFor(KindGPUBurn, "eccErrors"); ok {
 		t.Error("eccErrors is retired for gpu-burn, which still emits it as its window delta")
+	}
+}
+
+// The active-NVLink floor is reported once, as p2pActiveLinksMin: the per-link
+// health reader feeds that metric rather than registering a second name for
+// the same count.
+func TestActiveNVLinkCountHasOneName(t *testing.T) {
+	if _, ok := Lookup("p2pActiveLinksMin"); !ok {
+		t.Fatal("p2pActiveLinksMin is not registered")
+	}
+	if _, ok := Lookup("nvlinkActiveLinksMin"); ok {
+		t.Error("nvlinkActiveLinksMin duplicates p2pActiveLinksMin")
 	}
 }

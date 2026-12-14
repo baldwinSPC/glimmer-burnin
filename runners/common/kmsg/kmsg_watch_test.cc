@@ -440,6 +440,26 @@ long counter(const Tally &t, const std::string &name) {
   return t.Count(name);
 }
 
+// labels.tsv: the evidence labels the corpus yields, as the Go matcher prints
+// them (runners/host-health/kmw_test.go asserts the same rows).
+void testSharedFixturesMatchTheCrossLanguageLabels() {
+  const auto want = rows("labels.tsv");
+  check(!want.empty(), "labels.tsv was found and lists rows");
+  for (const auto &f : want) {
+    if (f.size() != 3) {
+      check(false, "labels.tsv row has three fields");
+      continue;
+    }
+    const Tally t = tallyFixture(f[0]);
+    if (f[1] == "sxid_codes") {
+      const std::string got = t.SXidLabel();
+      check(got == f[2], (f[0] + ": sxid_codes = \"" + got + "\", want \"" + f[2] + "\"").c_str());
+    } else {
+      check(false, ("labels.tsv names " + f[1] + ", which this test does not read").c_str());
+    }
+  }
+}
+
 // THE ONE-CLASS-PER-LINE CONTRACT: every record of classes.tsv classifies here
 // exactly as the Go matcher classifies it (runners/host-health/kmw_test.go).
 void testEveryFixtureLineHasExactlyTheContractedClass() {
@@ -541,6 +561,7 @@ int main() {
   testCollectOnAnUnavailableWatchIsANoOp();
   testEveryFixtureLineHasExactlyTheContractedClass();
   testSharedFixturesMatchTheCrossLanguageCounters();
+  testSharedFixturesMatchTheCrossLanguageLabels();
   testXidCountIsDerivedFromTheTableForBothVendors();
   testEvidenceLinesNameTheClassesAndTheResumePoint();
 

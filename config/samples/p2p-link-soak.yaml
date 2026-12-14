@@ -20,12 +20,13 @@
 #     comparison: LessThanOrEqual
 #     value: "<calibrated ceiling>"
 #
-# Two link-error counters are opt-in. NVIDIA's p2pLinkErrors sums NVLink
-# replay, recovery and CRC counts (on Blackwell, the NVLink 5 packet-error and
-# link-recovery fields), which a healthy link may raise at a low rate; no
-# fleet here has measured what that rate is, and it is n/a over PCIe.
-# AMD's p2pLinkUncorrectedErrors (XGMI RAS ue + de) is always n/a on NVIDIA,
-# where an uncorrectable NVLink fault is Xid 74 and already fails the runner:
+# Two link-error counters are opt-in. p2pLinkErrors sums, per link, NVLink
+# replay, recovery and CRC counts (NVLink 4) or the packet-error, integrity,
+# discard and recovery fields (NVLink 5), which a healthy link may raise at a
+# low rate; no fleet here has measured what that rate is, and it is n/a over
+# PCIe. p2pLinkUncorrectedErrors is XGMI RAS ue + de on AMD and failed NVLink
+# recoveries on NVLink 5; it is n/a on NVLink 4, where an uncorrectable NVLink
+# fault is Xid 74 and already fails the runner:
 #
 #   - metric: p2pLinkErrors
 #     comparison: LessThanOrEqual
@@ -43,9 +44,27 @@
 # shows it. Add it on those parts; it reads n/a over PCIe and on the ROCm
 # runner, which does not read an XGMI link count:
 #
-#   - metric: p2pActiveLinksMin
+#   - metric: p2pActiveLinksMin          # a link that never trained, or is gone
 #     comparison: Equal
 #     value: "18"
+#
+# NVLink link health (#679) is read at both ends of the window. These hold
+# from day one on an NVLink fleet; all are n/a without NVLink, so
+# RequiredIfMeasurable keeps them off a PCIe board:
+#
+#   - metric: nvlinkLinksDown            # a link lost under load
+#     comparison: Equal
+#     value: "0"
+#     applicability: RequiredIfMeasurable
+#   - metric: nvlinkLinksSlowed          # a link that retrained slower
+#     comparison: Equal
+#     value: "0"
+#     applicability: RequiredIfMeasurable
+#
+# Calibrate before gating: nvlinkLinkSpeedMinMBs (what NVML reports for a
+# healthy link is not published) and, on NVLink 5, nvlinkSymbolErrors (FEC-
+# corrected, raised by a healthy link at its raw error rate). The per-link
+# record is the nvlink-links.jsonl artifact.
 #
 # The kernel-log watch needs /dev/kmsg with the same three-part grant as
 # node-acceptance.yaml's host-health test (privileged, uid 0, the mount).
