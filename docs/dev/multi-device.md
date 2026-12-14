@@ -54,6 +54,20 @@ to reproduce the pod — everything the author wrote stays pinned, but not
 everything the pod ran with. Named as the extension a real fleet is likely to
 want, and left for a decision with that fleet in front of it.)
 
+*Allocated through DRA (#675).* A pod whose devices come from Dynamic Resource
+Allocation claims (`spec.resourceClaims`) has no `nvidia.com/gpu` limit, so the
+limits alone would say "allocated zero" and every folding runner would report
+the leak. The operator therefore also injects `BURNIN_RESOURCE_CLAIMS`: the
+device count per DeviceClass, read from each claim's (or template's) requests
+when the pod is built, uninterpreted. `device_fold.h`'s `parseBudget` adds the
+runner's own vendor's accelerator classes to the limits' count
+(`gpu.nvidia.com`, `mig.nvidia.com`; `gpu.amd.com`, `gpu.amd.com-spx`), ignores
+the vendor's non-accelerator classes (a ComputeDomain's IMEX channel and
+daemon), refuses an unknown class of its vendor (`vfio.gpu.nvidia.com`) and an
+unestablished count (`?`) with exit 3, and treats `all` as the whole node
+(`AllOfNode`: iterate everything visible; the expected count still applies).
+The same `budget ≠ visible` rule then holds unchanged.
+
 *Allocated is not visible.* Every accelerator runner image bakes
 `NVIDIA_VISIBLE_DEVICES=all`, and `runners/pins_test.go` REQUIRES it, because the
 GB10 cluster survives only through the legacy runtime, which injects from that

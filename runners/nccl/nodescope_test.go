@@ -107,7 +107,7 @@ func TestResolveCollective(t *testing.T) {
 // measures. There is no cross-language import to enforce this, so it is
 // pinned by name on both sides — this is the Go side's half.
 func TestNcclCollectivesVocabulary(t *testing.T) {
-	want := map[string]bool{"allreduce": true, "allgather": true, "reducescatter": true, "alltoall": true}
+	want := map[string]bool{"allreduce": true, "allgather": true, "reducescatter": true, "alltoall": true, "sendrecv": true}
 	if len(ncclCollectives) != len(want) {
 		t.Fatalf("ncclCollectives = %v, want exactly %v", ncclCollectives, want)
 	}
@@ -119,7 +119,7 @@ func TestNcclCollectivesVocabulary(t *testing.T) {
 }
 
 func TestNodeScopeArgs(t *testing.T) {
-	a := strings.Join(nodeScopeArgs("allgather", 3, 10, ""), " ")
+	a := strings.Join(nodeScopeArgs(runChoice{collective: "allgather", mode: modeSweep}, 3, 10, ""), " ")
 	if !strings.Contains(a, "--local-multi-gpu") {
 		t.Errorf("missing --local-multi-gpu: %q", a)
 	}
@@ -135,7 +135,7 @@ func TestNodeScopeArgs(t *testing.T) {
 	if strings.Contains(a, "--sizes") {
 		t.Errorf("an empty sizes string must not become a bare --sizes flag: %q", a)
 	}
-	withSizes := strings.Join(nodeScopeArgs("allreduce", 5, 20, "8,1048576"), " ")
+	withSizes := strings.Join(nodeScopeArgs(runChoice{collective: "allreduce", mode: modeSweep}, 5, 20, "8,1048576"), " ")
 	if !strings.Contains(withSizes, "--sizes 8,1048576") {
 		t.Errorf("sizes not passed through: %q", withSizes)
 	}

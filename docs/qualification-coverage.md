@@ -110,15 +110,15 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Stress | `p2p-link-soak`: every directed peer link for the whole window, every word verified. `memory-bw` peer read/write copy engines. `nccl` at Node scope. | `p2p-link-soak-rocm` over XGMI. `memory-bw-rocm` all-pairs peer matrix. `nccl-rocm` at Node scope. |
 | Telemetry | p2p-link-soak: NVML NVLink replay, recovery, CRC and ECC counters B/A (`p2pLinkErrors`), per-link bandwidth per window. `ncclTransport` is parsed from the NCCL log. | p2p-link-soak-rocm: `xgmi_wafl_err_count` ue/de/ce B/A. `collective_bw.h` recognises an XGMI transport in the RCCL log. |
 | Gates | Runner: a corrupted word or a fatal kernel event (Xid 74); a pair with no peer path is an Error. Sample: `peerRead/WriteBandwidthGBs` (predicted HGX/GB300), `ncclTransportMatches`, `miscompares`. | Runner: a corrupted word. `p2pLinkUncorrectedErrors` is opt-in. Sample: `miscompares`. |
-| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
+| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank on hardware (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
 
 ### NVSwitch, switch trays and the scale-up domain
 
 | | NVIDIA (HGX, NVL72) | AMD (Helios) |
 |---|---|---|
-| Stress | Indirect only, through NCCL and peer copies on a node. Nothing spans an NVL72 domain (DRA/IMEX #675). | None (UALink). |
+| Stress | Indirect only, through NCCL and peer copies on a node. Across an NVL72 domain only through `config/samples/dra-imex-group.yaml` (DRA claims and an IMEX channel, #675), not yet run on hardware. | None (UALink). |
 | Telemetry | None in-band. Switch-tray firmware and health are not read. | None. |
-| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomain support (#675). | Vendor-neutral scale-up link reader (#685). |
+| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomains are referenced, not created by the operator (#675). | Vendor-neutral scale-up link reader (#685). |
 
 ### PCIe: GPU and NIC root ports, switches, retimers
 
@@ -126,7 +126,7 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 |---|---|
 | Stress | `pcie-link-soak` (both vendors): host-to-device and device-to-host copies on every device for the whole window. `memory-bw`/`memory-bw-rocm` h2d/d2h (short). `gpudirect-rdma` (NIC to GPU). `gpudirect-storage` (NVMe to GPU, NVIDIA). |
 | Telemetry | pcie-link-soak: speed and width at both ends of each link, read while a copy is in flight, and AER at both ends. `host-health` (idle, or run-scoped under `faultWatch`): AER counters, NVIDIA PCIe replay, link width and generation deficit. NVML link gen/width and replay in the soak and around memory-bw. `fingerprint-probe` (one-shot): link width current vs max for GPU, NIC, NVMe and upstream ports, plus per-device AER. dcgm-diag: replay counter every 5 s. |
-| Gates | Runner and sample (`pcie-link-soak`): `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares`. Sample: `pcieReplayErrors` (host-health), `pcieAerFatal`, `pcieLinkWidthDeficit`, `pcieLinksDegraded` (fingerprint-probe), `h2d`/`d2h` floors. |
+| Gates | Runner and sample (`pcie-link-soak`): `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares`. Sample: `pcieReplayErrors` (host-health), `pcieAerFatal`, `pcieLinkWidthDeficit`, `pcie<Class>LinksDegraded` and `pcie<Class>LinksUnknown` for GPU (width only), NIC and NVMe (fingerprint-probe), `h2d`/`d2h` floors. |
 | Recorded | AER correctable totals, dcgm-diag replay delta, gen deficit, pcie-link-soak bandwidth floor and correctable rate (calibrate, then gate). |
 | Gaps | Retimers and PCIe switches are visible only as upstream ports; nothing reads switch-port counters beyond AER. Hardware runs (#942). |
 
@@ -204,10 +204,10 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Row | Coverage |
 |---|---|
 | Stress | Observe: `fingerprint-probe`, plus `node-cycle` (Redfish power cycle, reboot, link flap) for the boot and training paths. |
-| Telemetry | fingerprint-probe (one-shot): BIOS, board, BMC firmware, VBIOS, InfoROM, GPU serials and part numbers, driver and CUDA version, NIC and NVMe firmware, microcode, kernel taint, cmdline, Secure Boot, IOMMU. host-health: AMD firmware and VBIOS versions. redfish-oob: `FirmwareInventory`. The operator's NodeFingerprint records drift between runs. node-cycle compares counts and PCI addresses after each cycle. |
+| Telemetry | fingerprint-probe (one-shot): BIOS, board, BMC firmware, VBIOS, InfoROM, GPU serials and part numbers, driver and CUDA version, kernel release, amdgpu driver and ROCm version, NIC and NVMe firmware, microcode, kernel taint, cmdline, Secure Boot, IOMMU. host-health: AMD firmware and VBIOS versions. redfish-oob: `FirmwareInventory`, and PSU, power-shelf, NVSwitch and CPLD firmware as manifest keys. The operator's NodeFingerprint records drift between runs. node-cycle compares the full post-cycle probe with its baseline: counts, slots, DIMMs, PCIe link width, AER, fabric and Ethernet ports, and manifest conformance. |
 | Gates | `pkg/verdict.ApplyManifest` against `spec.manifestRef` (`manifestNonConformant`, `*Conformant`) when a profile asks for it. Sample: `gpuVbiosMixed`, `nicFirmwareMixed`, `nvmeFirmwareMixed`. node-cycle `cycleFailures`. Every manifest gate is commented out in the sample. |
 | Recorded | Everything else, and `fingerprintDrifted`. |
-| Gaps | Kernel release, ROCm and amdgpu version, NVSwitch, CPLD, PSU and shelf firmware; full conformance after a cycle (#955). |
+| Gaps | NVSwitch, CPLD and switch-tray firmware checked against a live HGX baseboard and NVL72 tray; BMC SEL entries across a cycle (#955). |
 
 ### Kernel log and platform faults (cross-cutting)
 

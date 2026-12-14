@@ -22,6 +22,8 @@ Each row is what the linked vendor page states, and nothing more.
 | Memory bandwidth | 3.35 TB/s | 4.8 TB/s | [H100][nv-h100], [H200][nv-h200] |
 | Max TDP | up to 700 W (configurable) | up to 700 W (configurable) | [H100][nv-h100], [H200][nv-h200] |
 | NVLink | 900 GB/s, fourth generation | 900 GB/s | [H100][nv-h100], [H200][nv-h200] |
+| NVLinks per GPU | 18 | 18 | [NVLink][nv-nvlink], fourth generation |
+| MIG | up to 7 instances at 10 GB | up to 7 instances at 18 GB | [H100][nv-h100], [H200][nv-h200] |
 | Compute capability | 9.0 | 9.0 | [CUDA GPU compute capability][nv-cc] |
 | DCGM diagnostic levels | `-r 1` to `4`; on 8-GPU Hopper, level 3 under 35 min, level 4 under 2.25 h | same | [DCGM diagnostics][nv-dcgm] |
 | NVLink error counters | `nvidia-smi nvlink -e` (replay, recovery and CRC counters on NVLink 4) | same | [nvidia-smi reference][nv-smi] |
@@ -63,6 +65,10 @@ dispatcher available ([bare-metal](../bare-metal.md)).
 4. `clockprobe`, `thermal-soak`, `gpu-burn`.
 5. `nccl` at Node scope across all eight GPUs. The amd64 default build
    targets `sm_90`, which is this part.
+5a. `p2p-link-soak` (`config/samples/p2p-link-soak.yaml`, 1800 s) with the
+    commented `p2pActiveLinksMin Equal 18` gate enabled: 56 directed links,
+    `p2pMiscompares` 0, `p2pLinkErrors` a number (the legacy NVLink 4
+    counters), and 18 links up on every GPU.
 6. `dcgm-diag` from a site-supplied image: level 1, 2, 3, then 4 if the
    rental window allows (under 2.25 hours on 8 GPUs per NVIDIA).
 
@@ -113,3 +119,4 @@ means return the node and record why; it is not a verdict on the SKU.
 [nv-cc]: https://developer.nvidia.com/cuda/gpus
 [nv-smi]: https://docs.nvidia.com/deploy/nvidia-smi/
 [nv-dcgm]: https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html
+[nv-nvlink]: https://www.nvidia.com/en-us/data-center/nvlink/

@@ -18,6 +18,8 @@ Each row is what the linked vendor page states, and nothing more.
 | Compute capability | 10.3 | [CUDA GPU compute capability][nv-cc] |
 | `a` targets | run only on the exact compute capability they name | [CUDA compute capabilities][nv-cc-guide] |
 | NVLink 5 error counters | `nvidia-smi nvlink -e`: packets, bytes, malformed-packet and buffer-overrun errors, symbol and FEC errors, effective BER, link recovery events | [nvidia-smi reference][nv-smi] |
+| Per GPU (Blackwell Ultra) | 288 GB HBM3E at 8 TB/s; NVLink 5, 18 links x 100 GB/s; host interface PCIe Gen6 x16 (256 GB/s); TGP "up to 1,400 W" (the architecture's maximum, not this SKU's) | [Inside Blackwell Ultra][nv-bwu], tables 1 and 2 |
+| Legacy NVLink counters | NVML marks the replay, recovery and CRC data-link counters "unsupported for Blackwell+" and names the `NVML_FI_DEV_NVLINK_COUNT_*` field ids as the replacement; `p2p-link-soak` reads those here | `nvml.h`, NVML 13.5.37 ([NVML dev archive][nv-nvml]) |
 | DCGM diagnostic levels | `dcgmi diag -r 1` to `4`; level 3 is under 35 minutes and level 4 under 2.25 hours on an 8-GPU Hopper system | [DCGM diagnostics][nv-dcgm] |
 
 **Unconfirmed**, and used below with that label: per-GPU memory and power
@@ -56,6 +58,10 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
 4. `clockprobe`, `thermal-soak`, `gpu-burn`, one GPU at a time before all
    eight, with step 3's readings logged throughout.
 5. `nccl` at Node scope across all eight GPUs.
+5a. `p2p-link-soak` (`config/samples/p2p-link-soak.yaml`, 1800 s) with the
+    commented `p2pActiveLinksMin Equal 18` gate enabled: 56 directed links,
+    `p2pMiscompares` 0, `p2pLinkErrors` a number (not `n/a`, which would mean
+    the NVLink 5 fields did not answer), and 18 links up on every GPU.
 6. `dcgm-diag` from a site-supplied image: level 1, 2, then 3.
 
 Expected outcomes that are not faults:
@@ -64,8 +70,10 @@ Expected outcomes that are not faults:
   skip: 10.3 is in scope for NVFP4, but the default build's kernel is `12.x`
   only. `runners/compute-smoke-sm10x` is the build for this part.
 - `gemm-sweep` and `nccl` default builds carry no device code for 10.3 on
-  amd64 (`sm_120a` and `sm_90` respectively). Build site images with
-  `CUDA_ARCH` and `NCCL_GENCODE` naming the part before first contact;
+  amd64 (`sm_120a` and `sm_90` respectively). `gemm-sweep`'s fp4/fp8 kernels
+  are SM12x only, so build `runners/gemm-sweep-sm10x` (default `sm_100f`,
+  #651) rather than a `CUDA_ARCH`; build `nccl` with an `NCCL_GENCODE` naming
+  the part before first contact;
   `sm_100a` will not run on 10.3.
 - `gpu-burn`, `thermal-soak` and `clockprobe` carry an `sm_100` cubin (their
   only PTX is `compute_121`, which cannot JIT onto 10.3); which code ran on
@@ -111,3 +119,5 @@ the default with no administrative cap explaining it.
 [nv-cc-guide]: https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html
 [nv-smi]: https://docs.nvidia.com/deploy/nvidia-smi/
 [nv-dcgm]: https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/dcgm-diagnostics.html
+[nv-bwu]: https://developer.nvidia.com/blog/inside-nvidia-blackwell-ultra-the-chip-powering-the-ai-factory-era
+[nv-nvml]: https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvml_dev/

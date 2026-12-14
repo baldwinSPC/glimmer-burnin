@@ -11,6 +11,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	resourcev1 "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -82,6 +83,11 @@ func newHarness(t *testing.T, objs ...client.Object) *harness {
 	// NetworkPolicy, for the redfish-oob egress policy (oob.go). A test that
 	// wants a cluster without it builds its own scheme.
 	if err := networkingv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	// resource.k8s.io/v1, for DRA claims (dra.go). newHarnessWithInterceptor
+	// leaves it out, which is how a test gets a cluster without DRA.
+	if err := resourcev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	c := fake.NewClientBuilder().

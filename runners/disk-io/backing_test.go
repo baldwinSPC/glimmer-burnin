@@ -67,6 +67,10 @@ func TestOnlyABlockBackedFilesystemIsMeasured(t *testing.T) {
 				t.Errorf("refusal %q does not say %q", err, c.refuse)
 			case err != nil && !strings.Contains(err.Error(), "/scratch"):
 				t.Errorf("refusal %q does not name the directory", err)
+			case err != nil && !strings.Contains(err.Error(), "O_DIRECT"):
+				t.Errorf("refusal %q does not name O_DIRECT", err)
+			case err != nil && !strings.Contains(err.Error(), fsName(c.id.magic)):
+				t.Errorf("refusal %q does not name the filesystem type %s", err, fsName(c.id.magic))
 			}
 		})
 	}
@@ -121,5 +125,41 @@ func TestATargetWhoseFilesystemCannotBeReadIsRefused(t *testing.T) {
 	o := measureDir(t.TempDir(), measureConfig(), 3*time.Second)
 	if o.code != exitError || o.write.bytes != 0 || !strings.Contains(o.msg, "could not identify") {
 		t.Fatalf("code %d bytes %d (%s), want an Error before any write", o.code, o.write.bytes, o.msg)
+	}
+}
+
+// Each O_DIRECT refusal the operator meets in practice (a declared path on
+// tmpfs, inside the container's own overlay, or on ext4 over a zram device)
+// ends the run as an Error (exit 3) with a reason that names O_DIRECT and the
+// filesystem type, and nothing measured.
+func TestEveryODirectRefusalExitsThreeNamingODirectAndTheFilesystem(t *testing.T) {
+	buffered(t)
+	fakeFree(t)
+	orig := targetFS
+	t.Cleanup(func() { targetFS = orig })
+	for _, c := range []struct {
+		id     fsIdentity
+		fsType string
+	}{
+		{fsIdentity{magic: magicTmpfs, devMinor: 23}, "tmpfs"},
+		{fsIdentity{magic: magicOverlay, devMinor: 50}, "overlay"},
+		{fsIdentity{magic: magicExt4, devMajor: 252, blockDev: "zram0"}, "ext4 over zram0"},
+	} {
+		targetFS = func(string) (fsIdentity, error) { return c.id, nil }
+		dir := t.TempDir()
+		var o outcome
+		out := captureStdout(t, func() {
+			o = measureDir(dir, measureConfig(), 3*time.Second)
+			report(health(), health(), []outcome{o})
+		})
+		if o.code != exitError || exitError != 3 {
+			t.Errorf("%s: code %d, want 3 (Error)", c.fsType, o.code)
+		}
+		// run() prints o.msg as the DISK_IO_ERROR line; the conformance matrix
+		// checks that line from the built binary.
+		if !strings.Contains(o.msg, "O_DIRECT") || !strings.Contains(o.msg, "is on "+c.fsType) {
+			t.Errorf("%s: the refusal does not name O_DIRECT and the filesystem type: %s", c.fsType, o.msg)
+		}
+		assertNothingMeasured(t, c.fsType+" refusal", out)
 	}
 }

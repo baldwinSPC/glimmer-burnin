@@ -51,7 +51,7 @@ die() { echo "conformance-stage: $*" >&2; exit 2; }
 stage_env() {
 	case "$1" in
 		# config/samples/mixed-fleet.yaml
-		gemm-sweep | gemm-sweep-rocm) echo "BURNIN_VARIANT_PRECISION=bf16" ;;
+		gemm-sweep | gemm-sweep-sm10x | gemm-sweep-rocm) echo "BURNIN_VARIANT_PRECISION=bf16" ;;
 		# config/samples/gpudirect-storage.yaml; only statvfs-ed after the
 		# device check, so it need not exist.
 		gpudirect-storage) echo "GDS_PATH=/mnt/nvme-scratch" ;;

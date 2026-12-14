@@ -37,8 +37,24 @@ spec:
       comparison: GreaterThanOrEqual
       value: "32"
       provenance: predicted
-    # NOT GATED: peerReadBandwidthGBs: the memory-bw runner for this vendor does not report it, so a gate would fail every node
-    # NOT GATED: peerWriteBandwidthGBs: the memory-bw runner for this vendor does not report it, so a gate would fail every node
+    # 1002:74a1 AMD Instinct MI300X: peak 64 GB/s (Infinity Fabric full mesh,
+    # one 128 GB/s bidirectional link per peer pair, halved per direction);
+    # floor = 0.5 x peak; bound 32 GB/s by spec-fraction
+    # expected about 64.0 GB/s on a healthy part; band [32.0, 64.0]
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+      applicability: RequiredIfMeasurable
+      provenance: predicted
+    # 1002:74a1 AMD Instinct MI300X: peak 64 GB/s (Infinity Fabric full mesh,
+    # one 128 GB/s bidirectional link per peer pair, halved per direction);
+    # floor = 0.5 x peak; bound 32 GB/s by spec-fraction
+    # expected about 64.0 GB/s on a healthy part; band [32.0, 64.0]
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+      applicability: RequiredIfMeasurable
+      provenance: predicted
   resources:
     limits:
       amd.com/gpu: "8"

@@ -148,7 +148,8 @@ func TestFirmwareThroughTheManifest(t *testing.T) {
 	man, err := verdict.ParseManifest([]byte(`{"components": [
 		{"metric": "gpuInforomVersions", "allowed": ["G520.0200.00.05"]},
 		{"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q", "GDC7202Q"]},
-		{"metric": "biosVersion", "allowed": ["2.3.4"]}
+		{"metric": "biosVersion", "allowed": ["2.3.4"]},
+		{"metric": "kernelRelease", "allowed": ["6.14.0-1007-nvidia"]}
 	]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -159,6 +160,9 @@ func TestFirmwareThroughTheManifest(t *testing.T) {
 	}
 	if got := metrics["gpuInforomVersionsConformant"]; got != "0" {
 		t.Errorf("gpuInforomVersionsConformant = %q, want 0 (G520.0200.00.04 is not allowed)", got)
+	}
+	if got := metrics["kernelReleaseConformant"]; got != "1" {
+		t.Errorf("kernelReleaseConformant = %q, want 1", got)
 	}
 	if got := metrics["nvmeFirmwareRevisionsConformant"]; got != "1" {
 		t.Errorf("nvmeFirmwareRevisionsConformant = %q, want 1", got)
@@ -260,4 +264,39 @@ func TestGPUUUIDsAreDigested(t *testing.T) {
 	if len(got["gpuUuidDigests"]) != 16 {
 		t.Errorf("AMD unique_id digest = %q", got["gpuUuidDigests"])
 	}
+}
+
+// #955: the kernel, amdgpu and ROCm versions. The kernel is every node's; the
+// amdgpu and ROCm figures appear only where AMD hardware or its driver is,
+// and ROCm only from a mount the profile names, never the image's own.
+func TestKernelAmdgpuAndROCmVersions(t *testing.T) {
+	got := firmware(t, "healthy", nvidiaPair, firmwareSources{drvinfo: sameFirmware})
+	expect(t, got, map[string]string{"kernelRelease": "6.8.0-60-generic"})
+	for _, k := range []string{"amdgpuDriverVersion", "rocmVersion"} {
+		if v, ok := got[k]; ok {
+			t.Errorf("%s = %q on an NVIDIA node", k, v)
+		}
+	}
+
+	amd := device{PCIAddress: "0000:86:00.0", VendorID: "0x1002", DeviceID: "0x74a1", Vendor: "amd"}
+	rocm := filepath.Join("testdata", "firmware", "rocm")
+	got = firmware(t, "mixed", []device{amd}, firmwareSources{drvinfo: sameFirmware, rocmRoot: rocm})
+	expect(t, got, map[string]string{
+		"kernelRelease": "6.14.0-1007-nvidia", "amdgpuDriverVersion": "6.12.12", "rocmVersion": "6.4.0-15158",
+	})
+
+	// No ROCm mount: n/a, not the image's ROCm and not omitted.
+	got = firmware(t, "mixed", []device{amd}, firmwareSources{drvinfo: sameFirmware})
+	expect(t, got, map[string]string{"rocmVersion": "n/a"})
+
+	// The in-tree amdgpu has no module version: n/a, as amd-smi says N/A.
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "module", "amdgpu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, m := range softwareVersions(root, root, "", nil) {
+		out[m.key] = m.val
+	}
+	expect(t, out, map[string]string{"kernelRelease": "n/a", "amdgpuDriverVersion": "n/a", "rocmVersion": "n/a"})
 }

@@ -21,8 +21,9 @@
 #     value: "<calibrated ceiling>"
 #
 # Two link-error counters are opt-in. NVIDIA's p2pLinkErrors sums NVLink
-# replay, recovery and CRC counts, which a healthy link may raise at a low
-# rate; no fleet here has measured what that rate is, and it is n/a over PCIe.
+# replay, recovery and CRC counts (on Blackwell, the NVLink 5 packet-error and
+# link-recovery fields), which a healthy link may raise at a low rate; no
+# fleet here has measured what that rate is, and it is n/a over PCIe.
 # AMD's p2pLinkUncorrectedErrors (XGMI RAS ue + de) is always n/a on NVIDIA,
 # where an uncorrectable NVLink fault is Xid 74 and already fails the runner:
 #
@@ -34,6 +35,17 @@
 #     comparison: Equal
 #     value: "0"
 #     applicability: RequiredIfMeasurable
+#
+# The active-NVLink count is a spec figure, not a calibration: every NVLink 4
+# and NVLink 5 data-centre GPU in pkg/hwcatalog has 18 links (H100 and H200
+# SXM, B200, B300, GB300; NVIDIA NVLink page and the Blackwell Ultra technical
+# blog). A GPU that lost a link still reaches its peers, so only this count
+# shows it. Add it on those parts; it reads n/a over PCIe and on the ROCm
+# runner, which does not read an XGMI link count:
+#
+#   - metric: p2pActiveLinksMin
+#     comparison: Equal
+#     value: "18"
 #
 # The kernel-log watch needs /dev/kmsg with the same three-part grant as
 # node-acceptance.yaml's host-health test (privileged, uid 0, the mount).

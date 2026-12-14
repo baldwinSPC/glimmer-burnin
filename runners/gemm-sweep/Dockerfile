@@ -73,7 +73,10 @@ ARG CUTLASS_SHA=e05f953a5b3d38adc240df2ff928e0421c2abba3
 # Parts outside the SM12x family are handled by the same gate as an Error
 # (wrong image pinned, the part is UNJUDGED) — except where a PRECISION is
 # genuinely absent from the part, which is a Skip decided per cell by
-# precision.h.  Set CUDA_ARCH explicitly to override BOTH platforms — e.g.
+# precision.h.  SM10x parts (B200, B300, GB200, GB300) have their own image,
+# runners/gemm-sweep-sm10x, built from the same source with Sm100 kernels; an
+# sm_10x CUDA_ARCH is refused here because it would compile THIS image's Sm120
+# kernels for them.  Set CUDA_ARCH explicitly to override BOTH platforms — e.g.
 # sm_120f for one binary covering CC 12.0 + 12.1.
 ARG CUDA_ARCH=
 
@@ -147,6 +150,12 @@ RUN set -eu; \
            exit 1 ;; \
       esac; \
     fi; \
+    case "${arch}" in \
+      sm_10*) echo "gemm-sweep: CUDA_ARCH=${arch} is an SM10x target, and this image's fp4/fp8" >&2; \
+              echo "  kernels are cutlass::arch::Sm120: they would compile for a part that cannot" >&2; \
+              echo "  run them. B200/GB200/B300/GB300 use runners/gemm-sweep-sm10x (#651)." >&2; \
+              exit 1 ;; \
+    esac; \
     echo "gemm-sweep: TARGETARCH=${TARGETARCH} -> CUDA_ARCH=${arch}"; \
     mkdir -p /out && printf '%s' "${arch}" > /out/cuda_arch; \
     /usr/local/cuda/bin/nvcc \

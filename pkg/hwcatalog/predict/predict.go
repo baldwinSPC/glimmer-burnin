@@ -151,12 +151,14 @@ func (r Result) Thresholds() []contract.Threshold {
 //
 //   - runners/memory-bw (NVIDIA, nvbandwidth) reports the copy and peer cases
 //     and no device-memory triad: its only triad is over managed memory.
-//   - runners/memory-bw-rocm (AMD) reports the triad and the copy cases. Its
-//     peer path exists only as n/a on a single device; two or more devices
-//     emit nothing (#402), so a gate there would fail every healthy node.
+//   - runners/memory-bw-rocm (AMD) reports the triad, the copy cases and,
+//     with two or more devices, the worst cell of its all-pairs hipMemcpyPeer
+//     matrix as peer_read/peer_write_bandwidth_gbs (#667). One device, or no
+//     pair with peer access, declares the peer keys n/a, which is why the
+//     peer floors are RequiredIfMeasurable.
 var RunnerEmits = map[uint16][]string{
 	hwcatalog.VendorNVIDIA: {MetricHostToDevice, MetricDeviceToHost, MetricPeerRead, MetricPeerWrite},
-	hwcatalog.VendorAMD:    {MetricMemoryBandwidth, MetricHostToDevice, MetricDeviceToHost},
+	hwcatalog.VendorAMD:    {MetricMemoryBandwidth, MetricHostToDevice, MetricDeviceToHost, MetricPeerRead, MetricPeerWrite},
 }
 
 func emits(vendor uint16, metric string) bool {

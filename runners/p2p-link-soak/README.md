@@ -62,7 +62,8 @@ mesh.
 | `p2p_link_bandwidth_spread_pct` | `p2pLinkBandwidthSpreadPct` | (best − worst) / best of the link floors |
 | `p2p_link_window_spread_pct` | `p2pLinkWindowSpreadPct` | the most any one link wandered over the soak; n/a with one window |
 | `p2p_miscompares` | `p2pMiscompares` | corrupted words, all links |
-| `p2p_link_errors` | `p2pLinkErrors` | NVLink replay + recovery + CRC flit + CRC data + ECC data, over every active link, delta over the soak, summed over devices; n/a with no NVLink |
+| `p2p_link_errors` | `p2pLinkErrors` | NVLink replay + recovery + CRC flit + CRC data + ECC data, over every active link, delta over the soak, summed over devices; on Blackwell, where NVML marks those counters unsupported, the NVLink 5 error fields instead (malformed packet, buffer overrun, receive, remote and general receive errors, local link integrity, transmit discards, link recovery events; `nvlink_counters.h`); n/a with no NVLink |
+| `p2p_active_links_min` | `p2pActiveLinksMin` | the fewest NVLinks any one GPU had up at the end of the soak (`nvmlDeviceGetNvLinkState`); 18 on every NVLink 4 and 5 data-centre part in `pkg/hwcatalog`; n/a with no NVLink |
 | `p2p_link_uncorrected_errors` | `p2pLinkUncorrectedErrors` | always n/a here: NVML has no such counter (an uncorrectable NVLink fault is Xid 74, in `xidFatalEvents`) |
 | `p2p_link_count`, `p2p_windows`, `p2p_window_s`, `p2p_cycles`, `p2p_buffer_bytes`, `elapsed_s` | | the shape of the run |
 | `xid_*`, `kernel_fatal_devices` | `xidEvents`, `xidFatalEvents`, … | the soak family's kernel-log watch (`kmsg/`) |
