@@ -62,6 +62,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"compute-smoke-rocm":  true,
 		"compute-smoke-sm10x": true,
 		"gemm-sweep":          true,
+		"gemm-sweep-sm10x":    true,
 		"power-swing-rocm":    true,
 		// hpl-mxp's solver binary reads its allocation through the header
 		// (probe) and folds every device's power and temperature through it

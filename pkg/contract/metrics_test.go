@@ -482,6 +482,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pciBusId":               {UnitNone, ThresholdUseEvidence},
 		"driverVersion":          {UnitNone, ThresholdUseEvidence},
 		"builtCudaArch":          {UnitNone, ThresholdUseEvidence},
+		"forcedComputeCap":       {UnitNone, ThresholdUseEvidence},
 		"migMode":                {UnitNone, ThresholdUseEvidence},
 		"nvmlUnsupported":        {UnitNone, ThresholdUseEvidence},
 		"configWarnings":         {UnitNone, ThresholdUseEvidence},

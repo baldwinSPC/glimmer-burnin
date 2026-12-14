@@ -31,6 +31,7 @@ cover.out
 /compute-smoke
 /compute-smoke-rocm
 /compute-smoke-sm10x
+/gemm-sweep-sm10x
 /dcgm-diag
 /disk-io
 /fabric-soak

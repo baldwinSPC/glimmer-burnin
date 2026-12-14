@@ -74,13 +74,13 @@ var unregisteredBaseline = map[string][]string{
 		"hipCountUnit", "hipMultiprocessorCount", "powerSharedSuspected",
 	},
 	"compute-smoke": {
-		"elapsedMs", "forcedComputeCap", "maxRelError",
+		"elapsedMs", "maxRelError",
 	},
 	"compute-smoke-rocm": {
 		"elapsedMs", "tolerance", "warpSize",
 	},
 	"compute-smoke-sm10x": {
-		"elapsedMs", "forcedComputeCap", "maxRelError",
+		"elapsedMs", "maxRelError",
 	},
 	"cpu-soak": {
 		"heartbeatSeq",
@@ -106,9 +106,6 @@ var unregisteredBaseline = map[string][]string{
 	},
 	"fingerprint-probe": {
 		"acceleratorCountDetail", "heartbeatSeq",
-	},
-	"gemm-sweep": {
-		"forcedComputeCap",
 	},
 	"gpu-burn": {
 		"faultsInjected", "firstMiscompareIndex", "gemmActiveS", "kernelHangDevice", "matrixN",

@@ -2875,6 +2875,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"forcedComputeCap": {
+		Name: "forcedComputeCap", Unit: UnitNone,
+		Description:  "the compute capability a FAULT-INJECTION build of compute-smoke or gemm-sweep pretended the device reported (\"9.0\"). Only a hand-built binary compiled with the test-only BURNIN_*_FORCE_CC_* macros prints it, and no Dockerfile may define them; its presence marks every verdict in the result as fabricated for a test",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"migMode": {
 		Name: "migMode", Unit: UnitNone,
 		Description:  "whether MIG partitioning is enabled on the device (\"enabled\"/\"disabled\"; host-health also reports \"unsupported\" for a part with no MIG, and the distinct values joined by + for a board whose parts disagree, \"disabled+enabled\"). A configuration state expressed as a word; a runner whose measurement is unattributable under MIG skips (exit 2) on its own, and host-health refuses to judge a node in a MIG mode the profile did not declare in BURNIN_ACCELERATOR_MODES",

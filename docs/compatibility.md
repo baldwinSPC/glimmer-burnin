@@ -138,6 +138,7 @@ whose field-id header is checked at build time. Regenerate with
 | dcgm-diag | - | - | - | 4.2.3 | - |
 | fabric-soak | - | - | - | - | 4.4-0.37 |
 | gemm-sweep-rocm | - | 7.14.0 | - | - | - |
+| gemm-sweep-sm10x | 13.0.1 | - | - | - | - |
 | gemm-sweep | 13.0.1 | - | - | - | - |
 | gpu-burn-rocm | - | 7.14.0 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
