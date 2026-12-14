@@ -292,6 +292,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"p2pMiscompares":             {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkErrors":              {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkUncorrectedErrors":   {UnitNone, ThresholdUseAcceptance},
+		"p2pActiveLinksMin":          {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkCount":               {UnitNone, ThresholdUseEvidence},
 		"p2pBufferBytes":             {UnitNone, ThresholdUseEvidence},
 		"p2pWindows":                 {UnitNone, ThresholdUseEvidence},
