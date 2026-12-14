@@ -145,11 +145,21 @@ compatibility, not their native target.
 
 Known gaps, left unknown on purpose (each entry's `Notes` says why):
 
-- Per-GPU power for B200, B300, GB200 and GB300: the primary sources give only
+- Per-GPU power for B300, GB200 and GB300: the primary sources give only
   system or rack power, or an architecture-wide maximum.
-- Host PCIe for B200 and GB200, and NVLink support for the RTX PRO 6000
-  Workstation Edition: no primary source consulted states it. (The Server
-  Edition's product brief states NVLink is not supported.)
+- B200 power: `MaxPowerW` is 1,000 W, the HGX B200 datasheet's "configurable up
+  to 1000 W" per GPU, matched by the DGX B200 user guide with five PSUs. The
+  guide caps a DGX B200 at 800 W per GPU with three or four PSUs, a system
+  policy recorded in `Notes`, not as the part's maximum. The Blackwell Ultra
+  blog's "up to 1,200W" for "Blackwell" names no SKU and is not used.
+- Host PCIe for B200 and GB200: the sources disagree (the Blackwell architecture
+  is Gen 6; the DGX B200 host is Gen5 CPUs and Gen5 switches), so it is read from
+  the device. NVLink support for the RTX PRO 6000 Workstation Edition: no
+  primary source consulted states it. (The Server Edition's product brief states
+  NVLink is not supported.)
+- Max SM clock for GB10: the GB10 whitepaper gives a 2.4 GHz GPU boost clock,
+  but the driver reports 3003 MHz (`nvidia-smi clocks.max.sm`, measured on two
+  DGX Sparks), so the datasheet figure is not the one this field means.
 - Link count for H100 PCIe: the product brief gives lanes and total bandwidth,
   not links.
 - GB10 memory size: 128 GB and 64 GB configurations share one device ID.

@@ -84,9 +84,11 @@ spec:
     - metric: deviceCount
       comparison: Equal
       value: "8"
-    # NO THRESHOLD on throttleEvents or sustainedClockPct: no primary source
-    # gives a per-GPU B200 power figure, so a power-capped sustained clock is
-    # not a fault this spec can tell from a healthy part.
+    # NO THRESHOLD on throttleEvents or sustainedClockPct: B200 power is a
+    # PSU-dependent system policy (DGX B200 guide: 1,000 W per GPU with five
+    # PSUs, 800 W with three or four; pkg/hwcatalog records 1,000 W as the
+    # part's maximum and the cap in Notes), so a power-capped sustained clock
+    # is not a fault this spec can tell from a healthy part.
   resources:
     limits:
       nvidia.com/gpu: "8"
