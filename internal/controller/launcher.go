@@ -159,9 +159,11 @@ func (l *podLauncher) Observe(ctx context.Context, attempt int32) (engine.Status
 		stalled := *pod
 		return l.end(pod.Name, pod, verdict, advanceEffect{dirty: true, kill: []*corev1.Pod{&stalled}}), nil
 	}
-	_, opened = r.beginAttempt(run, t, l.nodes(), attempt, pod)
+	res, opened := r.beginAttempt(run, t, l.nodes(), attempt, pod)
+	// The devices DRA allocated, read while the claim still exists (dra.go).
+	noted := r.noteClaimAllocations(ctx, res, pod)
 	checkpointed := r.checkpoint(ctx, run, t, node, pod)
-	l.effect = advanceEffect{dirty: opened || checkpointed, checkpointed: checkpointed}
+	l.effect = advanceEffect{dirty: opened || noted || checkpointed, checkpointed: checkpointed}
 	return engine.Running, nil
 }
 
@@ -195,6 +197,10 @@ func (l *podLauncher) Start(ctx context.Context, attempt int32) (engine.Status, 
 	withHostPathProbe(newPod, r.HostPathProbeImage, &t.Spec)                  // see hostpathprobe.go
 	r.expectAccelerators(ctx, node, newPod)
 	setRunNodeCount(newPod, len(p.Targets))
+	if buildErr == nil {
+		// DRA claims (#675): the runner's budget for them; see dra.go.
+		buildErr = r.withClaimBudget(ctx, newPod)
+	}
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind): machinery error, and
 		// asking again cannot fix it.
@@ -289,7 +295,8 @@ func (l *podLauncher) Harvest(ctx context.Context, attempt int32) (engine.Record
 	pod := &l.pod
 	// Terminated. Open the result if we never observed the pod running — the
 	// execution plainly happened and must not be recorded as having no start.
-	r.beginAttempt(run, t, l.nodes(), attempt, pod)
+	res, _ := r.beginAttempt(run, t, l.nodes(), attempt, pod)
+	r.noteClaimAllocations(ctx, res, pod) // a pod seen only terminated: its claim may survive
 
 	parsed, logErr := r.harvestPod(ctx, t, pod)
 	if logErr != nil && parsed.Verdict == runner.VerdictPass && len(t.Spec.Thresholds) > 0 &&

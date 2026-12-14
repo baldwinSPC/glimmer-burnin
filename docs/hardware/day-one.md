@@ -339,7 +339,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
 | #672 | bare-metal AMD devices | M3.2 | validates |
-| #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
+| #675 | DRA, ComputeDomain, IMEX | G3.8b, G4 | validates: `spec.resourceClaims`, the claim budget (`BURNIN_RESOURCE_CLAIMS`) and the recorded IMEX channel (`claimAllocations`) are built; the ComputeDomain is referenced, not created |
 | #677 | collectives with every GPU per rank | M3.12 | AMD half only; NVIDIA not built |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
 | #692 | hardware-in-the-loop CI | none | **no step**: needs self-hosted runners, not a day-one run |
@@ -364,9 +364,9 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
 | #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
 
-Of the 57 labelled tickets, 45 have a validating step on these five
+Of the 57 labelled tickets, 46 have a validating step on these five
 platforms. Seven have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692 needs self-hosted CI runners. Five more, #656, #675, #679, #954 and #955, get **captures
+hardware not on the list; #692 needs self-hosted CI runners. Four more, #656, #679, #954 and #955, get **captures
 only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts

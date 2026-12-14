@@ -844,3 +844,39 @@ spec:
 		t.Error("--nodes is required")
 	}
 }
+
+// #675: DRA claims are allocated by a Kubernetes DRA driver, and a bare host
+// has none, so a test that lists one is refused rather than run on whatever
+// --gpus hands the container.
+func TestResourceClaimsAreRefusedOnBareMetal(t *testing.T) {
+	body := `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: p
+spec:
+  tests:
+    - testRef: burn
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: burn
+spec:
+  kind: gpu-burn
+  resources:
+    claims:
+      - name: gpus
+  resourceClaims:
+    - name: gpus
+      resourceClaimTemplateName: four-gpus
+`
+	s, err := loadSuite([]string{writeSuite(t, body)})
+	if err != nil {
+		t.Fatalf("loadSuite: %v", err)
+	}
+	_, _, err = s.buildPlan("", "n1", 0, nil)
+	if err == nil || !strings.Contains(err.Error(), "resource claims") {
+		t.Fatalf("buildPlan accepted it: %v", err)
+	}
+}

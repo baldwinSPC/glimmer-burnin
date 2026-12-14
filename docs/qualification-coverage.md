@@ -116,9 +116,9 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 
 | | NVIDIA (HGX, NVL72) | AMD (Helios) |
 |---|---|---|
-| Stress | Indirect only, through NCCL and peer copies on a node. Nothing spans an NVL72 domain (DRA/IMEX #675). | None (UALink). |
+| Stress | Indirect only, through NCCL and peer copies on a node. Across an NVL72 domain only through `config/samples/dra-imex-group.yaml` (DRA claims and an IMEX channel, #675), not yet run on hardware. | None (UALink). |
 | Telemetry | None in-band. Switch-tray firmware and health are not read. | None. |
-| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomain support (#675). | Vendor-neutral scale-up link reader (#685). |
+| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomains are referenced, not created by the operator (#675). | Vendor-neutral scale-up link reader (#685). |
 
 ### PCIe: GPU and NIC root ports, switches, retimers
 
