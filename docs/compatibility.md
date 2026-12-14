@@ -173,7 +173,7 @@ whose field-id header is checked at build time. Regenerate with
 
 The `-rocm` runners are not in the default table above. Through v0.10.6 a
 vendor-variant image is selected only through a test's `imagesByVendor` list,
-and their tags are not pinned by the operator. Since then (unreleased),
+and their tags are not pinned by the operator. From v0.11.0,
 `pkg/runnerimages` pins five of them at v0.1.0 (`clockprobe-rocm`,
 `compute-smoke-rocm`, `gpu-burn-rocm`, `memory-bw-rocm`, `thermal-soak-rocm`)
 as the default on a node fingerprinted as AMD; `imagesByVendor` still wins, and
