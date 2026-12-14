@@ -23,6 +23,22 @@
 //     `amd-smi static --limit`): hotspot slowdown 100 C / shutdown 110 C,
 //     memory slowdown 95 C / shutdown 105 C, edge reported N/A. The datasheets
 //     do not publish per-sensor limits, so these were NOT taken from one.
+//   - Kernel source (drivers/gpu/drm/amd/pm/amdgpu_pm.c,
+//     hwmon_attributes_visible): on multi-AID parts (adev->aid_mask set:
+//     MI300 gfx942; MI350 gfx950 has two I/O dies too, not yet confirmed on a
+//     card) temp1 (edge) is HIDDEN, and temp2/temp3 with _crit and _emergency
+//     are shown. So the edge column of those rows is expected never to be
+//     judged there; junction and memory are. On smu_v13_0_6
+//     tempN_crit comes from the firmware's GetThermalLimit and tempN_emergency
+//     from GetCTFLimit (swsmu/smu13/smu_v13_0_6_ppt.c), i.e. per card, not a
+//     table value.
+//   - Disagreeing secondary reference: the AMD SMI changelog's ROCm 7.2.0
+//     `amd-smi static --limit --csv` example (model not named) shows hotspot
+//     slowdown 110 C / shutdown 115 C and VRAM slowdown 100 C / shutdown
+//     105 C (https://rocm.docs.amd.com/projects/amdsmi/en/docs-7.2.4/reference/changelog.html).
+//     The rows keep the lower MI300X figures (100 / 95): for a ceiling the
+//     stricter value is the conservative one, and an unnamed example cannot
+//     outrank a reading taken from the part class.
 // The authoritative value is the card's own: `amd-smi static --limit` or the
 // hwmon tempN_crit files. The hardware pass should read those and replace the
 // rows.
