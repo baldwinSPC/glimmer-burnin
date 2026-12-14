@@ -225,3 +225,59 @@ func TestNoHostECCDropsOnlyTheECCGateAndSaysSo(t *testing.T) {
 		t.Errorf("--no-host-ecc: annotation %q; want it to say host ECC is not judged", optAnn)
 	}
 }
+
+// Every generated profile, of every platform and kind, carries the per-class
+// degraded-PCIe-link gates once fingerprint-probe can be resolved, with the
+// read-only /sys mount the probe needs and no GPU request. Generated here as
+// if the image were published; hack/refdocs holds the committed goldens to the
+// same rule against the real image table.
+func TestEveryGeneratedProfileCarriesThePCIeLinkGates(t *testing.T) {
+	saved := pcieLinkProbeAvailable
+	pcieLinkProbeAvailable = func() bool { return true }
+	t.Cleanup(func() { pcieLinkProbeAvailable = saved })
+	want := verdict.PCIeLinkGates()
+	if len(want) != 8 {
+		t.Fatalf("PCIeLinkGates has %d gates, want degraded and unknown for four classes", len(want))
+	}
+	for _, name := range platformNames() {
+		out, err := generateProfiles(name, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range strings.Split(string(out), "---\n") {
+			var p burninv1alpha1.BurnInProfile
+			if err := yaml.UnmarshalStrict([]byte(d), &p); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			var probe *burninv1alpha1.BurnInTestSpec
+			for _, pt := range p.Spec.Tests {
+				if pt.Inline.Kind == contract.KindFingerprintProbe {
+					probe = pt.Inline
+				}
+			}
+			if probe == nil {
+				t.Errorf("%s/%s: no fingerprint-probe test", name, p.Name)
+				continue
+			}
+			for _, w := range want {
+				if !slices.ContainsFunc(probe.Thresholds, func(th contract.Threshold) bool {
+					return th.Metric == w.Metric && th.Comparison == w.Comparison && th.Value == w.Value &&
+						th.Applicability != contract.RequiredIfMeasurable
+				}) {
+					t.Errorf("%s/%s: fingerprint-probe does not gate %s %s %s, Required", name, p.Name, w.Metric, w.Comparison, w.Value)
+				}
+			}
+			if problems := verdict.ValidateThresholdsForKind(probe.Kind, probe.Thresholds); len(problems) != 0 {
+				t.Errorf("%s/%s: %v", name, p.Name, problems)
+			}
+			r := probe.Runner
+			if r == nil || len(r.HostPaths) != 1 || r.HostPaths[0].Path != "/sys" || r.HostPaths[0].MountPath != "/host/sys" ||
+				r.HostPaths[0].ReadOnly == nil || !*r.HostPaths[0].ReadOnly || r.Privileged {
+				t.Errorf("%s/%s: fingerprint-probe runner %+v, want only /sys read-only at /host/sys", name, p.Name, r)
+			}
+			if len(probe.Resources.Limits) != 0 {
+				t.Errorf("%s/%s: fingerprint-probe requests %v; it uses no device", name, p.Name, probe.Resources.Limits)
+			}
+		}
+	}
+}

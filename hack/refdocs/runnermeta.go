@@ -286,11 +286,6 @@ var runners = map[string]runnerMeta{
 		Errors: []string{
 			"The host sysfs mount (`FINGERPRINT_PROBE_SYSFS`, default `/host/sys`) is missing, or the PCI device list under it (`bus/pci/devices`) cannot be listed",
 		},
-		Composes: []string{
-			"pcieGpuLinksDegraded", "pcieGpuLinkSpeedBelowMax",
-			"pcieNicLinksDegraded", "pcieNicLinkSpeedBelowMax",
-			"pcieNvmeLinksDegraded", "pcieNvmeLinkSpeedBelowMax",
-		},
 	},
 	"gemm-sweep": {
 		Summary: "Runs one GEMM per execution at the `precision` variant (fp4, fp8, bf16, tf32, fp64), checking every iteration against a host reference to catch silicon computing wrong answers",

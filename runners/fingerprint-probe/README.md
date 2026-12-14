@@ -171,16 +171,42 @@ the hex is what lets someone look the part up.
 
 Read from `/sys/bus/pci/devices`, `/sys/class/net` and `/sys/class/infiniband`
 (`links.go`). The runner holds no expectation of what a platform's links should
-be; unreadable reads `n/a`, never 0.
+be; unreadable reads `n/a`, never 0, except the per-class PCIe link counts,
+which count an unreadable link as unknown (below).
 
-- **PCIe.** For display/3D, network and NVMe devices, `current_link_width`
-  against `max_link_width` of the same device. `pcieGpuLinksDegraded`,
-  `pcieNicLinksDegraded`, `pcieNvmeLinksDegraded` and their sum
-  `pcieLinksDegraded` count links trained narrower than advertised (gate
-  `Equal 0`); `pcieLinkDetail` names them. Speed below maximum is reported
-  separately as `pcie<Class>LinkSpeedBelowMax` and is Evidence: an idle link
-  retrains to a lower generation, so it is not a sound gate. A device that
-  exposes no link files makes a zero count `n/a`.
+- **PCIe, per class, fail closed.** Four classes: `Gpu` (display `0x03xx`
+  and processing accelerators `0x12xx`), `Nic` (`0x02xx`), `Nvme`
+  (`0x010802`) and `Other` (everything else except bridges and ports,
+  `0x06xx`). For each device, the current width and speed are compared with
+  the EXPECTED width and speed: the lower of the device's own maximum
+  (`max_link_width`, `max_link_speed`) and the maximum of the port it hangs off
+  (the slot). A Gen5 x16 card in a Gen4 x8 slot at Gen4 x8 is not degraded; at
+  x4 it is.
+  - `pcie<Class>LinksDegraded` counts links below the expected width or speed.
+  - `pcie<Class>LinksUnknown` counts links that could not be judged: any of
+    the four device figures or the slot's two maxima missing, unreadable, `0`
+    lanes or an unknown speed. These are never folded into an `n/a`; the
+    sample gates both counts `Equal 0`, `Required`, so an unreadable link
+    fails the node.
+  - `pcieLinksDegraded` and `pcieLinksUnknown` are the sums over the classes.
+  - `pcieLinkDetail` names each degraded device as
+    `<BDF> <class> x<cur>/x<expected> <cur>/<expected> GT/s`, and
+    `pcieLinkUnknownDetail` each unknown one with what could not be read; the
+    labels hold the first six, and the runner's log names every one.
+  - Not counted, because the kernel establishes there is no link of the
+    device's own to judge: a virtual function (`physfn`), a display or
+    other-class function the kernel shows no link files for (conventional PCI,
+    like a BMC's VGA), and an integrated endpoint on a root bus whose
+    capability reads zero. A 3D controller, accelerator, NIC or NVMe device with
+    no link files is unknown.
+  - Both counts are `0` on a node with no device of a class, and are omitted
+    when `/sys/bus/pci/devices` cannot be listed.
+  - A GPU that downshifts its link speed at idle reads degraded here. Judge
+    such GPUs under load with `pcie-link-soak` (`pcieLinkDowngrades`) and drop
+    the `pcieGpuLinksDegraded` gate for that platform, keeping
+    `pcieGpuLinksUnknown`; the sample lists the per-class overrides.
+  - `pcie<Class>LinkSpeedBelowMax` is speed below the device's own maximum,
+    ignoring the slot. It is evidence only.
 - **Upstream port.** The bridge a device hangs off is found from its sysfs
   path. `pcieUpstreamLinksDegraded` counts devices whose bridge link is
   narrower than the bridge's maximum or than the device's own width.

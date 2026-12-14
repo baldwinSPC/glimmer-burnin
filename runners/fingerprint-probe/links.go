@@ -21,7 +21,11 @@ import (
 // kernel states it outright, in files nobody reads, and this file reads them.
 //
 // THIS FILE HOLDS NO EXPECTATIONS. The PCIe half compares a link with the
-// maximum the same device advertises, which is a fact about that device. The
+// lower of what the device advertises (LnkCap) and what the port it hangs off
+// advertises (the slot), which are facts about that hardware. It counts, per
+// class (GPU and accelerator, NIC, NVMe, other), the links below that in width
+// or speed, and separately the links it could not judge: an unreadable figure
+// is counted as unknown and the default gate fails on it (fail closed). The
 // port half reports observed rates and states as numbers a profile threshold
 // can gate; the one expectation it accepts is a rate the profile hands it
 // through FINGERPRINT_PROBE_EXPECTED_PORT_GBPS (spec.runner.env). Nothing here
@@ -35,8 +39,8 @@ import (
 // the vendor tool or driver and emits pcieLinkWidthDeficit and
 // pcieLinkGenDeficit, a per-GPU deficit taken as the worst device. This file
 // reads the PCI sysfs files with no driver and no vendor tool, covers NICs and
-// NVMe as well, and emits COUNTS of degraded devices under different names
-// (pcie<Class>LinksDegraded, pcieLinksDegraded), so a profile running both
+// NVMe and other devices as well, and emits COUNTS of degraded devices under
+// different names (pcie<Class>LinksDegraded, pcieLinksDegraded), so a profile running both
 // kinds gets two independent readings of the GPUs rather than one name
 // overwritten by the other. A GPU gate on either is sound; they agree unless
 // the driver and sysfs disagree, which is itself worth knowing.
@@ -75,19 +79,46 @@ func readLinks(sysfs string, cfg linkConfig) []kv {
 
 // --- PCIe ---
 
-// pcieClass is a class of device whose link is worth reading. The names are the
-// metric infix.
+// pcieClass is a class of device whose link is counted. Every key is spelled
+// out rather than built from an infix, so the conformance matrix and the
+// reference scan find each one as a literal in this source.
 type pcieClass struct {
-	infix, label string
-	match        func(class string) bool
+	label                   string
+	degradedKey, unknownKey string
+	speedKey                string // speed below the device's own maximum: evidence
+	core                    bool   // also covered by the upstream, AER and expected-width metrics
 }
 
 var pcieClasses = []pcieClass{
-	// Display (0x0300) and 3D (0x0302): every GPU, whichever it is.
-	{"Gpu", "gpu", func(c string) bool { return strings.HasPrefix(c, "0x03") }},
-	{"Nic", "nic", func(c string) bool { return strings.HasPrefix(c, "0x02") }},
+	// Display (0x03xx) and processing accelerators (0x12xx): every GPU and
+	// accelerator, whichever it is.
+	{"gpu", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieGpuLinkSpeedBelowMax", true},
+	{"nic", "pcieNicLinksDegraded", "pcieNicLinksUnknown", "pcieNicLinkSpeedBelowMax", true},
 	// 0x0108 is a non-volatile memory controller; 0x010802 is NVMe.
-	{"Nvme", "nvme", func(c string) bool { return strings.HasPrefix(c, "0x010802") }},
+	{"nvme", "pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieNvmeLinkSpeedBelowMax", true},
+	// Everything else with a link: storage HBAs, DPUs and FPGAs that present
+	// as something other than a NIC, USB and SATA controllers. Bridges and
+	// ports (0x06xx) are not counted: a port is the other end of a device's
+	// link, read as that device's slot cap, and an empty root port has no link
+	// to train.
+	{"other", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown", "pcieOtherLinkSpeedBelowMax", false},
+}
+
+// pcieClassOf returns the index into pcieClasses for a sysfs class value, or
+// -1 for a bridge.
+func pcieClassOf(class string) int {
+	c := strings.ToLower(class)
+	switch {
+	case strings.HasPrefix(c, "0x03"), strings.HasPrefix(c, "0x12"):
+		return 0
+	case strings.HasPrefix(c, "0x02"):
+		return 1
+	case strings.HasPrefix(c, "0x010802"):
+		return 2
+	case strings.HasPrefix(c, "0x06"):
+		return -1
+	}
+	return 3
 }
 
 type pcieLink struct {
@@ -99,17 +130,137 @@ type pcieLink struct {
 func (l pcieLink) widthDegraded() bool { return l.widthOK && l.curW < l.maxW }
 func (l pcieLink) speedDegraded() bool { return l.speedOK && l.curGT < l.maxGT }
 
+// linkState is what one device's link was found to be.
+type linkState int
+
+const (
+	// linkNone: positively established that the function has no link of its
+	// own to judge. Not counted anywhere.
+	linkNone linkState = iota
+	linkOK
+	linkDegraded
+	// linkUnknown: the function has a link and some figure needed to judge it
+	// could not be read. Counted, and the default gate FAILS on it.
+	linkUnknown
+)
+
+// linkVerdict is one device's link against what it is expected to train at.
+//
+// EXPECTED is the lower of the device's own maximum (LnkCap: max_link_width,
+// max_link_speed) and the cap of the port it hangs off (the upstream bridge's
+// max_link_width and max_link_speed, which is the slot). A Gen5 x16 card in a
+// Gen4 x8 slot trains at Gen4 x8 and is not degraded; the same card at x4 in
+// that slot is.
+type linkVerdict struct {
+	state        linkState
+	curW, expW   int
+	curGT, expGT float64
+	why          string // for linkUnknown and linkNone: what could not be read, or why there is no link
+	own          pcieLink
+}
+
+// assessLink judges one device's link. It never returns linkOK or linkDegraded
+// on a figure it did not read, and returns linkNone only for the three cases
+// the kernel itself establishes:
+//
+//   - a virtual function (physfn present): it has no link of its own and
+//     shares its physical function's, which is counted;
+//   - a VGA or other-display (0x0300, 0x0380) or other-class function with none
+//     of the four link files: the kernel creates them for every PCI Express
+//     function, so their absence is the kernel saying it is conventional PCI
+//     (the BMC's VGA behind its PCIe-to-PCI bridge). A 3D controller,
+//     processing accelerator, NIC or NVMe controller without them is unknown
+//     instead: those are PCI Express parts;
+//   - a function on a root bus, with no upstream port, whose own capability
+//     reads zero: an integrated endpoint, whose link registers are reserved.
+func assessLink(dir string, mayBeConventional bool) linkVerdict {
+	if _, err := os.Lstat(filepath.Join(dir, "physfn")); err == nil {
+		return linkVerdict{state: linkNone, why: "virtual function"}
+	}
+	var raw [4]string
+	present := 0
+	for i, f := range []string{"current_link_width", "max_link_width", "current_link_speed", "max_link_speed"} {
+		b, err := os.ReadFile(filepath.Join(dir, f)) // #nosec G304 -- a fixed name under the sysfs root
+		switch {
+		case err == nil:
+			raw[i] = strings.TrimSpace(string(b))
+			present++
+		case !os.IsNotExist(err):
+			present++ // there, and unreadable: not evidence of absence
+		}
+	}
+	if present == 0 {
+		if mayBeConventional {
+			return linkVerdict{state: linkNone, why: "no link attributes: conventional PCI"}
+		}
+		return linkVerdict{state: linkUnknown, why: "no link attributes"}
+	}
+	var l pcieLink
+	var okCW, okMW, okCS, okMS bool
+	l.curW, okCW = parseLinkWidth(raw[0])
+	l.maxW, okMW = parseLinkWidth(raw[1])
+	l.curGT, okCS = parseLinkSpeed(raw[2])
+	l.maxGT, okMS = parseLinkSpeed(raw[3])
+	l.widthOK, l.speedOK = okCW && okMW, okCS && okMS
+	v := linkVerdict{own: l, curW: l.curW, curGT: l.curGT}
+
+	up, bridged, err := upstreamPort(dir)
+	if err != nil {
+		v.state, v.why = linkUnknown, "topology unreadable"
+		return v
+	}
+	if !bridged && raw[1] != "" && raw[3] != "" && !okMW && !okMS {
+		v.state, v.why = linkNone, "integrated endpoint: no link capability"
+		return v
+	}
+	var missing []string
+	for _, m := range []struct {
+		ok   bool
+		name string
+	}{{okCW, "current width"}, {okMW, "max width"}, {okCS, "current speed"}, {okMS, "max speed"}} {
+		if !m.ok {
+			missing = append(missing, m.name)
+		}
+	}
+	v.expW, v.expGT = l.maxW, l.maxGT
+	if bridged {
+		bw, okBW := parseLinkWidth(readTrim(filepath.Join(up, "max_link_width")))
+		bs, okBS := parseLinkSpeed(readTrim(filepath.Join(up, "max_link_speed")))
+		if !okBW {
+			missing = append(missing, filepath.Base(up)+" max width")
+		} else if bw < v.expW {
+			v.expW = bw
+		}
+		if !okBS {
+			missing = append(missing, filepath.Base(up)+" max speed")
+		} else if bs < v.expGT {
+			v.expGT = bs
+		}
+	}
+	if len(missing) > 0 {
+		v.state, v.why = linkUnknown, "unreadable "+strings.Join(missing, ", ")
+		return v
+	}
+	if v.curW < v.expW || v.curGT < v.expGT {
+		v.state = linkDegraded
+	} else {
+		v.state = linkOK
+	}
+	return v
+}
+
 func pcieLinks(sysfs string, cfg linkConfig) []kv {
 	base := filepath.Join(sysfs, "bus", "pci", "devices")
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		// Nothing was looked at, so nothing is zero.
+		// Nothing was looked at, so nothing is zero. The degraded and unknown
+		// counts are OMITTED, not n/a: "could not look" is not a declaration,
+		// and an absent metric fails its gate under every applicability.
 		var out []kv
 		for _, c := range pcieClasses {
-			out = append(out, kv{"pcie" + c.infix + "LinksDegraded", notAvailable},
-				kv{"pcie" + c.infix + "LinkSpeedBelowMax", notAvailable})
+			out = append(out, kv{c.speedKey, notAvailable})
 		}
-		out = append(out, kv{"pcieLinksDegraded", notAvailable}, kv{"pcieUpstreamLinksDegraded", notAvailable},
+		out = append(out, kv{"pcieUpstreamLinksDegraded", notAvailable},
 			kv{"pcieDevicesAerFatal", notAvailable}, kv{"pcieDevicesAerNonfatal", notAvailable},
 			kv{"pcieAerCorrectableTotal", notAvailable})
 		if cfg.widths != nil {
@@ -118,89 +269,110 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		return out
 	}
 
+	type tally struct{ degraded, unknown, speed, speedUnknown int }
+	tallies := make([]tally, len(pcieClasses))
 	var out []kv
-	var detail, upDetail, aerDetail, expDetail []string
-	totalDegraded, totalUnknown := 0, 0
+	var detail, unknownDetail, upDetail, aerDetail, expDetail []string
 	upDegraded, upUnknown := 0, 0
 	aerFatal, aerNonfatal, aerUnknown := 0, 0, 0
 	var aerCor int64
 	expBelow, expUnknown := 0, 0
-	for _, c := range pcieClasses {
-		width, speed, widthUnknown, speedUnknown := 0, 0, 0, 0
-		for _, e := range entries {
-			dir := filepath.Join(base, e.Name())
-			if !c.match(strings.ToLower(readTrim(filepath.Join(dir, "class")))) {
-				continue
-			}
-			l := readPCIeLink(dir)
-			if !l.widthOK {
-				widthUnknown++
-			}
-			if !l.speedOK {
-				speedUnknown++
-			}
-			if l.widthDegraded() {
-				width++
-			}
-			if l.speedDegraded() {
-				speed++
-			}
-			if l.widthDegraded() || l.speedDegraded() {
-				detail = append(detail, fmt.Sprintf("%s %s x%d/x%d %s/%s GT/s", e.Name(), c.label,
-					l.curW, l.maxW, trimFloat(l.curGT), trimFloat(l.maxGT)))
-			}
+	for _, e := range entries {
+		dir := filepath.Join(base, e.Name())
+		class := readTrim(filepath.Join(dir, "class"))
+		ci := pcieClassOf(class)
+		if ci < 0 {
+			continue
+		}
+		c := pcieClasses[ci]
+		t := &tallies[ci]
 
-			// The upstream port: the bridge this device hangs off.
-			if up, ok := upstreamBridge(dir); ok {
-				bl := readPCIeLink(up)
-				switch {
-				case !bl.widthOK:
-					upUnknown++
-				case bl.widthDegraded() || (l.widthOK && bl.curW < l.curW):
-					upDegraded++
-					upDetail = append(upDetail, fmt.Sprintf("%s %s behind %s x%d/x%d", e.Name(), c.label,
-						filepath.Base(up), bl.curW, bl.maxW))
-				}
-			}
-
-			// AER, per device. Counted per device so a fault is attributed to
-			// a card, not a node.
-			cor, fat, nonfat, aerOK := readAER(dir)
+		v := assessLink(dir, !c.core || isDisplay(class))
+		switch v.state {
+		case linkDegraded:
+			t.degraded++
+			d := fmt.Sprintf("%s %s x%d/x%d %s/%s GT/s", e.Name(), c.label,
+				v.curW, v.expW, trimFloat(v.curGT), trimFloat(v.expGT))
+			detail = append(detail, d)
+			logf("fingerprint-probe: PCIe link degraded: %s (current/expected)", d)
+		case linkUnknown:
+			t.unknown++
+			d := fmt.Sprintf("%s %s %s", e.Name(), c.label, v.why)
+			unknownDetail = append(unknownDetail, d)
+			logf("fingerprint-probe: PCIe link not judged, counted unknown: %s", d)
+		}
+		if v.state != linkNone {
 			switch {
-			case !aerOK:
-				aerUnknown++
-			default:
-				aerCor += cor
-				if fat > 0 {
-					aerFatal++
-				}
-				if nonfat > 0 {
-					aerNonfatal++
-				}
-				if cor+fat+nonfat > 0 {
-					aerDetail = append(aerDetail, fmt.Sprintf("%s %s cor=%d nonfatal=%d fatal=%d",
-						e.Name(), c.label, cor, nonfat, fat))
-				}
-			}
-
-			// The profile's own expectation for this device, by address prefix.
-			if want, ok := cfg.widths.lookup(e.Name()); ok {
-				switch {
-				case !l.widthOK:
-					expUnknown++
-				case l.curW < want:
-					expBelow++
-					expDetail = append(expDetail, fmt.Sprintf("%s %s x%d, expected x%d", e.Name(), c.label, l.curW, want))
-				}
+			case !v.own.speedOK:
+				t.speedUnknown++
+			case v.own.speedDegraded():
+				t.speed++
 			}
 		}
-		out = append(out,
-			kv{"pcie" + c.infix + "LinksDegraded", countOrNA(width, widthUnknown)},
-			kv{"pcie" + c.infix + "LinkSpeedBelowMax", countOrNA(speed, speedUnknown)})
-		totalDegraded += width
-		totalUnknown += widthUnknown
+		if !c.core {
+			continue
+		}
+		l := readPCIeLink(dir)
+
+		// The upstream port: the bridge this device hangs off.
+		if up, ok, _ := upstreamPort(dir); ok {
+			bl := readPCIeLink(up)
+			switch {
+			case !bl.widthOK:
+				upUnknown++
+			case bl.widthDegraded() || (l.widthOK && bl.curW < l.curW):
+				upDegraded++
+				upDetail = append(upDetail, fmt.Sprintf("%s %s behind %s x%d/x%d", e.Name(), c.label,
+					filepath.Base(up), bl.curW, bl.maxW))
+			}
+		}
+
+		// AER, per device. Counted per device so a fault is attributed to
+		// a card, not a node.
+		cor, fat, nonfat, aerOK := readAER(dir)
+		switch {
+		case !aerOK:
+			aerUnknown++
+		default:
+			aerCor += cor
+			if fat > 0 {
+				aerFatal++
+			}
+			if nonfat > 0 {
+				aerNonfatal++
+			}
+			if cor+fat+nonfat > 0 {
+				aerDetail = append(aerDetail, fmt.Sprintf("%s %s cor=%d nonfatal=%d fatal=%d",
+					e.Name(), c.label, cor, nonfat, fat))
+			}
+		}
+
+		// The profile's own expectation for this device, by address prefix.
+		if want, ok := cfg.widths.lookup(e.Name()); ok {
+			switch {
+			case !l.widthOK:
+				expUnknown++
+			case l.curW < want:
+				expBelow++
+				expDetail = append(expDetail, fmt.Sprintf("%s %s x%d, expected x%d", e.Name(), c.label, l.curW, want))
+			}
+		}
 	}
-	out = append(out, kv{"pcieLinksDegraded", countOrNA(totalDegraded, totalUnknown)},
+	totalDegraded, totalUnknown := 0, 0
+	for i, c := range pcieClasses {
+		t := tallies[i]
+		// Both counts are plain numbers: an unreadable device is in the
+		// unknown count, which the default gate fails on, and never turns the
+		// degraded count into an n/a a RequiredIfMeasurable gate would skip.
+		out = append(out,
+			kv{c.degradedKey, strconv.Itoa(t.degraded)},
+			kv{c.unknownKey, strconv.Itoa(t.unknown)},
+			kv{c.speedKey, countOrNA(t.speed, t.speedUnknown)})
+		totalDegraded += t.degraded
+		totalUnknown += t.unknown
+	}
+	out = append(out, kv{"pcieLinksDegraded", strconv.Itoa(totalDegraded)},
+		kv{"pcieLinksUnknown", strconv.Itoa(totalUnknown)},
 		kv{"pcieUpstreamLinksDegraded", countOrNA(upDegraded, upUnknown)},
 		kv{"pcieDevicesAerFatal", countOrNA(aerFatal, aerUnknown)},
 		kv{"pcieDevicesAerNonfatal", countOrNA(aerNonfatal, aerUnknown)})
@@ -217,8 +389,8 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 	for _, d := range []struct {
 		key   string
 		items []string
-	}{{"pcieLinkDetail", detail}, {"pcieUpstreamDetail", upDetail}, {"pcieAerDetail", aerDetail},
-		{"pcieExpectedWidthDetail", expDetail}} {
+	}{{"pcieLinkDetail", detail}, {"pcieLinkUnknownDetail", unknownDetail}, {"pcieUpstreamDetail", upDetail},
+		{"pcieAerDetail", aerDetail}, {"pcieExpectedWidthDetail", expDetail}} {
 		if len(d.items) > 0 {
 			sort.Strings(d.items)
 			out = append(out, kv{d.key, joinLimited(d.items)})
@@ -229,21 +401,22 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 
 var pciAddrRe = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
 
-// upstreamBridge resolves the device's sysfs symlink and returns the directory
+// upstreamPort resolves the device's sysfs symlink and returns the directory
 // of the PCI device it sits under. The topology is in the path:
 // .../0000:3a:00.0/0000:3b:00.0 is 3b:00.0 behind the bridge 3a:00.0. A device
 // directly under a root complex (pciDDDD:BB) has no upstream port, and that is
-// not an unknown: there is nothing to read.
-func upstreamBridge(dir string) (string, bool) {
+// not an unknown: there is nothing to read. err is set when the path itself
+// could not be resolved, which is.
+func upstreamPort(dir string) (string, bool, error) {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	parent := filepath.Dir(real)
 	if !pciAddrRe.MatchString(strings.ToLower(filepath.Base(parent))) {
-		return "", false
+		return "", false, nil
 	}
-	return parent, true
+	return parent, true, nil
 }
 
 // readAER reads the TOTAL_ERR_* line of each aer_dev_* file. All three must be

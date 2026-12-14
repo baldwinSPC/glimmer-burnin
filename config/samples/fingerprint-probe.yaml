@@ -36,20 +36,40 @@ spec:
     - metric: acceleratorCount
       comparison: GreaterThanOrEqual
       value: "1"
-    # Faults with a healthy value of zero on every platform (#950). Each is
-    # n/a where the probe cannot read it (no AER or link files, no SMBIOS
-    # access, no FEC window, no CAP_NET_ADMIN for optics), so these are not
+    # Faults with a healthy value of zero on every platform (#950). Each one
+    # after the link counts is n/a where the probe cannot read it (no SMBIOS
+    # access, no FEC window, no CAP_NET_ADMIN for optics), so it is not
     # evaluated there; a reading that came back nonzero fails the node.
     # api/v1alpha1/faultgates_test.go shows each one trips and passes.
     #
-    # A link narrower than the device's own maximum: a card that trained
-    # x8 in an x16 slot, or a riser losing lanes. A device deliberately in a
-    # narrower slot reads as degraded; gate the class that matters instead
-    # (pcieGpuLinksDegraded, pcieNicLinksDegraded) on such a platform.
-    - metric: pcieLinksDegraded
-      comparison: Equal
-      value: "0"
-      applicability: RequiredIfMeasurable
+    # Degraded PCIe links, PER CLASS, FAIL CLOSED. A link is degraded when
+    # it trained below the width or the speed expected of it, and expected is
+    # the lower of the device's own maximum and its slot's: a card that
+    # trained x8 in an x16 slot is degraded, a card in an x8 slot at x8 is
+    # not. A link the probe could not read is counted in the class's
+    # *LinksUnknown, and these gates fail on it rather than passing it.
+    # These are Required on purpose: neither count is ever n/a, and both are
+    # 0 on a node with no device of the class. pcieLinkDetail and
+    # pcieLinkUnknownDetail name each device by PCI address.
+    #
+    # Per-class overrides. Change one class's pair, never the others:
+    #   - GPUs that downshift their link speed at idle to save power read
+    #     degraded at idle. Judge them under load with pcie-link-soak
+    #     (pcieLinkDowngrades) and remove the pcieGpuLinksDegraded gate
+    #     here; keep pcieGpuLinksUnknown.
+    #   - A class with a known, accepted unreadable device: raise that
+    #     class's *LinksUnknown value to the count you accept, or remove it,
+    #     and say why beside it.
+    #   - To judge every class alike, gate pcieLinksDegraded and
+    #     pcieLinksUnknown Equal 0 instead of the eight below.
+    - {metric: pcieGpuLinksDegraded, comparison: Equal, value: "0"}
+    - {metric: pcieGpuLinksUnknown, comparison: Equal, value: "0"}
+    - {metric: pcieNicLinksDegraded, comparison: Equal, value: "0"}
+    - {metric: pcieNicLinksUnknown, comparison: Equal, value: "0"}
+    - {metric: pcieNvmeLinksDegraded, comparison: Equal, value: "0"}
+    - {metric: pcieNvmeLinksUnknown, comparison: Equal, value: "0"}
+    - {metric: pcieOtherLinksDegraded, comparison: Equal, value: "0"}
+    - {metric: pcieOtherLinksUnknown, comparison: Equal, value: "0"}
     # A DIMM that trained below its own rated speed.
     - metric: dimmsBelowRatedSpeed
       comparison: Equal
