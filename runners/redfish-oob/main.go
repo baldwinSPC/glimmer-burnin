@@ -3,8 +3,10 @@
 // Redfish, polled for the test's window.
 //
 // What it sees that no in-band runner can: power-supply and power-shelf health,
-// PSU redundancy and load balance, fan failures, inlet temperature, CDU health,
-// coolant flow and temperature, leak detectors, and the BMC's own event logs.
+// PSU redundancy, load balance and input, shelf phase balance, fan failures and
+// fans below their own thresholds, sensors past their own critical thresholds,
+// inlet temperature, chassis power, CDU health, coolant flow and temperature,
+// leak detectors, and the BMC's own event logs. See rack.go for the rack reads.
 //
 // Rules, each the project's general rule applied here:
 //
@@ -174,6 +176,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 
 	emit(w, topo, samples, failures)
 	emitShelfPower(w, base.Host, len(topo.powerShelves) > 0, samples)
+	emitRack(w, topo, samples)
 
 	// Firmware inventory, read twice and kept as the union: some BMCs omit
 	// endpoints from a single read. The count of components that appeared in
@@ -238,7 +241,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 
 func allEmpty(samples []sample) bool {
 	for _, s := range samples {
-		if s.psuSeen || s.fanSeen || s.sensorsSeen || s.leakSeen || s.cduSeen || s.shelfSeen || s.inletSeen || s.redundancySeen {
+		if s.psuSeen || s.fanSeen || s.sensorsSeen || s.leakSeen || s.cduSeen || s.shelfSeen || s.inletSeen || s.redundancySeen || s.rack.any() {
 			return false
 		}
 	}
@@ -263,7 +266,7 @@ func emit(w io.Writer, t *topology, samples []sample, failures int) {
 	kv(w, "redfishSamples", strconv.Itoa(len(samples)))
 	kv(w, "redfishSampleFailures", strconv.Itoa(failures))
 
-	hasPower := len(t.powerSubsys)+len(t.legacyPower) > 0
+	hasPower := len(t.powerSubsys)+len(t.legacyPower)+len(t.shelfPSUs) > 0
 	foldInt(w, samples, hasPower, "psuCount", func(s sample) (int, bool) { return s.psuPresent, s.psuSeen }, true)
 	foldInt(w, samples, hasPower, "psuUnhealthy", func(s sample) (int, bool) { return s.psuUnhealthy, s.psuSeen }, false)
 	foldInt(w, samples, hasPower, "psuRedundancyDegraded", func(s sample) (int, bool) { return s.redundancyDegraded, s.redundancySeen }, false)

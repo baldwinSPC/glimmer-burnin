@@ -64,9 +64,11 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
    fleet here has measured one ([fault gates](thresholds.md#fault-gates-what-fails-a-node-and-where)).
    NVMe SMART still needs `CAP_SYS_ADMIN`, which a BurnInTest cannot grant
    (#539).
-6. **Rack power and cooling have health bits only.** Shelf power, phase
-   balance, fan RPM and coolant floors are not read or not gated, and nothing
-   runs against a rack manager. Tracked in #954 and #686.
+6. **Rack power and cooling are read but not yet run under rack load.** Shelf
+   power and phase balance, supply input, fans and sensors against their own
+   thresholds are read; coolant floors and phase limits are site-set with no
+   default, and a rack manager is read from every tray's pod rather than once
+   per rack. Tracked in #954 and #686.
 
 ---
 
@@ -174,10 +176,10 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Row | Coverage |
 |---|---|
 | Stress | Observe, out of band: `redfish-oob`, polled every 30 s (minimum 5 s), optionally `concurrentWith` a load test. |
-| Telemetry | Chassis `PowerSubsystem`/`Power` (PSU health, redundancy, output watts, giving an imbalance figure). `ThermalSubsystem`/`Thermal` (fan health, intake temperature). `Sensors` (Critical, intake). `LogServices` entries (new Critical/Warning). `UpdateService/FirmwareInventory` B/A. Fan RPM, PSU input and chassis power are not read. Tested against DMTF mockups only. |
-| Gates | Sample: `redfishSampleFailures`, `psuUnhealthy`, `psuRedundancyDegraded`, `fanUnhealthy`, `sensorsCritical`, `selCriticalNew`. `inletTempMaxC` and `psuImbalancePct` are opt-in. |
-| Recorded | `selWarningNew`. |
-| Gaps | Fan RPM vs threshold, PSU input, chassis power (#954). |
+| Telemetry | Chassis `PowerSubsystem`/`Power` (PSU health, redundancy, output watts, giving an imbalance figure). `ThermalSubsystem`/`Thermal` (fan health, intake temperature). `Sensors` (Critical, intake). `LogServices` entries (new Critical/Warning). `UpdateService/FirmwareInventory` B/A. Since #954: PSU `LineInputStatus` and input voltage, PSU firmware, fans against their own sensor's lower thresholds, every sensor against its own critical thresholds, `ThermalMetrics` intake, `EnvironmentMetrics` power. Tested against DMTF mockups only. |
+| Gates | Sample: `redfishSampleFailures`, `psuUnhealthy`, `psuRedundancyDegraded`, `fanUnhealthy`, `sensorsCritical`, `selCriticalNew`, `psuInputOutOfRange`, `fanBelowLowerThreshold`, `sensorsBeyondThreshold`. `inletTempMaxC` and `psuImbalancePct` are opt-in. |
+| Recorded | `selWarningNew`, `chassisPowerMaxW`, `psuFirmwareVersions`, the `rack-oob.jsonl` series. |
+| Gaps | A run on a real BMC (#954). |
 
 ### Liquid cooling: CDU, cold plates, leak detection
 
@@ -186,17 +188,17 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Stress | Indirect, through GPU soaks run concurrently with `redfish-oob`. |
 | Telemetry | redfish-oob: `ThermalEquipment/CDUs` (status, coolant flow, supply temperature, delta-T), `LeakDetection` and `LeakDetectors`, chassis `CoolantConnectors`. Per-GPU cold-plate temperature is GPU or junction temperature only. |
 | Gates | Sample: `leakDetectorsTriggered`, `leakDetectorFaults`, `cduUnhealthy`. Flow, delta-T and supply ceilings are opt-in with no default. |
-| Recorded | `coolantFlowMinLpm`, `coolantDeltaTMaxC`, `coolantSupplyTempMaxC`. |
-| Gaps | Rack-manager CDUs on NVL72 and Helios (#954). |
+| Recorded | `coolantFlowMinLpm`, `coolantDeltaTMaxC`, `coolantSupplyTempMaxC`; per tray `trayCoolantSupplyTempMaxC`, `trayCoolantReturnTempMaxC` (opt-in, site-set). |
+| Gaps | Rack-manager CDUs on NVL72 and Helios, read on hardware; a once-per-rack mode (#954). |
 
 ### Power shelves and rack power
 
 | Row | Coverage |
 |---|---|
 | Stress | `power-swing` pulse mode, synchronised across a rack on a shared clock (`power-pulse-rack.yaml`). Rack limits, a per-rack ramp and `BurnInFacilityCeiling` (node, watt and ramp bounds per power domain, waiters served oldest first) bound concurrent load ([concepts](concepts.md#per-rack-limits)). |
-| Telemetry | redfish-oob: `PowerEquipment/PowerShelves` Status only. Per-GPU NVML power at 20 ms in pulse mode. |
+| Telemetry | redfish-oob: `PowerEquipment/PowerShelves` Status, `Metrics.PowerWatts` (timed, `power-shelf.jsonl`), the shelves' `PowerSupplies` and `Mains` phase balance (`rack-oob.jsonl`). Per-GPU NVML power at 20 ms in pulse mode. |
 | Gates | Sample: `pulse*` (GPU side), `powerShelfUnhealthy`. |
-| Gaps | Shelf power, per-phase current, shelf PSUs, alignment with the load clock (#954). Correlation with transients on hardware (#686). |
+| Gaps | Phase limits are site-set (none published); a once-per-rack read (#954). Correlation with transients on hardware (#686). |
 
 ### Firmware, BIOS, VBIOS, OS, kernel and driver
 

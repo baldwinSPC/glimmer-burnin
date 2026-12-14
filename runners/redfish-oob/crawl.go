@@ -15,6 +15,8 @@ import (
 //	Chassis.ThermalSubsystem          ThermalSubsystem v1_0_0+ (2020.4)
 //	  .Fans, .CoolantConnectors       Fan, CoolantConnector
 //	  .LeakDetection                  ThermalSubsystem v1_3_0 (2023.2) → LeakDetection v1_0_0 (2023.1)
+//	  .ThermalMetrics                 ThermalMetrics: TemperatureSummaryCelsius.Intake
+//	Chassis.EnvironmentMetrics        EnvironmentMetrics: PowerWatts
 //	Chassis.Thermal                   deprecated; read only when ThermalSubsystem is absent
 //	Chassis.PowerSubsystem            PowerSubsystem: .PowerSupplies, .PowerSupplyRedundancy
 //	Chassis.Power                     deprecated; read only when PowerSubsystem is absent
@@ -22,6 +24,10 @@ import (
 //	Chassis.LeakDetectors             LeakDetector collection on the chassis
 //	ThermalEquipment.CDUs             CoolingUnit (2023.1): Status, Primary/SecondaryCoolantConnectors, LeakDetection
 //	PowerEquipment.PowerShelves       PowerDistribution, EquipmentType PowerShelf (PowerDistribution v1_1_0)
+//	  .Metrics                        PowerDistributionMetrics: PowerWatts
+//	  .PowerSupplies, .PowerSupplyRedundancy   PowerDistribution v1_1_0+ (the shelf's own PSUs)
+//	  .Mains                          Circuit: UnbalancedCurrentPercent / UnbalancedVoltagePercent
+//	                                  (Circuit v1_5_0), PolyPhaseCurrentAmps, PolyPhaseVoltage
 //	UpdateService.FirmwareInventory   SoftwareInventory: Id, Version
 //	{Managers,Systems,Chassis}/*/LogServices/*/Entries   LogEntry: Severity
 //
@@ -42,6 +48,10 @@ type topology struct {
 	leakDetectorCs []string // LeakDetector collections (Chassis.LeakDetectors, LeakDetection.LeakDetectors)
 	cdus           []string // CoolingUnit ids
 	powerShelves   []string // PowerDistribution ids
+	shelfPSUs      []string // PowerDistribution.PowerSupplies collections
+	shelfMains     []string // PowerDistribution.Mains (Circuit) collections
+	envMetrics     []string // Chassis.EnvironmentMetrics ids
+	thermalMetrics []string // ThermalSubsystem.ThermalMetrics ids
 	logEntryColls  []string
 	firmwareInv    string
 
@@ -87,6 +97,8 @@ type sample struct {
 	deltaTSeen     bool
 	supplyTempMaxC float64
 	supplySeen     bool
+
+	rack rackSample
 
 	errs []error
 }
@@ -233,6 +245,9 @@ func (cr *crawler) discover(ctx context.Context) (*topology, []error, error) {
 				if ld := sub.link("LeakDetection"); ld != "" {
 					t.leakDetections = append(t.leakDetections, ld)
 				}
+				if tm := sub.link("ThermalMetrics"); tm != "" {
+					t.thermalMetrics = append(t.thermalMetrics, tm)
+				}
 			} else if th := ch.link("Thermal"); th != "" {
 				t.legacyThermal = append(t.legacyThermal, th)
 			}
@@ -240,6 +255,9 @@ func (cr *crawler) discover(ctx context.Context) (*topology, []error, error) {
 				t.powerSubsys = append(t.powerSubsys, ps)
 			} else if pw := ch.link("Power"); pw != "" {
 				t.legacyPower = append(t.legacyPower, pw)
+			}
+			if em := ch.link("EnvironmentMetrics"); em != "" {
+				t.envMetrics = append(t.envMetrics, em)
 			}
 			if s := ch.link("Sensors"); s != "" {
 				t.sensorColls = append(t.sensorColls, s)
@@ -278,7 +296,20 @@ func (cr *crawler) discover(ctx context.Context) (*topology, []error, error) {
 		if shelves := pe.link("PowerShelves"); shelves != "" {
 			ids, err := cr.links(ctx, shelves)
 			note(err)
-			t.powerShelves = append(t.powerShelves, ids...)
+			for _, id := range ids {
+				t.powerShelves = append(t.powerShelves, id)
+				sh, err := cr.get(ctx, id)
+				if err != nil {
+					note(err)
+					continue
+				}
+				if ps := sh.link("PowerSupplies"); ps != "" {
+					t.shelfPSUs = append(t.shelfPSUs, ps)
+				}
+				if mains := sh.link("Mains"); mains != "" {
+					t.shelfMains = append(t.shelfMains, mains)
+				}
+			}
 		}
 	}
 
@@ -316,6 +347,8 @@ func (cr *crawler) discover(ctx context.Context) (*topology, []error, error) {
 		}
 	}
 	t.leakDetectorCs = dedupe(t.leakDetectorCs)
+	t.shelfPSUs = dedupe(t.shelfPSUs)
+	t.shelfMains = dedupe(t.shelfMains)
 	t.logEntryColls = dedupe(t.logEntryColls)
 	return t, errs, nil
 }
@@ -369,29 +402,7 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		if ref := sub.link("PowerSupplies"); ref != "" {
 			psus, err := cr.collection(ctx, ref)
 			note(err)
-			var outputs []float64
-			for _, p := range psus {
-				state, health := p.status()
-				s.psuSeen = true
-				if state == "Absent" {
-					continue
-				}
-				s.psuPresent++
-				if unhealthy(health) {
-					s.psuUnhealthy++
-				}
-				if m := p.link("Metrics"); m != "" && state == "Enabled" {
-					pm, err := cr.get(ctx, m)
-					if err != nil {
-						note(err)
-						continue
-					}
-					if w, ok := pm.reading("OutputPowerWatts"); ok {
-						outputs = append(outputs, w)
-					}
-				}
-			}
-			s.balance(outputs)
+			s.balance(cr.psus(ctx, &s, psus, note))
 		}
 	}
 	for _, pw := range t.legacyPower {
@@ -418,6 +429,7 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 			if w, ok := number(r["PowerOutputWatts"]); ok && state == "Enabled" {
 				outputs = append(outputs, w)
 			}
+			s.rack.legacyPSU(r)
 		}
 		s.balance(outputs)
 	}
@@ -431,6 +443,9 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		if _, h := r.status(); unhealthy(h) {
 			s.shelfUnhealthy++
 		}
+		// The shelf's own redundancy group, where the service publishes it on
+		// the PowerDistribution (v1_1_0+).
+		s.redundancy(r["PowerSupplyRedundancy"])
 		// The shelf's own output power (PowerDistribution.Metrics ->
 		// PowerDistributionMetrics.PowerWatts, a SensorPowerExcerpt). A shelf
 		// that links no Metrics has no reading to take; one whose Metrics will
@@ -446,8 +461,26 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 			}
 		}
 	}
+	// The shelves' own supplies (PowerDistribution.PowerSupplies). A supply
+	// also reachable through a chassis PowerSubsystem is counted once.
+	for _, ref := range t.shelfPSUs {
+		psus, err := cr.collection(ctx, ref)
+		note(err)
+		s.balance(cr.psus(ctx, &s, psus, note))
+	}
+	// The shelves' input circuits: phase balance.
+	for _, ref := range t.shelfMains {
+		circuits, err := cr.collection(ctx, ref)
+		note(err)
+		for _, c := range circuits {
+			s.rack.mains(c)
+		}
+	}
 
-	// Thermal: fans, coolant connectors on the chassis.
+	// Thermal: fans, coolant connectors on the chassis. A fan's own
+	// thresholds live on the Sensor its SpeedPercent names; those are judged
+	// after the sensor collections are read, so a sensor is fetched once.
+	var fanSensors []string
 	for _, ts := range t.thermalSubsys {
 		sub, err := cr.get(ctx, ts)
 		if err != nil {
@@ -459,8 +492,12 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 			note(err)
 			for _, f := range fans {
 				s.fanSeen = true
-				if state, h := f.status(); state != "Absent" && unhealthy(h) {
+				state, h := f.status()
+				if state != "Absent" && unhealthy(h) {
 					s.fanUnhealthy++
+				}
+				if state != "Absent" {
+					fanSensors = append(fanSensors, s.rack.fan(f))
 				}
 			}
 		}
@@ -469,7 +506,28 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 			note(err)
 			for _, cc := range ccs {
 				s.coolant(cc)
+				s.rack.trayCoolant(cc)
 			}
+		}
+	}
+	for _, tm := range t.thermalMetrics {
+		r, err := cr.get(ctx, tm)
+		if err != nil {
+			note(err)
+			continue
+		}
+		if c, ok := number(r.obj("TemperatureSummaryCelsius").obj("Intake")["Reading"]); ok {
+			s.inlet(c)
+		}
+	}
+	for _, em := range t.envMetrics {
+		r, err := cr.get(ctx, em)
+		if err != nil {
+			note(err)
+			continue
+		}
+		if w, ok := r.reading("PowerWatts"); ok && w >= 0 {
+			s.rack.chassis(w)
 		}
 	}
 	for _, th := range t.legacyThermal {
@@ -482,8 +540,12 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		for _, item := range fans {
 			f := resource(asMap(item))
 			s.fanSeen = true
-			if state, h := f.status(); state != "Absent" && unhealthy(h) {
+			state, h := f.status()
+			if state != "Absent" && unhealthy(h) {
 				s.fanUnhealthy++
+			}
+			if state != "Absent" {
+				s.rack.legacyFan(f)
 			}
 		}
 		temps, _ := r["Temperatures"].([]any)
@@ -498,14 +560,23 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		}
 	}
 
-	// Sensors: critical health anywhere, and the intake temperature.
+	// Sensors: critical health anywhere, a reading past the sensor's own
+	// critical threshold, and the intake temperature.
+	byID := map[string]resource{}
 	for _, sc := range t.sensorColls {
 		sensors, err := cr.collection(ctx, sc)
 		note(err)
 		for _, se := range sensors {
 			s.sensorsSeen = true
-			if state, h := se.status(); state != "Absent" && h == "Critical" {
+			if id, _ := se["@odata.id"].(string); id != "" {
+				byID[id] = se
+			}
+			state, h := se.status()
+			if state != "Absent" && h == "Critical" {
 				s.sensorsCritical++
+			}
+			if state != "Absent" {
+				s.rack.sensor(se)
 			}
 			if se.str("PhysicalContext") == "Intake" && (se.str("ReadingType") == "Temperature" || se.str("ReadingUnits") == "Cel") {
 				if c, ok := number(se["Reading"]); ok {
@@ -513,6 +584,22 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 				}
 			}
 		}
+	}
+
+	for _, src := range fanSensors {
+		if src == "" {
+			continue
+		}
+		se, ok := byID[src]
+		if !ok {
+			r, err := cr.get(ctx, src)
+			if err != nil {
+				note(err)
+				continue
+			}
+			se = r
+		}
+		s.rack.fanSensor(se)
 	}
 
 	// CDUs.
@@ -614,20 +701,10 @@ func (s *sample) redundancy(v any) {
 // balance records the spread of output power across one subsystem's
 // delivering supplies: (max-min)/mean as a percentage. It needs two.
 func (s *sample) balance(outputs []float64) {
-	if len(outputs) < 2 {
+	pct, ok := spreadPct(outputs)
+	if !ok {
 		return
 	}
-	lo, hi, sum := outputs[0], outputs[0], 0.0
-	for _, w := range outputs {
-		lo = min(lo, w)
-		hi = max(hi, w)
-		sum += w
-	}
-	mean := sum / float64(len(outputs))
-	if mean <= 0 {
-		return
-	}
-	pct := (hi - lo) / mean * 100
 	if !s.imbalanceSeen || pct > s.imbalancePct {
 		s.imbalancePct = pct
 	}
@@ -639,6 +716,25 @@ func (s *sample) inlet(c float64) {
 		s.inletMaxC = c
 	}
 	s.inletSeen = true
+}
+
+// spreadPct is (max-min)/mean x 100 over two or more readings with a positive
+// mean.
+func spreadPct(vals []float64) (float64, bool) {
+	if len(vals) < 2 {
+		return 0, false
+	}
+	lo, hi, sum := vals[0], vals[0], 0.0
+	for _, v := range vals {
+		lo = min(lo, v)
+		hi = max(hi, v)
+		sum += v
+	}
+	mean := sum / float64(len(vals))
+	if mean <= 0 {
+		return 0, false
+	}
+	return (hi - lo) / mean * 100, true
 }
 
 func (s *sample) coolant(cc resource) {

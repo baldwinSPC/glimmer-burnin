@@ -1,0 +1,50 @@
+{
+    "@odata.type": "#Circuit.v1_10_0.Circuit",
+    "Id": "AC3",
+    "Name": "Mains AC Input #3 (three-phase, wye)",
+    "Status": {
+        "State": "Enabled",
+        "Health": "OK"
+    },
+    "CircuitType": "Mains",
+    "PhaseWiringType": "ThreePhase5Wire",
+    "NominalVoltage": "AC400V",
+    "PolyPhaseCurrentAmps": {
+        "Line1": {
+            "Reading": 30
+        },
+        "Line2": {
+            "Reading": 33
+        },
+        "Line3": {
+            "Reading": 27
+        },
+        "Neutral": {
+            "Reading": 5.2
+        }
+    },
+    "PolyPhaseVoltage": {
+        "Line1ToNeutral": {
+            "Reading": 245
+        },
+        "Line2ToNeutral": {
+            "Reading": 250
+        },
+        "Line3ToNeutral": {
+            "Reading": 255
+        },
+        "Line1ToLine2": {
+            "Reading": 433
+        },
+        "Line2ToLine3": {
+            "Reading": 433
+        },
+        "Line3ToLine1": {
+            "Reading": 433
+        }
+    },
+    "PowerWatts": {
+        "Reading": 22350
+    },
+    "@odata.id": "/redfish/v1/PowerEquipment/PowerShelves/1/Mains/AC3"
+}
