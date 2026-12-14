@@ -26,7 +26,15 @@ import (
 //	ue: 0
 //	ce: 0
 //
-// which needs no privilege, no ioctl and no amd-smi. That matters: the whole
+// (plus "de: N" on the UMC block), which needs no privilege, no ioctl and no
+// amd-smi: the files are created S_IRUGO (amdgpu_ras.c,
+// amdgpu_ras_sysfs_create). The counts are kept in the driver's memory and
+// accumulate from the moment amdgpu loaded (amdgpu_ras_query_error_status
+// adds each harvest to obj->err_data), so they are "since driver load", not a
+// count that survives a reboot the way NVML's InfoROM aggregate does. The
+// persistent AMD record is the retired-page list (ras/gpu_vram_bad_pages, kept
+// in the card's EEPROM). Within one boot the count only grows, so the Last
+// aggregation and the window delta are both sound. That matters: the whole
 // reason this runner works everywhere is that it links nothing, and reaching
 // for a vendor tool to get these numbers would trade that away for counters
 // already sitting in a file.
@@ -450,9 +458,12 @@ func amdState(s amdSample) counterState {
 // emitAMD writes the AMD counters into the same canonical names the NVIDIA path
 // uses, plus the evidence that explains them.
 //
-// eccErrors carries the UNCORRECTED total, which is the same measurand the
-// NVIDIA path puts there (ecc.errors.uncorrected.aggregate.total) rather than
-// merely a similarly-named one. Corrected errors go to their own evidence key:
+// eccErrors carries the UNCORRECTED total, the counterpart of what the NVIDIA
+// path puts there (ecc.errors.uncorrected.aggregate.total): both count
+// uncorrectable device-memory errors and both only grow. They differ in span:
+// NVML's aggregate persists across reboots, amdgpu's restarts at driver load
+// (see the top of this file), so on AMD a reboot clears it and the retired-page
+// list is the persistent record. Corrected errors go to their own evidence key:
 // they are a wear signal, not a fault, and folding them into a gated counter
 // would fail nodes for doing exactly what ECC is for.
 func emitAMD(out *emitter, before, after amdSample) {

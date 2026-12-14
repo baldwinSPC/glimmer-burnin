@@ -14,6 +14,24 @@
 #     unpopulated channel lowers the first and leaves the second unchanged; a
 #     slow channel does the reverse. Both are n/a where EDAC publishes no
 #     channel layer.
+#     The channel count is the vendor's figure per socket times the socket
+#     count, for a board with every channel populated (#721):
+#       AMD EPYC 9004 (9654): 12, DDR5-4800, 460.8 GB/s per socket
+#         https://www.amd.com/en/products/processors/server/epyc/4th-generation-9004-and-8004-series/amd-epyc-9654.html
+#       AMD EPYC 9005 (9755): 12, DDR5-6000 in production per AMD's launch
+#         release (the product page's 6400 needs OEM enablement)
+#         https://ir.amd.com/news-events/press-releases/detail/1219/amd-launches-5th-gen-amd-epyc-cpus-maintaining-leadership
+#       Intel Xeon Platinum 8480+: 8, DDR5-4800 1DPC
+#         https://www.intel.com/content/www/us/en/products/sku/231746/intel-xeon-platinum-8480-processor-105m-cache-2-00-ghz/specifications.html
+#       Intel Xeon Platinum 8592+: 8, DDR5-5600 1DPC
+#         https://www.intel.com/content/www/us/en/products/sku/237261/intel-xeon-platinum-8592-processor-320m-cache-1-90-ghz/specifications.html
+#       Intel Xeon 6980P: 12, DDR5-6400 (MRDIMM 8800)
+#         https://www.intel.com/content/www/us/en/products/sku/240777/intel-xeon-6980p-processor-504m-cache-2-00-ghz/specifications.html
+#     EDAC reports channels through amd64_edac on EPYC and i10nm_edac on
+#     4th Gen Xeon and later (drivers/edac in the kernel); without the driver
+#     loaded both metrics are n/a. The per-channel peak is MT/s x 8 bytes
+#     (38.4 GB/s at 4800); a STREAM floor is a measured share of it, pinned
+#     from a baseline, never the peak itself.
 #   cpuFreqMedianOfMaxPct (GreaterThanOrEqual, RequiredIfMeasurable): the
 #     clock the loaded cores held, as a share of cpuinfo_max_freq.
 #

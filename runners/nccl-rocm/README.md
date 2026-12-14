@@ -271,6 +271,9 @@ module figures yet.
   that figure as an order-of-magnitude reference, not a baseline.
 - **No published image, no registered default**; amd64-only (issue #319).
 - Licences: RCCL and rccl-tests are BSD-3-Clause; the HIP runtime is MIT.
+  The image ships librccl, so the build asserts RCCL's licence carries the
+  BSD-3 clauses, fails if it cannot find one, and ships it as
+  `/licenses/rccl-LICENSE.txt`.
 
 ## Message-size sweep (#352)
 
