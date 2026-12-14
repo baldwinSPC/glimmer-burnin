@@ -64,8 +64,10 @@ Expected outcomes that are not faults:
   skip: 10.3 is in scope for NVFP4, but the default build's kernel is `12.x`
   only. `runners/compute-smoke-sm10x` is the build for this part.
 - `gemm-sweep` and `nccl` default builds carry no device code for 10.3 on
-  amd64 (`sm_120a` and `sm_90` respectively). Build site images with
-  `CUDA_ARCH` and `NCCL_GENCODE` naming the part before first contact;
+  amd64 (`sm_120a` and `sm_90` respectively). `gemm-sweep`'s fp4/fp8 kernels
+  are SM12x only, so build `runners/gemm-sweep-sm10x` (default `sm_100f`,
+  #651) rather than a `CUDA_ARCH`; build `nccl` with an `NCCL_GENCODE` naming
+  the part before first contact;
   `sm_100a` will not run on 10.3.
 - `gpu-burn`, `thermal-soak` and `clockprobe` carry an `sm_100` cubin (their
   only PTX is `compute_121`, which cannot JIT onto 10.3); which code ran on

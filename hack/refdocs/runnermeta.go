@@ -309,7 +309,32 @@ var runners = map[string]runnerMeta{
 		Errors: []string{
 			"`BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`",
 			"`cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable",
+			"An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 10.x needs gemm-sweep-sm10x), or `fp8` on Hopper, which no image implements",
 			"The image has no kernel for the part's architecture, or was built without SM120 tensor-core MMA support",
+			"`BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices",
+			"`BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number",
+			"A CUDA or CUTLASS error stops the measurement",
+			"The host reference GEMM comes out all zeros, leaving no yardstick",
+		},
+	}, "gemm-sweep-sm10x": {
+		Summary: "The SM10x (B200, B300, GB200, GB300) build of gemm-sweep: the same one-GEMM-per-precision sweep with Sm100 tcgen05 fp4 and fp8 kernels, checking every iteration against a host reference",
+		Fails: []string{
+			"Device output contains NaN or Inf in any iteration",
+			"Device output is all zeros while the host reference is not",
+			"`max_relative_error` exceeds tolerance against the double-precision host reference (1e-6, or 1% for `fp4`)",
+			"Fewer devices are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped at the pod's allocation) says the node carries (`ExpectedHardwareAbsent`)",
+			"Uncorrected ECC errors rise on a device under test during the window",
+			"The kernel-log watch records a fatal Xid on a device under test during the window",
+		},
+		Skips: []string{
+			"Every device's compute capability is below the minimum for the requested precision, e.g. `fp4` on Hopper",
+			"No accelerator is visible to the container and none was allocated or expected",
+		},
+		Errors: []string{
+			"`BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`",
+			"`cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable",
+			"An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 12.x needs gemm-sweep), or `fp8` on Hopper, which no image implements",
+			"The image has no kernel for the part's architecture, or was built without SM100/SM103 tensor-core MMA support",
 			"`BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices",
 			"`BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number",
 			"A CUDA or CUTLASS error stops the measurement",
