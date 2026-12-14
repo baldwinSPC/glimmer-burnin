@@ -4,7 +4,6 @@
 package runners
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -266,18 +265,30 @@ func runHostCase(t *testing.T, r hostRunner, bin, lib string, c hostCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = so, &stderr
+	se, err := os.Create(filepath.Join(dirs.dir, "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// stderr is read back through the file so that a case can wait on it
+	// while the runner is still running (afterOutput).
+	stderr := fileText(filepath.Join(dirs.dir, "stderr"))
+	cmd.Stdout, cmd.Stderr = so, se
 	cmd.SysProcAttr = newProcessGroup()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { killProcessGroup(cmd.Process.Pid) })
+	exited := make(chan struct{})
+	dirs.exited = exited
 	if c.during != nil {
 		go c.during(dirs, cmd.Process)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		close(exited)
+		done <- err
+	}()
 	deadlineHit := false
 	if c.deadline > 0 {
 		select {
@@ -299,17 +310,18 @@ func runHostCase(t *testing.T, r hostRunner, bin, lib string, c hostCase) {
 			killProcessGroup(cmd.Process.Pid)
 			<-done
 			t.Fatalf("the runner did not finish within %s: a hung runner is unjudged hardware held until the "+
-				"kubelet's SIGKILL\nstderr:\n%s", hostRunDeadline, head(stderr.String(), 3000))
+				"kubelet's SIGKILL\nstderr:\n%s", hostRunDeadline, head(stderr(), 3000))
 		}
 	}
 	_ = so.Close()
+	_ = se.Close()
 	outBytes, _ := os.ReadFile(filepath.Join(dirs.dir, "stdout"))
 	out := string(outBytes)
 	code := cmd.ProcessState.ExitCode() // -1 when a signal ended it
 
 	problems := c.judge(r, out, code)
 	report := fmt.Sprintf("exit %d (deadline reached: %v)\n--- stdout ---\n%s--- stderr (head) ---\n%s",
-		code, deadlineHit, head(out, 6000), head(stderr.String(), 3000))
+		code, deadlineHit, head(out, 6000), head(stderr(), 3000))
 	if len(problems) > 0 {
 		t.Errorf("does not conform:\n  - %s\n%s", strings.Join(problems, "\n  - "), report)
 	} else {
@@ -529,6 +541,64 @@ func afterCopies(n int, within time.Duration, act func(*caseDirs)) func(*caseDir
 		}
 		act(c)
 	}
+}
+
+// fileText returns a function that reads a file's current text ("" when it
+// cannot be read).
+func fileText(path string) func() string {
+	return func() string {
+		b, _ := os.ReadFile(path)
+		return string(b)
+	}
+}
+
+// loadRunningBound is how long afterOutput waits for the runner's own line
+// before it acts anyway. It is a bound on a hung or broken runner, never a
+// delay a healthy case spends: the case still ends, and its marker and verdict
+// say that the window was not reached.
+const loadRunningBound = 60 * time.Second
+
+// afterOutput runs act `settle` after a whole line of the runner's stdout or
+// stderr matches pattern, a multi-line regexp ("^key=" anchors a line). It is
+// the evidence that the runner has reached a point of its run, in place of a
+// sleep from process start that a loaded host can outrun or overshoot: the
+// runner, not the clock, says where it is. Past loadRunningBound with no such
+// line, act runs anyway. Nothing runs once the runner has exited.
+func afterOutput(pattern string, settle time.Duration, act func(*caseDirs, *os.Process)) func(*caseDirs, *os.Process) {
+	re := regexp.MustCompile(`(?m)` + pattern + `.*\n`)
+	return func(c *caseDirs, p *os.Process) {
+		stdout, stderr := filepath.Join(c.dir, "stdout"), filepath.Join(c.dir, "stderr")
+		deadline := time.Now().Add(loadRunningBound)
+		for time.Now().Before(deadline) {
+			select {
+			case <-c.exited:
+				return
+			default:
+			}
+			seen := false
+			for _, f := range []string{stdout, stderr} {
+				if b, err := os.ReadFile(f); err == nil && re.Match(b) {
+					seen = true
+				}
+			}
+			if seen {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		select {
+		case <-c.exited:
+			return
+		case <-time.After(settle):
+		}
+		act(c, p)
+	}
+}
+
+// signalOnceRunning delivers sig `settle` after the runner prints a line
+// matching pattern (see afterOutput).
+func signalOnceRunning(pattern string, settle time.Duration, sig os.Signal) func(*caseDirs, *os.Process) {
+	return afterOutput(pattern, settle, func(_ *caseDirs, p *os.Process) { _ = p.Signal(sig) })
 }
 
 func sigtermAfter(d time.Duration) func(*caseDirs, *os.Process) { return signalAfter(d, sigterm) }
