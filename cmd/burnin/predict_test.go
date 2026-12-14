@@ -169,7 +169,9 @@ func TestPredictGEMMRefuses(t *testing.T) {
 // was given no device, and skipped with "libcuda.so.1 is not present".
 func TestPredictedTestsAlwaysRequestTheAccelerators(t *testing.T) {
 	var out bytes.Buffer
-	err := predictTo(&out, []string{"--device", "10de:2bb5"})
+	// 10de:2bb1 (RTX PRO 6000 Workstation): the catalog has no GPUsPerNode
+	// for it. The Server Edition (2bb5) now has a measured count of 4.
+	err := predictTo(&out, []string{"--device", "10de:2bb1"})
 	if err == nil || out.Len() != 0 {
 		t.Fatalf("a part with no catalog count was predicted without --gpus (err %v):\n%s", err, out.String())
 	}

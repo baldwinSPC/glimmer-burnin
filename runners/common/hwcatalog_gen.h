@@ -24,6 +24,7 @@ struct Spec {
 // Terminated by a row with vendor == 0.
 static const Spec kSpecs[] = {
     {0x10de, 0x2331, "NVIDIA H100 PCIe", 350, 0, 0},
+    {0x10de, 0x2bb5, "NVIDIA RTX PRO 6000 Blackwell Server Edition", 600, 2430, 12481},
     {0, 0, "", 0, 0, 0},
 };
 
