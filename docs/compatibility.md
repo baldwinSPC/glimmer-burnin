@@ -31,7 +31,7 @@ inferred from kind's release notes rather than recorded in the tag. A test
 fails if `ci.yml` and this paragraph disagree.
 
 The operator is built against `k8s.io/*` v0.36.x and `controller-runtime`
-v0.24.x (`go.mod` at v0.10.4).
+v0.24.x (`go.mod` at v0.10.4 to v0.10.6).
 
 Verification on real clusters is separate from CI and is recorded only in
 release notes. v0.2.0's notes record a two-node DGX Spark cluster running
@@ -42,7 +42,7 @@ version.
 
 All six CRDs (`BurnInRun`, `BurnInTest`, `BurnInProfile`, `BurnInSchedule`,
 `BurnInSink`, `NodeFingerprint`) serve a single version, `v1alpha1`, in every
-release from v0.2.0 to v0.10.4. There has been no API version bump, so there is
+release from v0.2.0 to v0.10.6. There has been no API version bump, so there is
 no conversion to run. Within `v1alpha1`, fields are added between releases:
 the CRDs of a newer release accept objects an older release's CRDs reject
 (for example `RunnerSpec.supplementalGroups`, added in v0.10.0). Upgrade the
@@ -64,7 +64,7 @@ not rebuild images: they carry the v0.2.0 tags.
 A cell of `-` means the kind had no default image in that release. v0.6.2 was
 never tagged.
 
-| kind | v0.6.0, v0.6.1 | v0.6.3 | v0.6.4 | v0.7.0 | v0.8.0 | v0.9.0 | v0.10.0 to v0.10.4 |
+| kind | v0.6.0, v0.6.1 | v0.6.3 | v0.6.4 | v0.7.0 | v0.8.0 | v0.9.0 | v0.10.0 to v0.10.6 |
 |---|---|---|---|---|---|---|---|
 | compute-smoke | v0.6.0 | v0.6.0 | v0.6.0 | v0.6.0 | v0.7.0 | v0.7.0 | v0.7.0 |
 | clockprobe | v0.6.0 | v0.6.0 | v0.6.0 | v0.6.0 | v0.7.0 | v0.7.0 | v0.7.1 |
@@ -111,7 +111,7 @@ here no longer matches the code.
 
 (The table is sorted by kind name, which is how the test reads it.)
 
-Seven of these pins are older than their runner's source in v0.10.0 to v0.10.4
+Seven of these pins are older than their runner's source in v0.10.0 to v0.10.6
 (thermal-soak, gpu-burn, memory-bw, disk-io, clockprobe, host-health,
 gemm-sweep); the releases were published with `acknowledge_stale_pins`. See the
 v0.10.0 entry in the changelog. Each pin is a hardware-verification claim and is
@@ -166,7 +166,7 @@ whose field-id header is checked at build time. Regenerate with
 
 ### AMD (`-rocm`) images
 
-The `-rocm` runners are not in the default table above. Through v0.10.4 a
+The `-rocm` runners are not in the default table above. Through v0.10.6 a
 vendor-variant image is selected only through a test's `imagesByVendor` list,
 and their tags are not pinned by the operator. Since then (unreleased),
 `pkg/runnerimages` pins five of them at v0.1.0 (`clockprobe-rocm`,

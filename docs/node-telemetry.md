@@ -179,9 +179,9 @@ A source adds three files and edits no shared table:
 
 1. `pkg/nodetelemetry/<source>.go`. Its `init` calls `RegisterField` for each
    field and `RegisterCollector` once. `Collect` reports every field once per
-   instance, either with `s.Set(field, id, value)` or with
-   `s.Unread(field, id, reason)`. A source the node does not have is one
-   `Unread` with `id ""`.
+   instance, with `s.Set(field, id, value)`, `s.Unread(field, id, reason)`
+   for a failed read, or `s.Absent(field, id, reason)` for a source absent by
+   design. A source the node does not have is one `Absent` with `id ""`.
 2. `pkg/contract/metrics_node_<source>.go`. Its `init` calls
    `registerNodeMetrics` for each field's window metric.
 3. `pkg/contract/metrics_node_<source>_test.go`. It calls `promiseNodeMetrics`

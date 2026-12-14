@@ -54,7 +54,9 @@ the machine, and treat a URL the whole network can reach as a leaked token.
 After the run the unit checks the seal (`burnin verify`) and prints the
 verdict on the console. Only a PASS with an intact seal powers off, and only
 when `burnin.after=poweroff`; a fail, an error, nothing judged or a broken seal
-holds so a person reads the result. Exit codes are those of `burnin run`.
+holds so a person reads the result. The verdict is read from `burnin run`'s
+exit code (0 pass, 1 fail, 2 nothing judged, anything else an error); the unit
+itself exits 0.
 Results live on tmpfs and are lost at reboot, so use a sink.
 
 Runner images are pulled by podman at boot from the registry the suite names;

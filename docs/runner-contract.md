@@ -425,6 +425,7 @@ with four remapped rows as having twelve after a three-segment soak.
 
 Some kinds get variables of their own on top of these (for example
 `BURNIN_NODE_AGENT_SOCKET` and `BURNIN_ACCELERATOR_MODES` for `host-health`,
+`BURNIN_FAULT_WATCH` for the run-scoped fault watch's `host-health` pod,
 the `BURNIN_REDFISH_*` and `BURNIN_CYCLE_*` sets); they are documented with the
 kind.
 
@@ -671,8 +672,10 @@ so the evidence looks present, and only the digest reveals otherwise.
 
 ## 8. Duration, and declaring a kind burst-only
 
-**Read `BURNIN_DURATION_SECONDS`.** Every runner in this repository does, with
-one deliberate exception.
+**Read `BURNIN_DURATION_SECONDS`.** Every runner in this repository does, except
+the burst-only kinds: `compute-smoke`, and `fingerprint-probe` and `node-cycle`,
+which have no window to fill (one reads sysfs once; the other's length is a
+cycle count).
 
 `compute-smoke`'s GEMM finishes in milliseconds however long it is asked for,
 while a shipped sample requested 120 s — so "node acceptance" burned nothing in

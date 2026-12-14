@@ -6,13 +6,13 @@ GPU/accelerator fleets. Define a burn-in profile once; run it against a node —
 verdict you can gate provisioning on.
 
 > **Standalone by design.** This operator does **not** import any control plane. It
-> exports verdicts through a generic `BurnInSink` (webhook / ConfigMap / Prometheus),
+> exports verdicts through a generic `BurnInSink` (webhook / ConfigMap / Prometheus / S3 / OTLP),
 > so it integrates with a control plane of your choice — or your own system — with
 > zero code dependency. CI enforces the no-import rule.
 
 ## Scope: what runs today
 
-`BurnInTest.spec.scope` is `Node`, `Pair` or `Group`, and **all three are
+`BurnInTest.spec.scope` is `Node`, `Pair`, `Group` or `Rack`, and **all four are
 executed**. A scope this operator version does not recognise is recorded as
 **`Error`** — explicitly *not run*, hardware *not judged* — rather than skipped.
 That is the fail-closed rule at work: a required acceptance test the operator
@@ -39,7 +39,7 @@ either endpoint. Two consequences worth knowing before you run one:
   the run is refused at start with that explanation rather than hanging.
 - **Exactly two distinct target nodes are required**, and a run whose target
   resolves to anything else is refused at start naming the count it got —
-  unless the test sets `pairSchedule` (AllPairs, Ring or Bipartite), which
+  unless the test sets `pairSchedule` (AllPairs, Ring, Bipartite or RailByRail), which
   expands it into one pair per link over N nodes, run in node-disjoint waves.
   See [docs/pair-matrix.md](docs/pair-matrix.md).
 
@@ -71,6 +71,11 @@ indict the whole group for one node's fault. The report names the ranks that
   is still waiting on. A genuine hang becomes an `Error` naming the ranks that
   did not finish.
 
+**Rack scope** runs each target as one tray, exactly like Node scope, and adds
+one verdict per rack over its targeted trays (`status.rackVerdicts`); every
+target must carry the rack topology label. See
+[concepts](docs/concepts.md#the-scopes-and-what-a-verdict-means-at-each).
+
 **No JobSet and no OpenMPI**, deliberately. Gang scheduling solves partial
 placement under contention; this operator has already pinned every rank by
 hostname to a node it admitted and cordoned, so there is no placement decision
@@ -83,7 +88,7 @@ every accelerator node in the fleet to run a bandwidth test. The reasoning is in
 
 | Kind | Purpose |
 |------|---------|
-| `BurnInTest` | One reusable test, with `scope: Node\|Pair\|Group`, thresholds, and a pluggable runner image. |
+| `BurnInTest` | One reusable test, with `scope: Node\|Pair\|Group\|Rack`, thresholds, and a pluggable runner image. |
 | `BurnInProfile` | An ordered suite of tests + verdict policy (e.g. `acceptance`, `pair-network`). |
 | `BurnInRun` | One execution of a profile against a target; status carries per-test metrics + the overall verdict. |
 | `BurnInSchedule` | Runs a profile against a target on a cron schedule. Acceptance at install time only proves the hardware was good on the day it arrived. |
@@ -239,7 +244,7 @@ The GPU axis is per runner and is documented in each runner's README:
 | [`docs/runner-contract.md`](docs/runner-contract.md) | **the extension point** — exit codes, metrics, the `BURNIN_*` environment, host access |
 | [`docs/reference/`](docs/reference/README.md) | generated from the code: every CRD field at both versions, every registered metric, and every runner |
 | [`docs/thresholds.md`](docs/thresholds.md) | authoring gates, applicability, the linter, and measure-then-pin |
-| [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the three sinks |
+| [`docs/sinks.md`](docs/sinks.md) | the delivery envelope, idempotency, the five sinks |
 | [`docs/importing-run-summaries.md`](docs/importing-run-summaries.md) | for another system reading results: validate against the JSON Schema, not the Go packages |
 | [`docs/integrations.md`](docs/integrations.md) | `burnin integrate` (verdicts into NetBox, Nautobot, MAAS, Ironic, Kubernetes, Metal3) and `burnin gate` (pass, fail or unknown for a serial) |
 | [`docs/reports.md`](docs/reports.md) | JUnit, HTML, markdown and the NVVS-compatible document |
@@ -390,11 +395,11 @@ still fails closed.
 
 ## Status
 
-Working end to end for **Node-, Pair- and Group-scope** tests: CRDs, manager, run
+Working end to end for **Node-, Pair-, Group- and Rack-scope** tests: CRDs, manager, run
 reconciler (pinned plan, wave cordoning, concurrency interlock, repeats,
 error-retry, checkpointing, two-pod Pair rendezvous, segmented soaks), schedule
 and fingerprint reconcilers, threshold evaluation, and sink delivery over
-webhook / ConfigMap / Prometheus. The fourteen default runner images are published and
+webhook / ConfigMap / Prometheus / S3 / OTLP. The fourteen default runner images are published and
 public.
 
 A long soak should set **`spec.soak.segmentSeconds`**, which runs it as a

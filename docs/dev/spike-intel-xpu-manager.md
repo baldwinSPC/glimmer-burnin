@@ -191,9 +191,10 @@ wrong: **a first-party metric whose value is a LABEL must be registered as
 `Evidence`** the moment code emits it — none of the boolean/label-shaped
 checks above should ever become a raw threshold target without that — and
 **diagnostic integers may stay unregistered** until somebody actually writes a
-threshold against one. `runners/xpu-diag/main.go` currently emits only
-diagnostic-integer counts (`tests_run`, `tests_passed`, `tests_failed`,
-`tests_incomplete`) for exactly this reason: they need no registry entry, and
+threshold against one. `runners/xpu-diag/main.go` currently emits, besides its run bookkeeping
+(`diag_level`, `device_id`, `attempt`, `elapsed_s`), only diagnostic-integer
+counts (`tests_run`, `tests_passed`, `tests_failed`, `tests_incomplete`) for
+exactly this reason: they need no registry entry, and
 they carry real information (a "13 of 16 ran" denominator, in the spirit of
 `Applied` — #262) without asserting anything about a measurement this spike
 never observed.
