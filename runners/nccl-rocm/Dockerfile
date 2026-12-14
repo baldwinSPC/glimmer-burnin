@@ -148,13 +148,25 @@ RUN set -eu; \
       exit 1; \
     fi
 
-# RCCL is BSD-3-Clause (NVIDIA 2015-2020, AMD modifications 2019-2026).
-RUN found=0; \
-    for f in /opt/rocm/share/doc/rccl/LICENSE.txt /opt/rocm/share/doc/rccl/LICENSE \
-             /opt/rocm/share/licenses/rccl/LICENSE.txt; do \
-      if [ -f "$f" ] && grep -qi 'BSD' "$f"; then echo "RCCL licence at $f is BSD: OK"; found=1; break; fi; \
+# RCCL is BSD-3-Clause (NVIDIA 2015-2020, AMD modifications 2019-2026), and the
+# final image ships librccl, so its licence text ships with it (BSD-3 clause 2:
+# binary redistributions reproduce the notice), as the NVIDIA nccl image ships
+# NCCL's. This used to print a warning and carry on, and it grepped for the
+# word "BSD", which the three-clause text does not contain. It now fails the
+# build unless a licence file carrying the BSD-3 clauses is found, the same
+# test hpl-mxp-rocm applies to its BSD sources.
+RUN set -eu; mkdir -p /out/licenses; found=""; \
+    for f in $(find /opt/rocm/ /opt/rocm*/share /usr/share/doc -ipath '*rccl*' -iname 'LICENSE*' -type f 2>/dev/null | sort -u); do \
+      if grep -q "Redistribution and use in source and binary forms" "$f" \
+         && grep -q "Neither the name of" "$f"; then found="$f"; break; fi; \
     done; \
-    if [ "$found" = 0 ]; then echo "WARNING: could not locate RCCL's licence file to assert BSD"; fi
+    if [ -z "$found" ]; then \
+      echo "ERROR: no RCCL licence file with the BSD-3 clauses under /opt/rocm or /usr/share/doc." >&2; \
+      find / -xdev -ipath '*rccl*' -iname 'LICENSE*' 2>/dev/null >&2 || true; \
+      exit 1; \
+    fi; \
+    echo "RCCL licence at $found carries the BSD-3 clauses: OK"; \
+    cp "$found" /out/licenses/rccl-LICENSE.txt
 
 # ── final: the binary plus exactly the ROCm libraries it resolves ────────────
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
@@ -177,6 +189,7 @@ COPY --from=build /rocm-runtime/ /opt/rocm/lib/
 ENV LD_LIBRARY_PATH=/opt/rocm/lib
 
 COPY --from=build /out/rccl_pair /usr/local/bin/rccl_pair
+COPY --from=build /out/licenses/ /licenses/
 
 # Written as `if grep; then fail; fi` rather than `grep && { ...; exit 1; } || true`,
 # where the `|| true` would catch the exit and pass the step with the fault intact.
