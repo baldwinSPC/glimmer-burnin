@@ -334,7 +334,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture and the baseline-free `powerLimitRatioPct` gate |
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |
 | #659 | dcgm-diag levels 3, 4, version matrix | R3.7, B3.6 | validates |
-| #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink counters not built |
+| #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink error counters and the active-link count are read by `p2p-link-soak` (B3.14) |
 | #661 | ROCm runners on an MI300X-class node | M3 | validates |
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
@@ -351,7 +351,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
 | #775 | predicted MI300X, MI325X, MI355X profiles | M5 | MI355X only; MI300X and MI325X not on the list |
-| #941 | NVLink/XGMI peer soak | R3.11 (`p2p-link-soak`) | validates the PCIe P2P path; NVLink and XGMI need a part that has them |
+| #941 | NVLink/XGMI peer soak | R3.11, B3.14 (`p2p-link-soak`) | R3.11 validates the PCIe P2P path; B3.14 the NVLink 5 counters and link count; XGMI needs an AMD part |
 | #942 | PCIe link soak | R3.11 (`pcie-link-soak`) | validates the CUDA runner; the ROCm runner needs an AMD node |
 | #943 | thermal and power cycling soak | R3.8 (`soak.thermalCycle`, operator only) | validates load and idle cycling; the power-cycle option needs a BMC and `node-cycle` |
 | #944 | GPUDirect Storage soak | R3.11 (`gpudirect-storage`) | validates only on a host with GDS installed; without it the run Errors naming why |

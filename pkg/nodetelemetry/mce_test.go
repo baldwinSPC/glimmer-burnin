@@ -125,15 +125,25 @@ func TestGracePowerMeters(t *testing.T) {
 		{"Grace Power Socket 0", "250000000"},
 		{"CPU Power Socket 0", "200000000"},
 		{"Grace Power Socket 1", ""},
+		{"Grace Power Socket 2", "230000000"},
 	} {
 		d := filepath.Join(root, "sys/class/hwmon", "hwmon"+string(rune('0'+i)), "device")
 		writeFile(t, filepath.Join(d, "power1_oem_info"), m.label+"\n")
-		writeFile(t, filepath.Join(d, "power1_input"), m.uw+"\n")
+		// acpi_power_meter exposes power1_average and no power1_input; socket 2
+		// has only power1_input, the fallback.
+		attr := "power1_average"
+		if m.label == "Grace Power Socket 2" {
+			attr = "power1_input"
+		}
+		writeFile(t, filepath.Join(d, attr), m.uw+"\n")
 	}
 	s := NewSample()
 	powerMeterCollector{}.Collect(context.Background(), env, s)
 	if got := s.Values["powermeter.gracePowerW[package=0]"]; got != 250 {
 		t.Errorf("socket 0 = %v W, want 250 (the Grace rail only)", got)
+	}
+	if got := s.Values["powermeter.gracePowerW[package=2]"]; got != 230 {
+		t.Errorf("socket 2 = %v W, want 230 (power1_input fallback)", got)
 	}
 	if _, ok := s.Values["powermeter.gracePowerW[package=1]"]; ok {
 		t.Error("an unreadable meter must not read as a value")

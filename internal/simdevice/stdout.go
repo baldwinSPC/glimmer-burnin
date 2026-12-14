@@ -246,7 +246,7 @@ var p2pLinkSoakSpreads = []Spread{
 
 // p2pLinkSoakFold is p2p_soak.h's kDeviceFold.
 var p2pLinkSoakFold = []string{"p2p_link_min_bandwidth_gbs", "p2p_miscompares", "p2p_link_errors",
-	"p2p_link_uncorrected_errors"}
+	"p2p_link_uncorrected_errors", "p2p_active_links_min"}
 
 // Runners is every image of this kind: the primary image per vendor, then Alt.
 func (k DeviceKind) Runners() []*Runner {

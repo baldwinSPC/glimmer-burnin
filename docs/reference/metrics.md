@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 869 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -4973,6 +4973,14 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `p2pActiveLinksMin`
+
+the fewest scale-up links any one device had up at the end of the soak: active NVLinks through nvmlDeviceGetNvLinkState. A GPU that lost a link still reaches its peers, so this count, not bandwidth, is what shows it. n/a with no NVLink, and on the ROCm runner, which does not read an XGMI link count
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
 ### `p2pBufferBytes`
 
 bytes in one peer copy (BURNIN_P2P_BUFFER_MB); the configuration the bandwidth was measured at
@@ -5010,7 +5018,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkErrors`
 
-link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
+link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 

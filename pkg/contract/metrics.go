@@ -1893,7 +1893,7 @@ var registry = map[string]Metric{
 	},
 	"p2pLinkErrors": {
 		Name: "p2pLinkErrors", Unit: UnitNone,
-		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
+		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -1903,6 +1903,13 @@ var registry = map[string]Metric{
 		Description:  "uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"p2pActiveLinksMin": {
+		Name: "p2pActiveLinksMin", Unit: UnitNone,
+		Description:  "the fewest scale-up links any one device had up at the end of the soak: active NVLinks through nvmlDeviceGetNvLinkState. A GPU that lost a link still reaches its peers, so this count, not bandwidth, is what shows it. n/a with no NVLink, and on the ROCm runner, which does not read an XGMI link count",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"p2pLinkCount": {

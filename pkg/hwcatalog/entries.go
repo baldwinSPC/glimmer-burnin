@@ -224,7 +224,9 @@ var entries = []Entry{
 			GPUsPerNode: ds(8, srcHGX+", HGX B200: 8x NVIDIA Blackwell SXM"),
 			Topology:    ds("NVLink 5 Switch, 1.8 TB/s GPU-to-GPU", srcHGX+", HGX B200"),
 		},
-		Notes: "Power is unknown: no primary source consulted states a per-GPU B200 figure. " +
+		Notes: "Power is unknown: no primary source consulted states a per-GPU B200 TDP. " +
+			"The DGX B200 User Guide (https://docs.nvidia.com/dgx/dgxb200-user-guide/introduction-to-dgxb200.html) gives the maximum power per GPU " +
+			"nvidia-smi reports on that one system as 1,000 W with five PSUs and 800 W with three or four: a DGX power-supply policy, not a part figure, so it is not recorded as MaxPowerW. " +
 			"The host PCIe generation is unknown: the only primary statement found is the Blackwell Ultra blog's architecture comparison (Gen 6 for \"Blackwell GPU\"), " +
 			"which is not about this SKU or its baseboard, and no B200 product source consulted states the host link.",
 	},
