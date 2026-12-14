@@ -133,7 +133,7 @@ func emitResourceFirmware(w io.Writer, t *topology, samples []sample) {
 			kv(w, key, versionList(union))
 		}
 	}
-	fold("psuFirmwareVersions", len(t.powerSubsys)+len(t.legacyPower) > 0, func(s sample) map[string]string { return s.psuFirmware })
+	fold("psuFirmwareVersions", len(t.powerSubsys)+len(t.legacyPower)+len(t.shelfPSUs) > 0, func(s sample) map[string]string { return s.psuFirmware })
 	fold("powerShelfFirmwareVersions", len(t.powerShelves) > 0, func(s sample) map[string]string { return s.shelfFirmware })
 }
 

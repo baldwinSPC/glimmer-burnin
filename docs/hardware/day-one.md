@@ -360,13 +360,13 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; the Grace sensors need a `cpu-bench` run on a GB300 tray, which no step has yet |
 | #952 | NVIDIA ECC and row remap around every runner, full-HBM soak | R3.3, B3.4, G3.3 | validates with the runners built from source; `config/samples/nvidia-memory-coverage.yaml` gates it |
 | #953 | ROCm RAS deltas per block around every runner | M3, M4 | validates: every `-rocm` runner reports per-block RAS deltas and fails on a rising uncorrectable count |
-| #954 | rack out-of-band telemetry under load | G3.1, H2.1 | **capture only**: the shelf and CDU resources are recorded; the reads are not built |
+| #954 | rack out-of-band telemetry under load | G3.1, H2.1 | validates the reads: shelf phase balance, supply input, fans and sensors against their own thresholds, tray cold-plate temperatures, CDU floors; a once-per-rack mode is not built, so a rack manager is read from every tray's pod |
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
 | #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
 
-Of the 57 labelled tickets, 46 have a validating step on these five
+Of the 57 labelled tickets, 47 have a validating step on these five
 platforms. Seven have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692 needs self-hosted CI runners. Four more, #656, #679, #954 and #955, get **captures
+hardware not on the list; #692 needs self-hosted CI runners. Three more, #656, #679 and #955, get **captures
 only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts

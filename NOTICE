@@ -125,8 +125,22 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       other. NOT the repository's default branch, which is a different,
       daemon-only rearchitecture — see the spike report for why the v1.3.x
       line is the one this project can actually use.
-    - Level Zero Loader v1.19.2       MIT (oneapi-src/level-zero), prebuilt
-      .deb from the upstream GitHub release, binary shipped.
+    - Level Zero Loader v1.34.0       MIT (oneapi-src/level-zero), prebuilt
+      libze1 .deb from the upstream GitHub release, binary shipped. (The
+      v1.19.2 .debs in the build stage are build-time headers only.)
+    - Intel compute-runtime 26.44.40734.8 (libze-intel-gpu1)   MIT, prebuilt
+      .deb from the upstream GitHub release, binary shipped: the Level Zero
+      GPU driver. Nothing injects it into a pod (Intel's device plugin grants
+      /dev/dri only), so it is baked in.
+    - Intel Graphics Compiler 2.43.9 (intel-igc-core-2)   MIT, prebuilt .deb,
+      binary shipped, with its NOTICES.txt (LLVM Apache-2.0 / UIUC, Khronos
+      notices) at /usr/share/licenses/intel-umd/.
+    - Intel GMM library 22.10.2 (libigdgmm12)   MIT, prebuilt .deb, binary
+      shipped.
+    - zlib (libz.so.1) and zstd (libzstd.so.1)   Zlib / BSD-3-Clause,
+      copied unmodified from Debian 13 for the compiler to link. Each
+      licence text is in the image under /usr/share/licenses/intel-umd/ or
+      the upstream package's own copyright file.
     - grpc v1.56.2, metee 4.0.0, igsc V1.2.0   Apache-2.0, built from source
       as build-time dependencies of the xpumanager CMake project. Whether any
       of the three is actually LINKED into the DAEMONLESS xpu-smi binary

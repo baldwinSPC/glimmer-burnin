@@ -749,6 +749,18 @@ struct DeviceCtx {
 	long sclkN = 0;
 	double lastSampleAt = 0;
 
+	// gpu_metrics telemetry, the hwmon fan and the fclk/socclk ladders (#663),
+	// each the peak (or, for a clock, the lowest active level) over the samples
+	// that read it. See amd_health.h for which gpu_metrics revisions carry which
+	// field: MI300-class tables have a VR temperature and socket power but no
+	// fan, no per-rail power and no fclk; the APU tables have per-rail power.
+	double vrTempMax = 0, socketPowerMax = 0, gfxPowerMax = 0, socPowerMax = 0, cpuPowerMax = 0;
+	long vrTempN = 0, socketPowerN = 0, gfxPowerN = 0, socPowerN = 0, cpuPowerN = 0;
+	double fanPctMax = 0;
+	long fanN = 0;
+	double fclkMin = 0, fclkTop = 0, socclkMin = 0, socclkTop = 0;
+	long fclkN = 0, socclkN = 0;
+
 	// RAS counters at the window's two ends, and the gpu_metrics throttle
 	// samples in between. See amd_health.h.
 	amdhealth::RasCounts rasStart, rasEnd;
@@ -1011,7 +1023,37 @@ inline void takeSample(DeviceCtx *d) {
 	d->lastClockOk = false;
 	d->lastPowerOk = false;
 	if (!d->card.found) return;
-	d->throttle.Add(amdhealth::ReadThrottle(d->card.device));
+	{
+		// One read of gpu_metrics feeds the throttle state and the telemetry.
+		amdhealth::ThrottleSample thr;
+		amdhealth::Telemetry tel;
+		amdhealth::ReadGpuMetrics(d->card.device, &thr, &tel);
+		d->throttle.Add(thr);
+		if (tel.state == amdhealth::State::Value) {
+			auto peak = [](const std::optional<double> &v, double *max, long *n) {
+				if (!v) return;
+				*max = (*n == 0) ? *v : std::max(*max, *v);
+				(*n)++;
+			};
+			peak(tel.vrTempMaxC, &d->vrTempMax, &d->vrTempN);
+			peak(tel.socketPowerW, &d->socketPowerMax, &d->socketPowerN);
+			peak(tel.gfxPowerW, &d->gfxPowerMax, &d->gfxPowerN);
+			peak(tel.socPowerW, &d->socPowerMax, &d->socPowerN);
+			peak(tel.cpuPowerW, &d->cpuPowerMax, &d->cpuPowerN);
+		}
+	}
+	if (const amdhealth::FanReading f = amdhealth::ReadFanPct(d->card.hwmon); f.state == amdhealth::State::Value) {
+		d->fanPctMax = (d->fanN == 0) ? f.pct : std::max(d->fanPctMax, f.pct);
+		d->fanN++;
+	}
+	auto ladder = [](const amdhealth::DpmReading &r, double *min, double *top, long *n) {
+		if (r.state != amdhealth::State::Value) return;
+		*min = (*n == 0) ? r.currentMHz : std::min(*min, r.currentMHz);
+		*top = (*n == 0) ? r.topMHz : std::min(*top, r.topMHz);
+		(*n)++;
+	};
+	ladder(amdhealth::ReadDpm(d->card.device, "pp_dpm_fclk"), &d->fclkMin, &d->fclkTop, &d->fclkN);
+	ladder(amdhealth::ReadDpm(d->card.device, "pp_dpm_socclk"), &d->socclkMin, &d->socclkTop, &d->socclkN);
 	if (const auto t = readTempC(d->card)) {
 		d->tempN++;
 		d->tempSum += *t;
@@ -1044,6 +1086,16 @@ inline void takeSample(DeviceCtx *d) {
 	}
 }
 
+// kTelemetryFold folds the #663 keys across devices: the hottest VR, the
+// highest rail power and fan level, and the lowest clock level and ladder top.
+inline const std::vector<devices::FoldRule> kTelemetryFold = {
+    {"temp_vr_max_c", devices::Fold::Max},     {"socket_power_max_w", devices::Fold::Max},
+    {"gfx_power_max_w", devices::Fold::Max},   {"soc_power_max_w", devices::Fold::Max},
+    {"cpu_power_max_w", devices::Fold::Max},   {"peak_fan_speed_pct", devices::Fold::Max},
+    {"fclkMinMHz", devices::Fold::Min},        {"fclkRatedMHz", devices::Fold::Min},
+    {"socclkMinMHz", devices::Fold::Min},      {"socclkRatedMHz", devices::Fold::Min},
+};
+
 // buildDeviceReport mirrors the NVIDIA engine's; see soak_core.cuh. `duty` is
 // additive and defaults to nullptr, so thermal-soak-rocm and gpu-burn-rocm
 // never get a swing_* key.
@@ -1074,6 +1126,22 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k,
 	if (d.junctionN > 0) r.values["temp_junction_max_c"] = d.junctionMax;
 	if (d.memTempN > 0) r.values["temp_mem_max_c"] = d.memTempMax;
 	if (d.powerN > 0) r.values[stripEq(k.power)] = d.powerMax;
+	// #663: evidence beside the gated keys, folded by kTelemetryFold in
+	// report(). A key is set only when some sample read it, never as a 0.
+	if (d.vrTempN > 0) r.values["temp_vr_max_c"] = d.vrTempMax;
+	if (d.socketPowerN > 0) r.values["socket_power_max_w"] = d.socketPowerMax;
+	if (d.gfxPowerN > 0) r.values["gfx_power_max_w"] = d.gfxPowerMax;
+	if (d.socPowerN > 0) r.values["soc_power_max_w"] = d.socPowerMax;
+	if (d.cpuPowerN > 0) r.values["cpu_power_max_w"] = d.cpuPowerMax;
+	if (d.fanN > 0) r.values["peak_fan_speed_pct"] = d.fanPctMax;
+	if (d.fclkN > 0) {
+		r.values["fclkMinMHz"] = d.fclkMin;
+		r.values["fclkRatedMHz"] = d.fclkTop;
+	}
+	if (d.socclkN > 0) {
+		r.values["socclkMinMHz"] = d.socclkMin;
+		r.values["socclkRatedMHz"] = d.socclkTop;
+	}
 	r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostDiffs);
 	r.values["nonfinite_count"] = static_cast<double>(d.hostNonfinite);
 
@@ -1291,6 +1359,32 @@ inline void report(const Keys &k, const std::vector<DeviceCtx *> &reportable,
 	if (m.junctionKnown) std::printf("temp_junction_max_c=%.1f\n", m.peakJunctionC);
 	if (m.memTempKnown) std::printf("temp_mem_max_c=%.1f\n", m.peakMemTempC);
 	if (m.powerKnown) std::printf("%s%.2f\n", k.power, m.peakPowerW);
+	{
+		// #663 telemetry, folded on its own so the three -rocm kinds report it
+		// without each carrying the rules. Printed only when EVERY reporting
+		// device read it (device_fold.h): a figure from part of the node is not
+		// the node's. The clock keys are printed in their registered
+		// lowerCamelCase, which the parser passes through unchanged, because
+		// snake_case "mhz" would fold to "Mhz" and lose its unit.
+		const devices::Folded tf = devices::fold(reports, kTelemetryFold, nullptr);
+		auto get = [&](const char *key, double *out) {
+			const auto it = tf.values.find(key);
+			if (it == tf.values.end()) return false;
+			*out = it->second;
+			return true;
+		};
+		double v = 0;
+		if (get("temp_vr_max_c", &v)) std::printf("temp_vr_max_c=%.1f\n", v);
+		if (get("socket_power_max_w", &v)) std::printf("socket_power_max_w=%.2f\n", v);
+		if (get("gfx_power_max_w", &v)) std::printf("gfx_power_max_w=%.2f\n", v);
+		if (get("soc_power_max_w", &v)) std::printf("soc_power_max_w=%.2f\n", v);
+		if (get("cpu_power_max_w", &v)) std::printf("cpu_power_max_w=%.2f\n", v);
+		if (get("peak_fan_speed_pct", &v)) std::printf("peak_fan_speed_pct=%.1f\n", v);
+		if (get("fclkMinMHz", &v)) std::printf("fclkMinMHz=%.0f\n", v);
+		if (get("fclkRatedMHz", &v)) std::printf("fclkRatedMHz=%.0f\n", v);
+		if (get("socclkMinMHz", &v)) std::printf("socclkMinMHz=%.0f\n", v);
+		if (get("socclkRatedMHz", &v)) std::printf("socclkRatedMHz=%.0f\n", v);
+	}
 	if (m.clockKnown) {
 		std::printf("sustained_clock_pct=%.2f\n", m.sustainedClockPct);
 		std::printf("sm_clock_mhz=%.0f\n", m.meanSclkMHz);

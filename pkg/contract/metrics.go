@@ -808,6 +808,73 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// AMD gpu_metrics telemetry, hwmon fan and DPM fabric/SoC clocks (#663).
+	// Evidence: they explain a thermal or clock verdict and do not decide one.
+	// Which gpu_metrics table carries which field, and its stated unit, is in
+	// runners/common/amd_health.h.
+	"tempVrMaxC": {
+		Name: "tempVrMaxC", Unit: UnitCelsius,
+		Description:  "peak voltage-regulator temperature, the hottest VR sensor the amdgpu gpu_metrics table reports (temperature_vrsoc, and on the attribute-stream tables every VR_TEMP_* rail); absent on tables whose header states no unit",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socketPowerMaxW": {
+		Name: "socketPowerMaxW", Unit: UnitWatts,
+		Description:  "peak socket power the amdgpu gpu_metrics table reports (curr_socket_power, or average_socket_power on the APU tables); the SMU's own figure, beside the hwmon power reading",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gfxPowerMaxW": {
+		Name: "gfxPowerMaxW", Unit: UnitWatts,
+		Description:  "peak graphics-rail power from the amdgpu gpu_metrics table (average_gfx_power); only the APU tables carry it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socPowerMaxW": {
+		Name: "socPowerMaxW", Unit: UnitWatts,
+		Description:  "peak SoC-rail power from the amdgpu gpu_metrics table (average_soc_power); only the v2 APU table carries it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPowerMaxW": {
+		Name: "cpuPowerMaxW", Unit: UnitWatts,
+		Description:  "peak CPU-core power from the amdgpu gpu_metrics table (average_cpu_power, or average_all_core_power on the v3 table); only the APU tables carry it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fclkMinMHz": {
+		Name: "fclkMinMHz", Unit: UnitMegahertz,
+		Description:  "lowest active data-fabric clock level sampled under load, from amdgpu pp_dpm_fclk's active-level marker",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fclkRatedMHz": {
+		Name: "fclkRatedMHz", Unit: UnitMegahertz,
+		Description:  "top level of the data-fabric clock ladder amdgpu pp_dpm_fclk lists; the ceiling fclkMinMHz is read against",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socclkMinMHz": {
+		Name: "socclkMinMHz", Unit: UnitMegahertz,
+		Description:  "lowest active SoC clock level sampled under load, from amdgpu pp_dpm_socclk's active-level marker",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socclkRatedMHz": {
+		Name: "socclkRatedMHz", Unit: UnitMegahertz,
+		Description:  "top level of the SoC clock ladder amdgpu pp_dpm_socclk lists; the ceiling socclkMinMHz is read against",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"tempAtMinClockC": {
 		Name: "tempAtMinClockC", Unit: UnitCelsius,
 		Description:  "the temperature recorded at the sample where the SM clock was lowest; it exists to attribute a clock shortfall to heat or to a power-delivery wedge, and its value depends on which single sample happened to be the minimum — so it explains a verdict rather than deciding one",
@@ -1893,17 +1960,60 @@ var registry = map[string]Metric{
 	},
 	"p2pLinkErrors": {
 		Name: "p2pLinkErrors", Unit: UnitNone,
-		Description:  "link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)",
+		Description:  "link-level error events counted over the soak window, each link differenced on its own and summed over devices: on NVLink 4 and earlier the replay, recovery, CRC and ECC counters through NVML, on NVLink 5 the NVML_FI_DEV_NVLINK_COUNT_* packet-error, integrity, discard and link-recovery fields, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI); omitted when a link went down and its counts could not be differenced",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"p2pLinkUncorrectedErrors": {
 		Name: "p2pLinkUncorrectedErrors", Unit: UnitNone,
-		Description:  "uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
+		Description:  "uncorrectable link error events over the soak window, summed over devices: XGMI ue + de through the amdgpu RAS sysfs, or on NVLink 5 the link recoveries that failed and took the link down (NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS). n/a on NVLink 4 and earlier, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
+	},
+	// NVLink per-link health (#679), read through NVML at both ends of the
+	// p2p-link-soak window (runners/common/nvlink_health.h). Every one is n/a on
+	// a node with no NVLink and omitted when a device's links could not be read.
+	"nvlinkLinksDown": {
+		Name: "nvlinkLinksDown", Unit: UnitNone,
+		Description:       "NVLinks that were active at the start of the soak window and are not at the end, summed over devices. A link NVML reports asleep (a power state) is not down; one reported active with traffic disabled is. Any nonzero is a link lost under load",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkLinksSlowed": {
+		Name: "nvlinkLinksSlowed", Unit: UnitNone,
+		Description:       "active NVLinks whose NVML-reported speed (NVML_FI_DEV_NVLINK_GET_SPEED) is lower at the end of the soak window than at the start — retrained to a slower rate under load — summed over devices",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkLinkSpeedMinMBs": {
+		Name: "nvlinkLinkSpeedMinMBs", Unit: UnitMegabytesPerSecond,
+		Description:       "the lowest per-link NVLink speed NVML reports over every active link of every device, at either end of the soak window, in MB/s (NVML_FI_DEV_NVLINK_GET_SPEED, \"NVLink Speed in MBps\"). What NVML reports for a healthy link of each generation is not published, so calibrate it before gating; n/a where the driver has no speed field",
+		Aggregation:       AggMin,
+		Combination:       CombineMin,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkSymbolErrors": {
+		Name: "nvlinkSymbolErrors", Unit: UnitNone,
+		Description:       "NVLink 5 receive symbol errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS). These are corrected by FEC and a healthy link raises them at its raw error rate, so they are NOT in p2pLinkErrors; gate a calibrated ceiling, never Equal 0. n/a before NVLink 5",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
+	},
+	"nvlinkEffectiveErrors": {
+		Name: "nvlinkEffectiveErrors", Unit: UnitNone,
+		Description:       "NVLink 5 effective errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS, \"Sum of the number of errors in each Nvlink packet\"). Kept apart from p2pLinkErrors until a fleet has measured its healthy rate; n/a before NVLink 5",
+		Aggregation:       AggSum,
+		Combination:       CombineSum,
+		ThresholdUse:      ThresholdUseAcceptance,
+		MayBeUnmeasurable: true,
 	},
 	"p2pActiveLinksMin": {
 		Name: "p2pActiveLinksMin", Unit: UnitNone,
@@ -3508,6 +3618,12 @@ var registry = map[string]Metric{
 	"xidCodes": {
 		Name: "xidCodes", Unit: UnitNone,
 		Description:  "every Xid code seen in the window with its count, e.g. \"48x2,79x1\". A label; absent when none were seen",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"sxidCodes": {
+		Name: "sxidCodes", Unit: UnitNone,
+		Description:  "every NVSwitch error (SXid) logged in the window, by switch PCI address then code and port, e.g. \"0000:05:00.0=20034:link12x1,28002:link5x1\" (pkg/kernsig SXidLine). A label; absent when none were seen. HGX H100/H200-class NVSwitch systems only: the Fabric Manager user guide says SXids no longer apply to HGX B200/B300",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -5551,6 +5667,56 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Rack readings (#954): judged against the DEVICE'S OWN limits (a
+	// Sensor's Thresholds, a PowerSupply's LineInputStatus) or the site's.
+	"powerShelfPhaseImbalancePct": {
+		Name: "powerShelfPhaseImbalancePct", Unit: UnitPercent,
+		Description:  "the worst current imbalance between the phases of any power-shelf input circuit (PowerDistribution.Mains), over every sample of the redfish-oob window: the circuit's own UnbalancedCurrentPercent where it reports one, else (max-min)/mean of PolyPhaseCurrentAmps Line1-3. n/a where no shelf publishes its Mains or no circuit reports more than one phase (a single-phase feed has no imbalance). The limit is the site's: no platform publishes one",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfVoltageImbalancePct": {
+		Name: "powerShelfVoltageImbalancePct", Unit: UnitPercent,
+		Description:  "the worst voltage imbalance between the phases of any power-shelf input circuit, over the redfish-oob window: the circuit's UnbalancedVoltagePercent, else (max-min)/mean of PolyPhaseVoltage line-to-neutral (else line-to-line) readings. A site limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuInputOutOfRange": {
+		Name: "psuInputOutOfRange", Unit: UnitNone,
+		Description:  "present power supplies (chassis PowerSubsystem, power-shelf PowerSupplies or legacy Power) whose line input the supply itself reports bad — LineInputStatus LossOfInput or OutOfRange, or a legacy LineInputVoltage outside every declared InputRanges window — the MOST in any sample. n/a where no supply reports LineInputStatus or a bounded legacy range: current PowerSupply InputRanges carry no voltage bounds to compare with",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fanBelowLowerThreshold": {
+		Name: "fanBelowLowerThreshold", Unit: UnitNone,
+		Description:  "present fans whose reading was below their OWN LowerCritical or LowerFatal threshold (the Sensor a ThermalSubsystem Fan's SpeedPercent names, or a legacy Thermal fan's LowerThresholdCritical/Fatal), the MOST in any sample. n/a where no fan declares a lower threshold",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"sensorsBeyondThreshold": {
+		Name: "sensorsBeyondThreshold", Unit: UnitNone,
+		Description:  "chassis Sensors whose Reading was past their OWN critical or fatal threshold (below LowerCritical/LowerFatal or above UpperCritical/UpperFatal; a Disabled threshold is ignored), the MOST in any sample. Unlike sensorsCritical it does not wait for the BMC to change Health. n/a where no sensor declares such a threshold",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"chassisPowerMaxW": {
+		Name: "chassisPowerMaxW", Unit: UnitWatts,
+		Description:  "the highest single Chassis EnvironmentMetrics.PowerWatts reading in the redfish-oob window. Evidence: nested chassis (a rack holding trays) report overlapping totals, so no sum is taken and no limit is implied",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"trayCoolantSupplyTempMaxC": {
+		Name: "trayCoolantSupplyTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest supply (cold-plate inlet) temperature any chassis ThermalSubsystem CoolantConnector — a tray's own loop, not a CDU's — reported in the redfish-oob window. A site or rack-vendor limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"trayCoolantReturnTempMaxC": {
+		Name: "trayCoolantReturnTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest return (cold-plate outlet) temperature any chassis ThermalSubsystem CoolantConnector reported in the redfish-oob window. A site or rack-vendor limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"fanUnhealthy": {
 		Name: "fanUnhealthy", Unit: UnitNone,
 		Description:  "present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health was Warning or Critical, the MOST in any sample",
@@ -5657,7 +5823,7 @@ var registry = map[string]Metric{
 	// gates through <metric>Conformant. Distinct versions, sorted.
 	"psuFirmwareVersions": {
 		Name: "psuFirmwareVersions", Unit: UnitNone,
-		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply",
+		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, a power shelf's PowerDistribution.PowerSupplies, or the deprecated Power.PowerSupplies; a supply reachable two ways counted once), sorted. A label. n/a when any present supply reports none, or there is no supply",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

@@ -1075,7 +1075,9 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"thermal-soak-rocm": gpuRow(map[caseID][]string{
-		caseFewerDevices: {"common/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseTelemetryMissing:  {amdTelemetryMissingTest},
+		caseCounterUnreadable: {amdTelemetryUnreadableTest},
 	}),
 }
 
@@ -1085,6 +1087,18 @@ var conformanceMatrix = map[string]conformance{
 // that cannot be read at either end is omitted, never zeroed (a counter
 // unreadable).
 const amdRASTest = "common/amd_ras_test.cc:gpu_vram_bad_pages"
+
+// thermal-soak-rocm's soak (soak_core_rocm.h) reads gpu_metrics VR temperature
+// and rail power, the hwmon fan and the pp_dpm_fclk/socclk ladders through
+// amd_health.h (#663). amd_telemetry_test.cc drives those readers over
+// the kernel's own gpu_metrics layouts: a file or sensor that is not there is
+// Absent (the key is left out, a passively cooled part has no fan), and one
+// that cannot be parsed, or a table whose header states no unit, is Unknown and
+// never a number.
+const (
+	amdTelemetryMissingTest    = "thermal-soak-rocm/amd_telemetry_test.cc:no gpu_metrics file: both Absent"
+	amdTelemetryUnreadableTest = "thermal-soak-rocm/amd_telemetry_test.cc:an unparsable pwm1 is Unknown, never 0%"
+)
 
 // cxxRow is a C++/CUDA/HIP runner's row: what the host-side tests cover, and
 // every other required case a gap until the host harness runs it.
@@ -1529,16 +1543,60 @@ func init() {
 	})
 
 	// xpu-diag never skips: xpu-smi's own error document (no device behind
-	// the requested ID) is an Error, and what it said stays on one line.
+	// the requested ID) is an Error, and what it said stays on one line. The
+	// Level Zero user-mode libraries are staged (BURNIN_XPU_UMD_DIRS) so the
+	// vendor's own message is what is reported: a complete stack must never be
+	// blamed for a device problem.
+	xpuUMD := func(t *testing.T, c *caseDirs, omit string) {
+		for _, lib := range []string{"libze_loader.so.1", "libze_intel_gpu.so.1", "libigc.so.2", "libigdgmm.so.12"} {
+			if lib != omit {
+				c.file(t, "umd/"+lib, "")
+			}
+		}
+		c.mkdir(t, "umd")
+	}
 	addExec("xpu-diag", execCase{
 		id: caseNoDevice, name: "xpu-smi reports no such device",
-		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30"},
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
 		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "")
 			c.file(t, "xpu.json", `{"errno": 3, "error": "device not found`+strings.ReplaceAll(canary, "\n", `\n`)+`"}`)
 			c.script(t, "xpu-smi", "/bin/cat "+c.dir+"/xpu.json\nexit 1")
 		},
 		want:   runner.VerdictError,
 		marker: `^XPU_DIAG_ERROR: device not found`,
+	})
+
+	// The Level Zero GPU driver is not in the image (nothing injects it: the
+	// device plugin grants /dev/dri only), so zeInit cannot succeed. xpu-smi
+	// dies without output; the Error must name the missing library, not just
+	// "no output", and never be a hardware Fail.
+	addExec("xpu-diag", execCase{
+		id: caseNoDevice, name: "Level Zero GPU driver missing from the image",
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
+		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "libze_intel_gpu.so.1")
+			c.script(t, "xpu-smi", "echo 'zeInit failed' >&2\nexit 1")
+		},
+		want:   runner.VerdictError,
+		marker: `^XPU_DIAG_ERROR: zeInit cannot succeed: .*libze_intel_gpu\.so\.1 \(Level Zero GPU driver`,
+	})
+
+	// Same fault, but xpu-smi reports it as its own error document instead of
+	// dying: the vendor's message is kept and the missing library is added.
+	addExec("xpu-diag", execCase{
+		id: caseNoDevice, name: "Level Zero loader missing, xpu-smi reports an error document",
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
+		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "libze_loader.so.1")
+			c.file(t, "xpu.json", `{"errno": 3, "error": "no device"}`)
+			c.script(t, "xpu-smi", "/bin/cat "+c.dir+"/xpu.json\nexit 1")
+		},
+		want:   runner.VerdictError,
+		marker: `^XPU_DIAG_ERROR: zeInit cannot succeed: .*libze_loader\.so\.1 .*no device$`,
 	})
 }
 

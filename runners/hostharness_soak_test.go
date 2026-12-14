@@ -45,14 +45,25 @@ func soakFamilyMeasurands(temp, power, throttle, tflops, iterations, miscompares
 
 // interruptions are the cases every soak answers the same way, by marker.
 //
-// killAfter is when the truncated-output case's SIGKILL lands. The CUDA engine
-// prints a full measurement snapshot every progress interval (at least 5s) BY
+// soakLoadLaunches is the launch count at which the stand-in runtime reports
+// the load is running (CUDASHIM_LAUNCH_MARK).
+const soakLoadLaunches = "64"
+
+// killAfter is how long after the load starts the truncated-output case's
+// SIGKILL lands. The CUDA engine prints a full measurement snapshot every progress interval (at least 5s) BY
 // DESIGN (soak_core.cuh, emitMeasurement): a log cut off after one still parses
 // into the soak so far, as an Error the operator retries, never a Pass. Those
 // snapshots are evidence the runner gathered, not an Error it invented, so its
 // kill lands before the first one, inside setup and the first windows; the
 // ROCm engine prints no snapshot, and its kill lands well into the window.
 func soakInterruptions(marker string, hip bool, killAfter time.Duration) []hostCase {
+	// Both signals wait for the stand-in runtime to report that the runner has
+	// issued soakLoadLaunches kernel launches (the setup issues a handful; the
+	// load window issues them back to back), then land settle later: inside the
+	// window, and (for the SIGKILL) before the first snapshot, however long the
+	// host took to get there. The stand-in says so on stderr because the
+	// runner's stdout is flushed only at its snapshots.
+	running := `^cudashim: ` + soakLoadLaunches + ` kernel launches issued`
 	return []hostCase{
 		{
 			id: caseNoDevice, name: "no device with a GPU allocated",
@@ -76,8 +87,8 @@ func soakInterruptions(marker string, hip bool, killAfter time.Duration) []hostC
 		},
 		{
 			id: caseSIGTERM, name: "SIGTERM while the load runs",
-			env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
-			during: sigtermAfter(3 * time.Second),
+			env:    map[string]string{"BURNIN_DURATION_SECONDS": "60", "CUDASHIM_LAUNCH_MARK": soakLoadLaunches},
+			during: signalOnceRunning(running, 1500*time.Millisecond, sigterm),
 			want:   onlyError,
 		},
 		{
@@ -89,8 +100,8 @@ func soakInterruptions(marker string, hip bool, killAfter time.Duration) []hostC
 			// The OOM killer's SIGKILL: the record stops wherever the kill
 			// landed, and what it holds by then must not read as a measurement.
 			id: caseTruncatedOutput, name: "the record cut off by SIGKILL mid-window",
-			env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
-			during: signalAfter(killAfter, os.Kill),
+			env:    map[string]string{"BURNIN_DURATION_SECONDS": "60", "CUDASHIM_LAUNCH_MARK": soakLoadLaunches},
+			during: signalOnceRunning(running, killAfter, os.Kill),
 			want:   onlyError,
 		},
 		{
@@ -113,7 +124,7 @@ func sigtermAfterSnapshot(marker string, absent ...string) hostCase {
 	return hostCase{
 		id: caseSIGTERM, name: "SIGTERM after a progress snapshot",
 		env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
-		during: sigtermAfter(11 * time.Second),
+		during: signalOnceRunning(marker, 500*time.Millisecond, sigterm),
 		want:   onlyError, marker: marker, absent: absent, progress: true,
 	}
 }
@@ -184,7 +195,7 @@ func init() {
 		if r.dir == "gpu-burn" {
 			iterations, miscompares = "iterations", "errors"
 		}
-		cases := append(soakInterruptions(r.marker, false, 3500*time.Millisecond),
+		cases := append(soakInterruptions(r.marker, false, 2*time.Second),
 			sigtermAfterSnapshot(`^snapshot_seq=`))
 		if r.dir == "power-swing" {
 			cases = append(cases, pulseSIGTERMAfterSnapshot())
@@ -238,6 +249,9 @@ func healthyCard() map[string]*string {
 		"hwmon/hwmon0/temp3_input":    str("65000\n"),
 		"hwmon/hwmon0/power1_average": str("300000000\n"),
 		"pp_dpm_sclk":                 str("0: 500Mhz\n1: 2100Mhz *\n"),
+		"hwmon/hwmon0/pwm1":           str("128\n"),
+		"pp_dpm_fclk":                 str("0: 1200Mhz\n1: 1600Mhz *\n"),
+		"pp_dpm_socclk":               str("0: 500Mhz *\n1: 1143Mhz\n"),
 		"ras/umc_err_count":           str("ue: 0\nce: 0\n"),
 		"ras/gfx_err_count":           str("ue: 0\nce: 0\n"),
 		"ras/gpu_vram_bad_pages":      str(""),
@@ -302,7 +316,7 @@ func fatalAmdgpuAfter(d time.Duration) func(*caseDirs, *os.Process) {
 
 func rocmSoakCases(r rocmSoak) []hostCase {
 	healthy := amdCard(healthyCard())
-	cases := soakInterruptions(r.marker, true, 8*time.Second)
+	cases := soakInterruptions(r.marker, true, 3*time.Second)
 	for i := range cases {
 		cases[i].setup = healthy
 	}
@@ -366,7 +380,9 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 			setup:  healthy,
 			during: soakRASRiseAfter(4 * time.Second),
 			want:   []runner.Verdict{runner.VerdictFail}, marker: `^` + m + `_FAIL: `,
-			positive: []string{"ecc_errors"},
+			// The #663 evidence beside it: the card's fan and fclk/socclk
+			// ladders are read and reported.
+			positive: []string{"ecc_errors", "peak_fan_speed_pct", "fclkMinMHz", "fclkRatedMHz", "socclkMinMHz", "socclkRatedMHz"},
 		},
 	)
 	if r.dir == "power-swing-rocm" {

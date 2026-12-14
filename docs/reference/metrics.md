@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 894 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 917 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -999,6 +999,14 @@ ThermalEquipment/CDUs members whose Status.Health was Warning or Critical, the M
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `chassisPowerMaxW`
+
+the highest single Chassis EnvironmentMetrics.PowerWatts reading in the redfish-oob window. Evidence: nested chassis (a rack holding trays) report overlapping totals, so no sum is taken and no limit is implied
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
 ### `clockFloorAppliedPct`
 
 which of the two configured floors this run actually judged against (see clockFloorBasis); it records the runner's own decision so a pass or fail can be reproduced, and gating on it would gate on the runner's configuration rather than on the part
@@ -1416,6 +1424,14 @@ CPUs whose cpufreq governor is performance. Gate GreaterThanOrEqual the platform
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `cpuPowerMaxW`
+
+peak CPU-core power from the amdgpu gpu_metrics table (average_cpu_power, or average_all_core_power on the v3 table); only the APU tables carry it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `cpuSoakThroughputFloorPct`
 
@@ -2352,6 +2368,14 @@ symbol errors per bit received over the measurement on the WORST exercised port:
 
 Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
 
+### `fanBelowLowerThreshold`
+
+present fans whose reading was below their OWN LowerCritical or LowerFatal threshold (the Sensor a ThermalSubsystem Fan's SpeedPercent names, or a legacy Thermal fan's LowerThresholdCritical/Fatal), the MOST in any sample. n/a where no fan declares a lower threshold
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
 ### `fanUnhealthy`
 
 present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health was Warning or Critical, the MOST in any sample
@@ -2359,6 +2383,22 @@ present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `fclkMinMHz`
+
+lowest active data-fabric clock level sampled under load, from amdgpu pp_dpm_fclk's active-level marker
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `fclkRatedMHz`
+
+top level of the data-fabric clock ladder amdgpu pp_dpm_fclk lists; the ceiling fclkMinMHz is read against
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `fecCorrectedBitsDelta`
 
@@ -2711,6 +2751,14 @@ spread of achievedTflops across the node's devices in one window of the same GEM
 - A cross-device spread, (best − worst) / best × 100.
 
 Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
+
+### `gfxPowerMaxW`
+
+peak graphics-rail power from the amdgpu gpu_metrics table (average_gfx_power); only the APU tables carry it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `gfxTarget`
 
@@ -4795,6 +4843,56 @@ the nvbandwidth git tag memory-bw's image was built from, the provenance of ever
 
 Emitted by: [memory-bw](runners.md#memory-bw)
 
+### `nvlinkEffectiveErrors`
+
+NVLink 5 effective errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS, "Sum of the number of errors in each Nvlink packet"). Kept apart from p2pLinkErrors until a fleet has measured its healthy rate; n/a before NVLink 5
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinkSpeedMinMBs`
+
+the lowest per-link NVLink speed NVML reports over every active link of every device, at either end of the soak window, in MB/s (NVML_FI_DEV_NVLINK_GET_SPEED, "NVLink Speed in MBps"). What NVML reports for a healthy link of each generation is not published, so calibrate it before gating; n/a where the driver has no speed field
+
+**Unit** `MBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinksDown`
+
+NVLinks that were active at the start of the soak window and are not at the end, summed over devices. A link NVML reports asleep (a power state) is not down; one reported active with traffic disabled is. Any nonzero is a link lost under load
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinksSlowed`
+
+active NVLinks whose NVML-reported speed (NVML_FI_DEV_NVLINK_GET_SPEED) is lower at the end of the soak window than at the start — retrained to a slower rate under load — summed over devices
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkSymbolErrors`
+
+NVLink 5 receive symbol errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS). These are corrected by FEC and a healthy link raises them at its raw error rate, so they are NOT in p2pLinkErrors; gate a calibrated ceiling, never Equal 0. n/a before NVLink 5
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
 ### `nvmeAvailableSparePct`
 
 the lowest SMART available-spare percentage across controllers. A floor: the drive raises a critical warning when it falls below its own threshold
@@ -5090,7 +5188,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkErrors`
 
-link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
+link-level error events counted over the soak window, each link differenced on its own and summed over devices: on NVLink 4 and earlier the replay, recovery, CRC and ECC counters through NVML, on NVLink 5 the NVML_FI_DEV_NVLINK_COUNT_* packet-error, integrity, discard and link-recovery fields, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI); omitted when a link went down and its counts could not be differenced
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -5108,7 +5206,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkUncorrectedErrors`
 
-uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents
+uncorrectable link error events over the soak window, summed over devices: XGMI ue + de through the amdgpu RAS sysfs, or on NVLink 5 the link recoveries that failed and took the link down (NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS). n/a on NVLink 4 and earlier, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -5593,7 +5691,7 @@ highest commanded fan speed, as a percentage of the product's maximum, across th
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `peakFmaThroughputTflops`
 
@@ -5763,6 +5861,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
+### `powerShelfPhaseImbalancePct`
+
+the worst current imbalance between the phases of any power-shelf input circuit (PowerDistribution.Mains), over every sample of the redfish-oob window: the circuit's own UnbalancedCurrentPercent where it reports one, else (max-min)/mean of PolyPhaseCurrentAmps Line1-3. n/a where no shelf publishes its Mains or no circuit reports more than one phase (a single-phase feed has no imbalance). The limit is the site's: no platform publishes one
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
 ### `powerShelfPowerPeakW`
 
 the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf
@@ -5776,6 +5882,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `powerShelfVoltageImbalancePct`
+
+the worst voltage imbalance between the phases of any power-shelf input circuit, over the redfish-oob window: the circuit's UnbalancedVoltagePercent, else (max-min)/mean of PolyPhaseVoltage line-to-neutral (else line-to-line) readings. A site limit
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -5821,7 +5935,7 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `psuFirmwareVersions`
 
-distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply
+distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, a power shelf's PowerDistribution.PowerSupplies, or the deprecated Power.PowerSupplies; a supply reachable two ways counted once), sorted. A label. n/a when any present supply reports none, or there is no supply
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5840,6 +5954,14 @@ Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 the worst spread of output power across the delivering supplies of one power subsystem, (max-min)/mean x 100, over every sample of the redfish-oob window. n/a where no subsystem has two supplies reporting OutputPowerWatts
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuInputOutOfRange`
+
+present power supplies (chassis PowerSubsystem, power-shelf PowerSupplies or legacy Power) whose line input the supply itself reports bad — LineInputStatus LossOfInput or OutOfRange, or a legacy LineInputVoltage outside every declared InputRanges window — the MOST in any sample. n/a where no supply reports LineInputStatus or a bounded legacy range: current PowerSupply InputRanges carry no voltage bounds to compare with
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -6506,6 +6628,14 @@ BMC event-log entries with Severity Warning that appeared during the redfish-oob
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `sensorsBeyondThreshold`
+
+chassis Sensors whose Reading was past their OWN critical or fatal threshold (below LowerCritical/LowerFatal or above UpperCritical/UpperFatal; a Disabled threshold is ignored), the MOST in any sample. Unlike sensorsCritical it does not wait for the BMC to change Health. n/a where no sensor declares such a threshold
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
 ### `sensorsCritical`
 
 chassis Sensors whose Status.Health was Critical, the MOST in any sample of the redfish-oob window
@@ -6640,6 +6770,38 @@ how many times the server end started perftest for a window during a soak: a lis
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `socPowerMaxW`
+
+peak SoC-rail power from the amdgpu gpu_metrics table (average_soc_power); only the v2 APU table carries it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socclkMinMHz`
+
+lowest active SoC clock level sampled under load, from amdgpu pp_dpm_socclk's active-level marker
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socclkRatedMHz`
+
+top level of the SoC clock ladder amdgpu pp_dpm_socclk lists; the ceiling socclkMinMHz is read against
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socketPowerMaxW`
+
+peak socket power the amdgpu gpu_metrics table reports (curr_socket_power, or average_socket_power on the APU tables); the SMU's own figure, beside the hwmon power reading
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `streamArrayBasis`
 
 "fallback" when no L3 size was published and STREAM used a fixed 256 MiB array. A label
@@ -6767,6 +6929,14 @@ the LOWEST instantaneous SM clock, as a percentage of rated boost, seen inside A
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `sxidCodes`
+
+every NVSwitch error (SXid) logged in the window, by switch PCI address then code and port, e.g. "0000:05:00.0=20034:link12x1,28002:link5x1" (pkg/kernsig SXidLine). A label; absent when none were seen. HGX H100/H200-class NVSwitch systems only: the Fabric Manager user guide says SXids no longer apply to HGX B200/B300
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `syncBarrierClockOffsetMaxMs`
 
@@ -7000,6 +7170,14 @@ index of the device whose temp slope is the worst (lowest for a quantity that sh
 
 Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
 
+### `tempVrMaxC`
+
+peak voltage-regulator temperature, the hottest VR sensor the amdgpu gpu_metrics table reports (temperature_vrsoc, and on the attribute-stream tables every VR_TEMP_* rail); absent on tables whose header states no unit
+
+**Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `testsWarned`
 
 count of diagnostic subtests that reported a warning rather than a failure; the runner does not promote these to a failure, so gate this to act on them. diag_warn_findings carries what they said
@@ -7167,6 +7345,22 @@ the selected transparent hugepage mode: always, madvise or never. A label; compa
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `trayCoolantReturnTempMaxC`
+
+the hottest return (cold-plate outlet) temperature any chassis ThermalSubsystem CoolantConnector reported in the redfish-oob window. A site or rack-vendor limit
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `trayCoolantSupplyTempMaxC`
+
+the hottest supply (cold-plate inlet) temperature any chassis ThermalSubsystem CoolantConnector — a tray's own loop, not a CDU's — reported in the redfish-oob window. A site or rack-vendor limit
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `uefiBoot`
 

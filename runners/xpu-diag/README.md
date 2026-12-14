@@ -65,10 +65,11 @@ branch is there.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BURNIN_XPU_SMI_BIN` | `xpu-smi` | binary name/path on `PATH` |
+| `BURNIN_XPU_SMI_BIN` | `/usr/local/bin/xpu-smi` | path to the binary |
 | `BURNIN_XPU_DEVICE_ID` | `0` | the `-d` argument |
 | `BURNIN_XPU_DIAG_LEVEL` | `1` | the `-l` argument (1/2/3) |
 | `BURNIN_DURATION_SECONDS` | 600s | a soft deadline on the whole invocation |
+| `BURNIN_XPU_UMD_DIRS` | unset | colon-separated directories that REPLACE the default system library directories when the runner checks for the Level Zero user-mode libraries after a failed run (`LD_LIBRARY_PATH` is always searched first). Exists so a host test can stage a scratch directory; leave unset in a pod |
 
 There is **no duration-derived level selection** the way `dcgm-diag` has one.
 `dcgm-diag`'s README states measured per-level time budgets from real DCGM
@@ -93,26 +94,103 @@ directory.
 Intel XPU Manager is **MIT**-licensed (verified against `LICENSE.md` at the
 `v1.3.8` tag, and against the GitHub API's own licence classification). The
 build dependencies compiled from source for this image — `grpc`, `metee`,
-`igsc` — are all **Apache-2.0**. The Level Zero loader shipped in this image
-(`libze_loader`, from `oneapi-src/level-zero`'s own release `.deb`) is **MIT**.
-None of this is NVIDIA- or AMD-licensed, and none of it is a
-non-redistributable vendor binary the way DCGM's binaries are — Intel's stack
-is permissively licensed all the way down to `xpu-smi` itself, which is why
-this Dockerfile builds the tool from source and ships the resulting binary,
-unlike `dcgm-diag`, which cannot.
+`igsc` — are all **Apache-2.0**. The user-mode stack shipped in the image is
+all **MIT**: the Level Zero loader (`oneapi-src/level-zero`, `LICENSE`), the
+Level Zero GPU driver (`intel/compute-runtime`, GitHub licence API: MIT), the
+Intel Graphics Compiler (`LICENSE.md`: MIT; its `NOTICES.txt`, which covers
+the LLVM and Khronos code inside it, ships beside it) and the GMM library
+(`LICENSE.md`: MIT). `libz` and `libzstd` are copied unmodified from Debian
+13 because the compiler links them. None of this is NVIDIA- or AMD-licensed,
+none is a non-redistributable vendor binary the way DCGM's are, and none is
+copyleft — which is why this Dockerfile builds `xpu-smi` from source and ships
+it, unlike `dcgm-diag`, which cannot. Every licence text is in the image under
+`/usr/share/licenses/intel-umd/`, with `VERSIONS.txt` recording the exact
+builds.
 
-**Unverified**: whether the GPU-specific Level Zero *backend*
-(`intel-level-zero-gpu`, part of Intel's compute-runtime, also MIT but tied to
-the installed driver version) belongs baked into this image or supplied by the
-host. This image currently ships only the vendor-neutral loader and expects
-the backend from the host, by analogy with how `libcuda.so.1` is injected at
-runtime by the NVIDIA Container Toolkit for every other runner in this
-project — but that analogy has not been checked against a real Intel GPU
-node, and the in-tree `i915`/`xe` kernel driver can never be baked into any
-container regardless of vendor.
+**Why this compute-runtime build and not Intel's apt repository.** The
+packages in Intel's apt repository (`repositories.intel.com/gpu/ubuntu`) for
+the same driver generation depend on `libnl-3-200` and `libnl-route-3-200`
+(LGPL-2.1). Taking them would add a copyleft library to a runner image, which
+`CLAUDE.md` makes a maintainer decision, not an implementation detail. The
+GitHub release used here (below) has no such dependency. If the hardware step
+shows the node needs the apt-repository build, that decision comes first.
 
 See [docs/dev/spike-intel-xpu-manager.md](../../docs/dev/spike-intel-xpu-manager.md)
 point 1 for the full licensing investigation this section summarizes.
+
+## Level Zero user-mode driver
+
+**This image carries its own Level Zero GPU driver. Nothing injects one.**
+The original draft assumed the host supplies it, by analogy with
+`libcuda.so.1` and the NVIDIA Container Toolkit. That analogy is wrong for
+Intel, confirmed against Intel's own documentation:
+
+- Intel's Kubernetes GPU device plugin exposes device files only. Its README
+  says that user-space APIs differ between kernel drivers (KMDs), "so care
+  should be taken to ensure that User Space Drivers (UMDs) within containers
+  match KMDs used on the nodes they run", and its own demo image installs
+  `intel-opencl-icd` inside the image
+  (<https://github.com/intel/intel-device-plugins-for-kubernetes/blob/main/cmd/gpu_plugin/README.md>,
+  section "KMD and UMD";
+  <https://github.com/intel/intel-device-plugins-for-kubernetes/blob/main/demo/intel-opencl-icd/Dockerfile>).
+- The Level Zero loader finds the GPU driver by name, `libze_intel_gpu.so.1`,
+  in `LD_LIBRARY_PATH` and then a fixed list of system library directories —
+  nothing else supplies it
+  (<https://github.com/oneapi-src/level-zero/blob/master/source/loader/linux/driver_discovery_lin.cpp>).
+- Intel's compute-runtime ships it as the package `libze-intel-gpu1`; a Level
+  Zero application links the loader, never the driver
+  (<https://github.com/intel/compute-runtime/blob/master/README.md>).
+
+So without it `zeInit` fails and `xpu-smi` sees no device. The `umd` stage of
+the Dockerfile installs one pinned set, every file checked against a recorded
+SHA-256 (the compute-runtime and GMM checksums are the ones Intel publishes in
+the release's `ww44.sum`, the IGC one is in the IGC release notes):
+
+| Component | Version | Source |
+|---|---|---|
+| Level Zero GPU driver (`libze-intel-gpu1`) | 26.44.40734.8 | `intel/compute-runtime` release 26.44.40734.8 |
+| Intel Graphics Compiler (`intel-igc-core-2`) | 2.43.9 | `intel/intel-graphics-compiler` v2.43.9 |
+| GMM library (`libigdgmm12`) | 22.10.2 | same compute-runtime release |
+| Level Zero loader (`libze1`) | 1.34.0 | `oneapi-src/level-zero` v1.34.0 |
+
+The compute-runtime release notes name the IGC, GMM and loader versions it was
+built against; the set above is those, not the newest of each.
+
+**Matching the node's kernel driver.** The plugin README's table: Flex and Max
+series on the out-of-tree `i915` DKMS driver take their UMD from Intel's
+repository; upstream `i915` takes the distro's; `xe` (Battlemage and newer)
+takes the distro's or Intel's, with compute defaulting to `xe` support since
+compute-runtime 24.13. The release pinned here builds both the upstream-`i915`
+and the `xe` paths (`shared/source/os_interface/linux/` holds both ioctl
+helpers, and the `xe_hpc_core` sources cover Ponte Vecchio). What is NOT
+established without a node:
+
+- whether this default build drives the **out-of-tree `i915`** that Intel's
+  Max and Flex documentation installs: the plugin README lists a non-default
+  build option (`NEO_ENABLE_I915_PRELIM_DETECTION`) for that kernel driver in
+  its compute row, and compute-runtime's own README no longer lists Ponte
+  Vecchio under its supported platforms;
+- which kernel driver the target node actually runs.
+
+Both are answered by the first run on the hardware step below. The loader,
+driver, compiler and GMM libraries land in `/usr/lib/x86_64-linux-gnu`, which
+the glibc and Level Zero search paths both cover; the Dockerfile fails the
+build if `ldd` finds any of the four with an unresolved dependency.
+
+**If `zeInit` fails the runner says so.** When `xpu-smi diag` produces no
+usable result and one of `libze_loader.so.1`, `libze_intel_gpu.so.1`,
+`libigc.so.2` or `libigdgmm.so.12` is not on the search path, the marker is
+`XPU_DIAG_ERROR: zeInit cannot succeed: ... <library> (<package>) ...` and the
+exit code is 3 — never 1, because a missing library is a statement about the
+image, not the hardware. If the libraries are present and `xpu-smi` itself
+reports a `zeInit` failure, the reason says the driver may not match the
+node's kernel driver, or that no `/dev/dri` render node was granted. If
+neither applies the original reason is reported unchanged: a present stack is
+never blamed for a device problem. What `xpu-smi` prints for a `zeInit`
+failure has not been captured, so that last match is on Level Zero's own
+names (`zeInit`, `ZE_RESULT_ERROR_UNINITIALIZED`, and two sibling result
+codes) and is best effort. Covered on a host by `umd_test.go` and three
+`xpu-diag` cases in `runners/conformance_matrix_test.go`.
 
 ## Build
 
@@ -179,8 +257,11 @@ Everything past "it builds":
 - The actual `xpu-smi diag -j` JSON shape, on a real device — this runner's
   parsing logic is checked against the vendor's documented C API header
   (`xpum_structs.h`), not against captured output.
-- Whether the image's runtime linking is correct at all — does `xpu-smi`
-  actually find its Level Zero backend the way this README assumes.
+- Whether the image's runtime linking is correct at all. The Dockerfile now
+  carries the Level Zero loader and GPU driver and checks their `ldd`
+  closure at build time, but nobody has run `xpu-smi` against them on a node:
+  does `zeInit` succeed, with which kernel driver, and does the default
+  compute-runtime build drive Max and Flex? The live step is below.
 - Per-level timing, so duration-derived level selection (like `dcgm-diag` has)
   could be added honestly instead of guessed at.
 - Multi-device folding (see above).
@@ -189,3 +270,26 @@ Everything past "it builds":
 
 None of these are fixable from a laptop. They need an Intel Data Center GPU —
 tracked as [#474](https://github.com/baldwinSPC/glimmer-burnin/issues/474).
+
+## Hardware step: Level Zero driver (#474)
+
+One Intel Max or Flex node with the Intel GPU device plugin, about an hour (an estimate, not a measurement),
+read-only apart from running the image. No node is touched beyond running the
+pod.
+
+1. Record the node's kernel driver: `readlink /sys/class/drm/renderD*/device/driver`
+   (the last path element is `i915` or `xe`), and `uname -r`. Note whether
+   `i915` is Intel's out-of-tree DKMS build (`modinfo i915 | grep -i -E 'version|intree'`).
+2. Build `runners/xpu-diag` and run it as a pod requesting one device through
+   the plugin (`gpu.intel.com/i915` or `gpu.intel.com/xe`), with
+   `BURNIN_XPU_DIAG_LEVEL=1`.
+3. Pass: the pod does not report `zeInit cannot succeed` or `zeInit failed`,
+   `xpu-smi discovery -j` in the same pod lists the device, and the run
+   reaches a `XPU_DIAG_PASS` or `XPU_DIAG_FAIL` verdict. The build log also
+   prints the `ldd` closure of each driver library, which should be saved with
+   the captures.
+4. If it reports no device or `zeInit` fails with the libraries present, the
+   UMD does not match this node's kernel driver. Record steps 1 and the exact
+   output, and take the Intel-repository build for the node's driver
+   generation — after the licence decision in "Licensing" above — then
+   re-run.

@@ -124,6 +124,24 @@ func TestFixturesMatchTheCrossLanguageCounters(t *testing.T) {
 	}
 }
 
+// labels.tsv pins the evidence labels the corpus yields; kmsg_watch_test.cc
+// asserts the same rows against the C++ watch.
+func TestFixturesMatchTheCrossLanguageLabels(t *testing.T) {
+	for _, f := range tsv(t, "labels.tsv", 3) {
+		w := drainAll(t, fixture(t, f[0]), kmwOptions{})
+		var got string
+		switch f[1] {
+		case "sxid_codes":
+			got = w.Tally.SXidsLabel()
+		default:
+			t.Fatalf("labels.tsv names %q, which this test does not read", f[1])
+		}
+		if got != f[2] {
+			t.Errorf("%s: %s = %q, want %q", f[0], f[1], got, f[2])
+		}
+	}
+}
+
 // Every row of the table is exercised by a corpus line, so a pattern nobody
 // ever matched cannot hide in it.
 func TestEveryTableRowIsExercisedByTheCorpus(t *testing.T) {

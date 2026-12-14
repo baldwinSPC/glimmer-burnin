@@ -556,6 +556,8 @@ var aliases = map[string]map[string]string{
 		"p2p_link_min_bandwidth_gbs": "p2pLinkMinBandwidthGBs",
 		"xid_count":                  "xidEvents",
 		"xid_fatal_count":            "xidFatalEvents",
+		// #679: NVML's "MBps", which folds to "Mbs" rather than "MBs".
+		"nvlink_link_speed_min_mbs": "nvlinkLinkSpeedMinMBs",
 	},
 
 	"nccl": {

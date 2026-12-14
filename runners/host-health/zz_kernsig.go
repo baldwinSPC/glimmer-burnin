@@ -22,6 +22,7 @@ import (
 const (
 	kmwXidLinePattern      = `NVRM:\s*Xid\s*(?:\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\))?\s*:\s*(\d+)`
 	kmwXidAnyPattern       = `NVRM:\s*Xid`
+	kmwSXidLinePattern     = `\bSXid\s*\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\)\s*:\s*(\d+),\s*(fatal|non-fatal)\b(?:,\s*Link\s+(\d+))?`
 	kmwAMDGPUDevicePattern = `amdgpu\s+([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]):`
 	kmwPCIAddressPattern   = `\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?\b`
 	kmwNoDevice            = "unattributed"
@@ -67,8 +68,8 @@ var kmwAMDGPUSigs = []kmwAMDGPURow{
 
 // Ordered: the first matching row wins.
 var kmwHostSigs = []kmwHostRow{
-	{"sxid_fatal", kmwSevFatal, "sxid", true, regexp.MustCompile(`(?i)\bSXid\b[^,]*:\s*\d+,\s*fatal\b`), "", "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\""},
-	{"sxid", kmwSevWarn, "sxid", true, regexp.MustCompile(`(?i)\bSXid\b`), "", "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\""},
+	{"sxid_fatal", kmwSevFatal, "sxid", true, regexp.MustCompile(`(?i)\bSXid\b[^,]*:\s*\d+,\s*fatal\b`), "", "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\"; format per the Fabric Manager user guide, NVSwitch SXid Errors (https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html)"},
+	{"sxid", kmwSevWarn, "sxid", true, regexp.MustCompile(`(?i)\bSXid\b`), "", "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\"; format per the Fabric Manager user guide, NVSwitch SXid Errors (https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html)"},
 	{"xid_critical", kmwSevFatal, "", false, regexp.MustCompile(`(?i)\bXid\b.*\bcritical\b`), "", "carried over from host-health's kernel-log heuristics (GHES behaviour measured on a DGX Spark boot log)"},
 	{"aer_uncorrected_fatal", kmwSevFatal, "aer_uncorrected", true, regexp.MustCompile(`(?i)\bAER:\s*(?:multiple\s+)?uncorrected\s*\(fatal\)|PCIe Bus Error:.*severity=uncorrected\s*\(fatal\)`), "", "drivers/pci/pcie/aer.c: \"%s%s error message received from %04x:%02x:%02x.%d\", \"PCIe Bus Error: severity=%s, type=%s, (%s)\""},
 	{"aer_uncorrected", kmwSevWarn, "aer_uncorrected", true, regexp.MustCompile(`(?i)\bAER:\s*(?:multiple\s+)?uncorrected\s*\((?:non-)?fatal\)|PCIe Bus Error:.*severity=uncorrected`), "", "drivers/pci/pcie/aer.c: \"%s%s error message received from %04x:%02x:%02x.%d\", \"PCIe Bus Error: severity=%s, type=%s, (%s)\""},
@@ -215,6 +216,7 @@ type kmwMemoryLocationRow struct {
 var (
 	kmwXidLine      = regexp.MustCompile("(?i)" + kmwXidLinePattern)
 	kmwXidAny       = regexp.MustCompile("(?i)" + kmwXidAnyPattern)
+	kmwSXidLine     = regexp.MustCompile("(?i)" + kmwSXidLinePattern)
 	kmwAMDGPUDevice = regexp.MustCompile(kmwAMDGPUDevicePattern)
 	kmwPCIAddress   = regexp.MustCompile(kmwPCIAddressPattern)
 )
@@ -233,6 +235,11 @@ type kmwSignature struct {
 	Device string
 	// Address is the first PCI address in the line as printed, for evidence.
 	Address string
+	// SXid names an NVSwitch error line's switch, code and port, as
+	// "0000:05:00.0" and "28002:link5" (the port only when printed). Empty
+	// unless a host row claimed the line and kmwSXidLine parsed it. Evidence:
+	// an SXid is never attributed to a GPU.
+	SXidSwitch, SXid string
 }
 
 // kmwNormalizePCI gives a PCI address one spelling: lower case, with a
@@ -285,6 +292,12 @@ func kmwClassify(m string) (kmwSignature, bool) {
 			continue
 		}
 		s.Family, s.Class, s.Severity, s.Counter, s.HW = kmwFamilyHost, r.class, r.severity, r.counter, r.hw
+		if sm := kmwSXidLine.FindStringSubmatch(m); sm != nil {
+			s.SXidSwitch, s.SXid = kmwNormalizePCI(sm[1]), sm[2]
+			if sm[4] != "" {
+				s.SXid += ":link" + sm[4]
+			}
+		}
 		return s, true
 	}
 	return kmwSignature{}, false
@@ -359,6 +372,7 @@ type kmwTally struct {
 	XidCodes      map[int]int64               // every parsed Xid code seen, fatal or not
 	AMDClasses    map[string]int64            // every amdgpu class seen
 	FatalDevice   map[string]map[string]int64 // PCI address -> class -> fatal count
+	SXids         map[string]map[string]int64 // NVSwitch PCI address -> "code[:linkN]" -> count
 	LastXid       int                         // code of the latest parsed Xid, 0 when none
 	Events        []kmwEvent
 	EventsDropped int64
@@ -520,6 +534,15 @@ func (t *kmwTally) Fold(r kmwRecord, s kmwSignature) {
 		if s.Counter != "" {
 			t.Counts[s.Counter]++
 		}
+		if s.SXid != "" {
+			if t.SXids == nil {
+				t.SXids = map[string]map[string]int64{}
+			}
+			if t.SXids[s.SXidSwitch] == nil {
+				t.SXids[s.SXidSwitch] = map[string]int64{}
+			}
+			t.SXids[s.SXidSwitch][s.SXid]++
+		}
 	}
 	ev := kmwEvent{Seq: r.Seq, Usec: r.Usec, Stamped: r.Stamped, Family: s.Family, Class: s.Class,
 		Severity: s.Severity.String(), BDF: s.Address, Code: s.Code, Line: r.Msg}
@@ -569,6 +592,22 @@ func (t *kmwTally) FatalDevicesLabel() string {
 	parts := make([]string, 0, len(devs))
 	for _, d := range devs {
 		parts = append(parts, d+"="+kmwJoinCounts(t.FatalDevice[d]))
+	}
+	return strings.Join(parts, ";")
+}
+
+// SXidsLabel renders every parsed SXid by NVSwitch, code and port:
+// "0000:05:00.0=20034:link12x1,28002:link5x1". Sorted; the same shape
+// kmsg_watch.h prints. Empty when none.
+func (t *kmwTally) SXidsLabel() string {
+	sws := make([]string, 0, len(t.SXids))
+	for d := range t.SXids {
+		sws = append(sws, d)
+	}
+	sort.Strings(sws)
+	parts := make([]string, 0, len(sws))
+	for _, d := range sws {
+		parts = append(parts, d+"="+kmwJoinCounts(t.SXids[d]))
 	}
 	return strings.Join(parts, ";")
 }
@@ -830,6 +869,7 @@ func kmwEmitTally(set func(key, value string), t *kmwTally) {
 	set("amdgpu_fatal_count", strconv.FormatInt(t.AMDFatal, 10))
 	for _, l := range [][2]string{
 		{"xid_codes", t.XidCodesLabel()}, {"amdgpu_signatures", t.AMDClassesLabel()}, {"kernel_fatal_devices", t.FatalDevicesLabel()},
+		{"sxid_codes", t.SXidsLabel()},
 	} {
 		if l[1] != "" {
 			set(l[0], l[1])

@@ -78,6 +78,8 @@ type caseDirs struct {
 	// vars are further "{name}" expansions a setup defines for env, e.g. the
 	// port of a listener it opened.
 	vars map[string]string
+	// exited is closed once the runner has exited (the host harness sets it).
+	exited <-chan struct{}
 }
 
 // canary is hostile text a fake puts into what a runner may echo: a line

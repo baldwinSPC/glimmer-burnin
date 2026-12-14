@@ -241,6 +241,11 @@ struct Signature {
   bool haveCode = false;                        // an Xid whose code parsed
   long xidCode = 0;
   std::string pci;                              // Xid/amdgpu: normalised "dddd:bb:dd.f", "" when the line names none
+  // An NVSwitch error line a host row claimed and kSXidLinePattern parsed: the
+  // switch ("dddd:bb:dd.f") and "code[:linkN]". Evidence only; an SXid is never
+  // attributed to a GPU.
+  std::string sxidSwitch;
+  std::string sxid;
 };
 
 // NormalizePci gives a PCI address one spelling: lower case, with a function
@@ -269,6 +274,7 @@ inline const char *SeverityName(kernsig::Severity s) {
 inline bool ClassifyLine(const std::string &line, Signature *out) {
   static const std::regex xidRe(kernsig::kXidLinePattern, std::regex::ECMAScript | std::regex::icase);
   static const std::regex xidAnyRe(kernsig::kXidAnyPattern, std::regex::ECMAScript | std::regex::icase);
+  static const std::regex sxidRe(kernsig::kSXidLinePattern, std::regex::ECMAScript | std::regex::icase);
   static const std::regex devRe(kernsig::kAmdgpuDevicePattern, std::regex::ECMAScript);
   static const std::vector<std::regex> amdRes = [] {
     std::vector<std::regex> v;
@@ -329,6 +335,12 @@ inline bool ClassifyLine(const std::string &line, Signature *out) {
     s.severity = host[i].severity;
     s.counter = host[i].counter;
     s.hw = host[i].hw;
+    std::smatch x;
+    if (std::regex_search(line, x, sxidRe)) {
+      s.sxidSwitch = NormalizePci(x[1].str());
+      s.sxid = x[2].str();
+      if (x[4].matched && x[4].length() > 0) s.sxid += ":link" + x[4].str();
+    }
     *out = s;
     return true;
   }
@@ -382,6 +394,9 @@ struct Tally {
   // devices — see FatalOn(). A host-table line is never attributed to a GPU.
   std::map<std::string, std::map<std::string, long>> fatalByDevice;
 
+  // Every parsed SXid, by NVSwitch then "code[:linkN]". Evidence only.
+  std::map<std::string, std::map<std::string, long>> sxids;
+
   long Count(const std::string &name) const {
     auto it = counts.find(name);
     return it == counts.end() ? 0 : it->second;
@@ -413,6 +428,7 @@ struct Tally {
     } else if (!s.counter.empty()) {
       counts[s.counter]++;
     }
+    if (!s.sxid.empty()) sxids[s.sxidSwitch][s.sxid]++;
     if (events.size() < kMaxEvents) {
       events.push_back({s.cls, SeverityName(s.severity), r.seq, r.msg});
     } else {
@@ -449,9 +465,16 @@ struct Tally {
 
   // FatalLabel renders "0000:01:00.0=xid48:ecc_double_bitx1;..." for the report,
   // sorted, the same shape host-health prints as kernel_fatal_devices.
-  std::string FatalLabel() const {
+  std::string FatalLabel() const { return Label(fatalByDevice); }
+
+  // SXidLabel renders "0000:05:00.0=20034:link12x1,28002:link5x1", the shape
+  // the Go matcher prints as sxid_codes. Empty when none.
+  std::string SXidLabel() const { return Label(sxids); }
+
+ private:
+  static std::string Label(const std::map<std::string, std::map<std::string, long>> &by) {
     std::string out;
-    for (const auto &dev : fatalByDevice) {
+    for (const auto &dev : by) {
       if (!out.empty()) out += ";";
       out += dev.first + "=";
       bool first = true;
@@ -464,7 +487,6 @@ struct Tally {
     return out;
   }
 
- private:
   long Sum(const std::vector<std::string> &devices, bool onTest) const {
     long n = 0;
     for (const auto &dev : fatalByDevice) {
@@ -647,6 +669,8 @@ inline std::string EvidenceLines(const Tally &t, const Watch &w) {
   std::string out;
   out += "kernel_hw_errors=" + std::to_string(t.Count("hw")) + "\n";
   out += "kernel_fatal_errors=" + std::to_string(t.Count("fatal")) + "\n";
+  const std::string sx = t.SXidLabel();
+  if (!sx.empty()) out += "sxid_codes=" + sx + "\n";
   for (const char *name : kernsig::hostCounters()) {
     out += std::string("kmsg_") + name + "_events=" + std::to_string(t.Count(name)) + "\n";
   }

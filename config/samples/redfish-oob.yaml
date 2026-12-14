@@ -83,6 +83,22 @@ spec:
       comparison: Equal
       value: "0"
       applicability: RequiredIfMeasurable
+    # Judged by the DEVICE'S OWN limits (#954), so no site number is needed:
+    # a supply reporting LineInputStatus LossOfInput/OutOfRange, a fan below
+    # its own sensor's LowerCritical, any sensor past its own critical or
+    # fatal threshold. A BMC that declares none of them reports n/a.
+    - metric: psuInputOutOfRange
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: fanBelowLowerThreshold
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: sensorsBeyondThreshold
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
     # FACILITY LIMITS, OPT-IN. These are measured and reported but no fleet
     # here has produced a baseline for them, and the right number is the
     # site's, not this project's (docs/thresholds.md, "Fault gates"). Set each
@@ -99,9 +115,29 @@ spec:
     #   - {metric: coolantSupplyTempMaxC, comparison: LessThanOrEqual, value: "<loop class limit>", applicability: RequiredIfMeasurable}
     #   - {metric: coolantDeltaTMaxC, comparison: LessThanOrEqual, value: "<design delta-T>", applicability: RequiredIfMeasurable}
     #
+    #   Per-tray cold-plate loop (a chassis ThermalSubsystem's connectors,
+    #   not the CDU's): the rack vendor's inlet and outlet limits.
+    #   - {metric: trayCoolantSupplyTempMaxC, comparison: LessThanOrEqual, value: "<rack vendor inlet limit>", applicability: RequiredIfMeasurable}
+    #   - {metric: trayCoolantReturnTempMaxC, comparison: LessThanOrEqual, value: "<rack vendor outlet limit>", applicability: RequiredIfMeasurable}
+    #
     #   No default: supplies sharing load evenly is vendor-specific, and some
     #   power subsystems deliberately park a supply.
     #   - {metric: psuImbalancePct, comparison: LessThanOrEqual, value: "<site>", applicability: RequiredIfMeasurable}
+    #
+    #   Power-shelf input phase balance, read from the shelf's Mains circuits.
+    #   No platform publishes a limit (GB300 NVL72: unpublished); it is the
+    #   electrical design's, set with the facility. See the runner README,
+    #   "Rack readings", for the shelf vendors' input windows.
+    #   - {metric: powerShelfPhaseImbalancePct, comparison: LessThanOrEqual, value: "<site>", applicability: RequiredIfMeasurable}
+    #   - {metric: powerShelfVoltageImbalancePct, comparison: LessThanOrEqual, value: "<site>", applicability: RequiredIfMeasurable}
+    #
+    # A RACK MANAGER: point endpoint at it (no {node}) to read the power
+    # shelves and CDU it fronts. Every tray's pod then reads the same service
+    # (a once-per-rack mode is not built yet); the shelf series is still
+    # counted once per shelf. On a GB300 NVL72 rack manager that publishes
+    # every shelf's supplies, the published build is 8 shelves x 6 PSUs
+    # (docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/components.html):
+    #   - {metric: psuCount, comparison: GreaterThanOrEqual, value: "48", applicability: RequiredIfMeasurable}
     #
     #   Component firmware against expected versions (#955): name a ConfigMap
     #   of allowed versions in the profile's spec.manifestRef ({"components":
