@@ -657,7 +657,7 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 		}
 	}
 
-	for _, m := range spec.Mounts {
+	for _, m := range expandDeviceDirMounts(spec) {
 		if runtimeCreatesNode(spec, m) {
 			continue
 		}
@@ -719,6 +719,75 @@ func runtimeCreatesNode(spec RunSpec, m Mount) bool {
 	}
 	for _, d := range spec.Devices {
 		if d == m.Target {
+			return true
+		}
+	}
+	return false
+}
+
+// expandDeviceDirMounts replaces the bind mount of a DIRECTORY the runtime
+// also creates device nodes in with bind mounts of that directory's other
+// entries (#989).
+//
+// The shipped case is /dev/infiniband, declared `type: Directory`: Translate
+// grants each character device in it with --device (#289), and --privileged
+// grants every host node. Either way the runtime mknods
+// /dev/infiniband/uverbs0 itself. youki mounts first and mknods second, so
+// with the directory bind-mounted the mknod lands in the HOST's directory,
+// finds the node already there and fails the create with EEXIST. runc ignores
+// EEXIST, which is why Docker and Podman never showed it.
+//
+// The directory's device nodes therefore come only from the runtime, and the
+// rest of it — by-ibdev/ and by-path/, which hold udev's symlinks to those
+// nodes — is bind-mounted entry by entry, so nothing a tool might read is
+// lost. udev writes those symlinks relative ("../uverbs0"), so inside the
+// container they resolve to the nodes the runtime created. This needs no
+// device-cgroup rule, so it does not depend on each engine's support for one.
+//
+// A directory the runtime creates no node in, a mount onto a different path,
+// and a directory that cannot be listed are left exactly as declared.
+func expandDeviceDirMounts(spec RunSpec) []Mount {
+	out := make([]Mount, 0, len(spec.Mounts))
+	for _, m := range spec.Mounts {
+		if m.Source != m.Target || !runtimeCreatesNodesUnder(spec, m.Target) {
+			out = append(out, m)
+			continue
+		}
+		entries, err := statDir(m.Source)
+		if err != nil {
+			out = append(out, m)
+			continue
+		}
+		for _, e := range entries {
+			if e.Type()&(os.ModeDevice|os.ModeCharDevice) != 0 {
+				continue // created by the runtime
+			}
+			p := filepath.Join(m.Source, e.Name())
+			out = append(out, Mount{Source: p, Target: p, ReadOnly: m.ReadOnly})
+		}
+	}
+	return out
+}
+
+// runtimeCreatesNodesUnder reports whether the runtime will itself create a
+// device node directly inside dir: an explicit --device grant there, or,
+// under --privileged, any host device node there.
+func runtimeCreatesNodesUnder(spec RunSpec, dir string) bool {
+	if spec.Privileged {
+		entries, err := statDir(dir)
+		if err != nil {
+			return false
+		}
+		for _, e := range entries {
+			if e.Type()&(os.ModeDevice|os.ModeCharDevice) != 0 {
+				return true
+			}
+		}
+		return false
+	}
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	for _, d := range spec.Devices {
+		if rest, ok := strings.CutPrefix(d, prefix); ok && rest != "" && !strings.Contains(rest, "/") {
 			return true
 		}
 	}
