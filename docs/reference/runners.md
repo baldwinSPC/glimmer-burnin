@@ -3052,6 +3052,8 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_XPU_DEVICE_ID` | `spec.runner.env` |
 | `BURNIN_XPU_DIAG_LEVEL` | `spec.runner.env` |
 | `BURNIN_XPU_SMI_BIN` | `spec.runner.env` |
+| `BURNIN_XPU_UMD_DIRS` | `spec.runner.env` |
+| `LD_LIBRARY_PATH` | `spec.runner.env` |
 
 ### Metrics
 
