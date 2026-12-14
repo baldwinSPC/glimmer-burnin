@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 882 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -703,6 +703,22 @@ the amdgpu vbios_version string, every distinct value across cards joined by "|"
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `amdgpuDriverVersion`
+
+the amdgpu kernel driver's module version (/sys/module/amdgpu/version, which amd-smi and rocminfo read; set by AMD's out-of-tree driver). A label. n/a for the in-tree driver, which has none; omitted when amdgpu is not loaded
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `amdgpuDriverVersionConformant`
+
+1 when amdgpuDriverVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `amdgpuFatalEvents`
 
 count of amdgpu kernel-log lines during the window that report an unrecovered or damaging fault: ring timeout, GPU reset or failed reset, RAS poison consumption, uncorrectable RAS errors, bad-page threshold reached, SMU failure
@@ -1150,6 +1166,22 @@ how many copy passes memory-bw-rocm was configured to time per direction; a conf
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `cpldFirmwareVersions`
+
+distinct FirmwareInventory versions of entries whose Id or Name names a CPLD (Redfish has no CPLD resource; this is the name the inventory gives), sorted. A label. n/a when FirmwareInventory lists none or one has no Version
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `cpldFirmwareVersionsConformant`
+
+1 when every cpldFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `cpuBenchIsa`
 
@@ -3114,6 +3146,22 @@ count of kernel log lines reporting an uncorrected or fatal hardware event that 
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `kernelRelease`
+
+the running kernel's release string (/proc/sys/kernel/osrelease, as uname -r prints it). A label: gate kernelReleaseConformant through a manifest. n/a when unreadable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `kernelReleaseConformant`
+
+1 when kernelRelease is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `kernelTaintFaultBits`
 
 the taint bits that mean misbehaviour since boot: machine check (bit 4), bad page (5), die/oops (7), soft lockup (14). Gate Equal 0
@@ -4885,6 +4933,22 @@ comma-separated names of the driver properties the runner asked for and was refu
 
 Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `nvswitchFirmwareVersions`
+
+distinct FirmwareInventory versions of NVSwitch firmware (an entry whose RelatedItem is a Switch, or whose Id or Name names an NVSwitch; InfoROM entries excluded), sorted. A label. n/a when FirmwareInventory lists none or one has no Version
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `nvswitchFirmwareVersionsConformant`
+
+1 when every nvswitchFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `opticAlarms`
 
 readings beyond the module's OWN alarm thresholds (module temperature and Vcc, and on SFF-8636 each lane's Rx and Tx power and Tx bias), counted by comparing the reading with the thresholds on page 03h or 02h. Thresholds are read from the module, not held by the runner. Gate Equal 0. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure
@@ -5587,6 +5651,22 @@ enforcedPowerLimitW as a percentage of defaultPowerLimitW: the SKU-portable form
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
+### `powerShelfFirmwareVersions`
+
+distinct PowerDistribution.FirmwareVersion values of PowerEquipment/PowerShelves members, sorted. A label. n/a when any shelf reports none, or the service has no shelf
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `powerShelfFirmwareVersionsConformant`
+
+1 when every powerShelfFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `powerShelfPowerPeakW`
 
 the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf
@@ -5642,6 +5722,22 @@ present power supplies (Status.State not Absent) the BMC reported in the redfish
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuFirmwareVersions`
+
+distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuFirmwareVersionsConformant`
+
+1 when every psuFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `psuImbalancePct`
 
@@ -6231,6 +6327,22 @@ the worst fabric-soak window in the reverse direction (the server node writing t
 **Unit** `Gbps` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
+
+### `rocmVersion`
+
+the host's ROCm release (&lt;ROCm root&gt;/.info/version from rocm-core), read only from the mount FINGERPRINT_PROBE_ROCM_ROOT names. A label. n/a when unset or unreadable; omitted on a node with no AMD accelerator or amdgpu module
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `rocmVersionConformant`
+
+1 when rocmVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `sampleIntervalMs`
 

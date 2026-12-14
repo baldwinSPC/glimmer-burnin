@@ -170,3 +170,99 @@ func TestLinkFlapRunsThroughTheShippedServiceAccount(t *testing.T) {
 		t.Errorf("linkRetrainMaxS = %q", got)
 	}
 }
+
+// bootNode is what a kubelet reports once its node is back: a boot ID, Ready.
+func bootNode(t *testing.T, name, bootID string) {
+	t.Helper()
+	n := getNode(t, name)
+	n.Status.NodeInfo.BootID = bootID
+	n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+	if err := admin.Status().Update(context.Background(), n); err != nil {
+		t.Fatalf("boot %s: %v", name, err)
+	}
+}
+
+// #955: a Reboot cycle after which every device is present, but one GPU's
+// PCIe link retrained narrower, FAILS. Before, the post-cycle comparison read
+// only counts, slot lists and memory, and this cycle passed.
+func TestARebootThatRetrainsALinkNarrowerFails(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "cyc-x8")
+	newNode(t, node)
+	bootNode(t, node, "boot-0")
+	create(t,
+		&burninv1alpha1.BurnInTest{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "fp"},
+			Spec: burninv1alpha1.BurnInTestSpec{
+				Kind:  burninv1alpha1.KindFingerprintProbe,
+				Scope: burninv1alpha1.ScopeNode,
+				Runner: &burninv1alpha1.RunnerSpec{
+					Image:     "registry.invalid/fingerprint-probe:v1",
+					HostPaths: []burninv1alpha1.HostPathMount{{Path: "/sys", MountPath: "/host/sys"}},
+				},
+			},
+		},
+		&burninv1alpha1.BurnInTest{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "cycle"},
+			Spec: burninv1alpha1.BurnInTestSpec{
+				Kind:   burninv1alpha1.KindNodeCycle,
+				Scope:  burninv1alpha1.ScopeNode,
+				Runner: &burninv1alpha1.RunnerSpec{Image: "registry.invalid/node-cycle:v1"},
+				Cycle:  &burninv1alpha1.CycleSpec{Method: burninv1alpha1.CycleMethodReboot, Cycles: 1, ProbeTest: "fp"},
+			},
+		},
+		profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "cycle"}, burninv1alpha1.ProfileTest{TestRef: "fp"}),
+		runFor(ns, "run", "acceptance", []string{node}, nil),
+	)
+
+	const healthy = "acceleratorCount=2\npciAddresses=0000:3b:00.0,0000:5e:00.0\ncpuCount=64\nmemoryTotalGB=1031.2\n" +
+		"nvmeCount=1\nnvmePciAddresses=0000:02:00.0\ndimmCount=16\n" +
+		"pcieLinksDegraded=0\npcieUpstreamLinksDegraded=0\npcieDevicesAerFatal=0\npcieDevicesAerNonfatal=0\n" +
+		"fabricLinkPortsNotActive=0\nfabricLinkRateMinGbps=400\n"
+	narrower := strings.Replace(healthy, "pcieLinksDegraded=0", "pcieLinksDegraded=1\npcieLinkDetail=0000:5e:00.0 gpu x8/x16 32.0/32.0 GT/s", 1)
+
+	d := newDriver(t, ns)
+	r := d.reconcilerOver(asShippedServiceAccount(t))
+	r.AllowedCycleMethods = map[burninv1alpha1.CycleMethod]bool{burninv1alpha1.CycleMethodReboot: true}
+	d.script("fp", script{stdout: healthy})
+	d.script("cycle#base", script{stdout: healthy})
+	d.script("cycle#probe", script{stdout: narrower})
+	d.script("cycle#act", script{linger: true}) // a reboot pod is ended by its node's reboot
+
+	cycle := func() *burninv1alpha1.CycleProgress {
+		res := resultFor(d.getRun("run"), "cycle", node)
+		if res == nil {
+			return nil
+		}
+		return res.Cycle
+	}
+	rebooted := false
+	for i := 0; i < 40 && !isTerminalPhase(d.getRun("run").Status.Phase); i++ {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile %d: %v%s", i, err, forbiddenHint(err))
+		}
+		if c := cycle(); c != nil && c.Stage == burninv1alpha1.CycleStageAwaitingReady && !rebooted {
+			bootNode(t, node, "boot-1")
+			rebooted = true
+		}
+		d.playKubelet("run")
+	}
+	if !rebooted {
+		t.Fatalf("the loop never reached AwaitingReady: %s", summarise(d.getRun("run")))
+	}
+	res := resultFor(d.getRun("run"), "cycle", node)
+	if res == nil || res.Phase != burninv1alpha1.RunFailed {
+		t.Fatalf("cycle result = %+v, want Failed: %s", res, summarise(d.getRun("run")))
+	}
+	for _, want := range []string{"cycle 1", "pcieLinksDegraded 0 -> 1", "0000:5e:00.0 gpu x8/x16"} {
+		if !strings.Contains(res.Message, want) {
+			t.Errorf("message %q does not name %q", res.Message, want)
+		}
+	}
+	if res.Metrics["cycleFailures"] != "1" || res.Metrics["cyclesCompleted"] != "1" {
+		t.Errorf("metrics = %v", res.Metrics)
+	}
+	if c := res.Cycle; c == nil || c.Baseline["pcieLinksDegraded"] != "0" {
+		t.Errorf("the baseline did not keep the link reading it was compared with: %+v", c)
+	}
+}

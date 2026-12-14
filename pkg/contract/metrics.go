@@ -4434,6 +4434,44 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Host software versions (#955), fingerprint-probe: labels a manifest
+	// component gates through <metric>Conformant.
+	"kernelRelease": {
+		Name: "kernelRelease", Unit: UnitNone,
+		Description:  "the running kernel's release string (/proc/sys/kernel/osrelease, as uname -r prints it). A label: gate kernelReleaseConformant through a manifest. n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuDriverVersion": {
+		Name: "amdgpuDriverVersion", Unit: UnitNone,
+		Description:  "the amdgpu kernel driver's module version (/sys/module/amdgpu/version, which amd-smi and rocminfo read; set by AMD's out-of-tree driver). A label. n/a for the in-tree driver, which has none; omitted when amdgpu is not loaded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rocmVersion": {
+		Name: "rocmVersion", Unit: UnitNone,
+		Description:  "the host's ROCm release (<ROCm root>/.info/version from rocm-core), read only from the mount FINGERPRINT_PROBE_ROCM_ROOT names. A label. n/a when unset or unreadable; omitted on a node with no AMD accelerator or amdgpu module",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelReleaseConformant": {
+		Name: "kernelReleaseConformant", Unit: UnitNone,
+		Description:  "1 when kernelRelease is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuDriverVersionConformant": {
+		Name: "amdgpuDriverVersionConformant", Unit: UnitNone,
+		Description:  "1 when amdgpuDriverVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"rocmVersionConformant": {
+		Name: "rocmVersionConformant", Unit: UnitNone,
+		Description:  "1 when rocmVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"gpuInforomMixed": {
 		Name: "gpuInforomMixed", Unit: UnitNone,
 		Description:  "NVIDIA GPU models on the node running more than one InfoROM image version. n/a when gpuInforomVersions is. Gate Equal 0",
@@ -5536,6 +5574,56 @@ var registry = map[string]Metric{
 		Description:  "UpdateService/FirmwareInventory as id=version pairs, sorted, the union of a read at each end of the window — a LABEL for drift comparison across nodes, never a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Component firmware out of band (#955): labels a manifest component
+	// gates through <metric>Conformant. Distinct versions, sorted.
+	"psuFirmwareVersions": {
+		Name: "psuFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"powerShelfFirmwareVersions": {
+		Name: "powerShelfFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct PowerDistribution.FirmwareVersion values of PowerEquipment/PowerShelves members, sorted. A label. n/a when any shelf reports none, or the service has no shelf",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpldFirmwareVersions": {
+		Name: "cpldFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct FirmwareInventory versions of entries whose Id or Name names a CPLD (Redfish has no CPLD resource; this is the name the inventory gives), sorted. A label. n/a when FirmwareInventory lists none or one has no Version",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvswitchFirmwareVersions": {
+		Name: "nvswitchFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct FirmwareInventory versions of NVSwitch firmware (an entry whose RelatedItem is a Switch, or whose Id or Name names an NVSwitch; InfoROM entries excluded), sorted. A label. n/a when FirmwareInventory lists none or one has no Version",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"psuFirmwareVersionsConformant": {
+		Name: "psuFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every psuFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfFirmwareVersionsConformant": {
+		Name: "powerShelfFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every powerShelfFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpldFirmwareVersionsConformant": {
+		Name: "cpldFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every cpldFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvswitchFirmwareVersionsConformant": {
+		Name: "nvswitchFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every nvswitchFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"redfishFirmwareComponents": {
 		Name: "redfishFirmwareComponents", Unit: UnitNone,

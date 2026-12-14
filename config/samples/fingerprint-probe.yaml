@@ -118,3 +118,4 @@ spec:
     # uncomment them together with spec.manifestRef.
     # - {metric: manifestNonConformant, comparison: Equal, value: "0"}
     # - {metric: biosVersionConformant, comparison: Equal, value: "1"}
+    # - {metric: kernelReleaseConformant, comparison: Equal, value: "1"}

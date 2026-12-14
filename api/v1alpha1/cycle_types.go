@@ -116,7 +116,9 @@ type CycleProgress struct {
 	Cycle int32 `json:"cycle"`
 	// CyclesCompleted counts cycles whose node returned and was re-probed.
 	CyclesCompleted int32 `json:"cyclesCompleted"`
-	// CycleFailures counts completed cycles after which inventory was missing.
+	// CycleFailures counts completed cycles after which inventory was missing
+	// or had regressed (a narrower link, new AER errors, a port down or
+	// slower, a manifest component that no longer conforms).
 	CycleFailures int32 `json:"cycleFailures"`
 	// BootID is the node's boot ID when the current cycle's action was taken;
 	// the cycle has happened only once the node reports a different one.

@@ -481,8 +481,10 @@ spec:
                           format: int32
                           type: integer
                         cycleFailures:
-                          description: CycleFailures counts completed cycles after
-                            which inventory was missing.
+                          description: |-
+                            CycleFailures counts completed cycles after which inventory was missing
+                            or had regressed (a narrower link, new AER errors, a port down or
+                            slower, a manifest component that no longer conforms).
                           format: int32
                           type: integer
                         cyclesCompleted:
@@ -1363,8 +1365,10 @@ spec:
                           format: int32
                           type: integer
                         cycleFailures:
-                          description: CycleFailures counts completed cycles after
-                            which inventory was missing.
+                          description: |-
+                            CycleFailures counts completed cycles after which inventory was missing
+                            or had regressed (a narrower link, new AER errors, a port down or
+                            slower, a manifest component that no longer conforms).
                           format: int32
                           type: integer
                         cyclesCompleted:

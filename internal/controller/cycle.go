@@ -18,6 +18,7 @@ import (
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // Node cycling (#764): the node-cycle kind power-cycles a node through its
@@ -54,8 +55,11 @@ import (
 //	               not come back), Error if the boot ID never changed (the
 //	               action was not carried out; nothing about the part is known).
 //	Probe          the probe again. Anything in the baseline that is now
-//	               missing — a device, a slot, a drive, a CPU, memory — is a
-//	               failed cycle. Then the next cycle, or the verdict.
+//	               missing — a device, a slot, a drive, a CPU, a DIMM, memory —
+//	               or worse — a narrower PCIe link, new AER errors, a port
+//	               down or slower, a manifest component off the manifest —
+//	               is a failed cycle (missingInventory). Then the next cycle,
+//	               or the verdict.
 //
 // LinkFlap does not reboot anything, so its loop runs inside one runner pod on
 // the host network, through the ordinary per-node path, with the gate above in
@@ -475,15 +479,15 @@ func (r *BurnInRunReconciler) advanceCycleLoop(
 		}
 		if prog.CyclesCompleted >= c.Cycles {
 			if prog.CycleFailures > 0 {
-				return settle(runner.VerdictFail, fmt.Sprintf("inventory was missing after %d of %d %s cycles: %s",
+				return settle(runner.VerdictFail, fmt.Sprintf("inventory was missing or regressed after %d of %d %s cycles: %s",
 					prog.CycleFailures, prog.CyclesCompleted, c.Method, strings.Join(prog.Findings, " | ")), pod, false)
 			}
-			return settle(runner.VerdictPass, fmt.Sprintf("%d %s cycles; the node came back with its full baseline inventory every time (slowest return %ds)",
+			return settle(runner.VerdictPass, fmt.Sprintf("%d %s cycles; the node came back with its full baseline inventory, links and conformance every time (slowest return %ds)",
 				prog.CyclesCompleted, c.Method, prog.ReadyMaxSeconds), pod, false)
 		}
 		prog.Cycle++
 		prog.Stage, prog.BootID, prog.ActionAt = burninv1alpha1.CycleStageAction, "", nil
-		store(fmt.Sprintf("cycle %d/%d complete (%d with inventory missing)", prog.CyclesCompleted, c.Cycles, prog.CycleFailures))
+		store(fmt.Sprintf("cycle %d/%d complete (%d with inventory missing or regressed)", prog.CyclesCompleted, c.Cycles, prog.CycleFailures))
 		return advanceHarvested, advanceEffect{dirty: true}, nil
 
 	case burninv1alpha1.CycleStageAction:
@@ -670,47 +674,129 @@ func cycleMetrics(prog *burninv1alpha1.CycleProgress) map[string]string {
 
 // ─── Inventory ───────────────────────────────────────────────────────────────
 
-// The fingerprint-probe readings a cycle can lose. Counts may not fall; the
-// slot lists may not lose a member; memory may not fall by more than
-// memoryLossFraction. A reading may APPEAR or grow without failing anything:
-// "a device missing after a cycle" is the claim, and an extra one is a
-// different question (NodeFingerprint drift answers it).
+// The fingerprint-probe readings a cycle can lose (#764) or regress (#955).
+// The post-cycle probe is compared with the baseline, and anything that came
+// back WORSE is a failed cycle:
+//
+//   - inventoryCounts may not fall: an accelerator, CPU, drive or DIMM that
+//     did not enumerate;
+//   - inventoryLists may not lose a member: a slot that is now empty;
+//   - inventoryMemory may not fall by more than memoryLossFraction;
+//   - inventoryFaults may not rise: a PCIe link that retrained narrower than
+//     the device or its bridge advertises, a device with new fatal or
+//     non-fatal AER errors, a fabric (InfiniBand) or Ethernet port that did not
+//     come back up, a manifest component that is now off the manifest;
+//   - inventoryRates may not fall: a port that came up at a lower rate or
+//     narrower width;
+//   - a manifest component that conformed (<metric>Conformant=1) must still.
+//
+// A reading may APPEAR, grow or improve without failing anything: "worse
+// after a cycle" is the claim, and a better one is a different question
+// (NodeFingerprint drift answers it). A reading present in the baseline and
+// absent or n/a after is a regression too: fail closed. One the baseline
+// could not read (n/a) has nothing to lose.
+//
+// PCIe link SPEED is deliberately not compared: an idle GPU lowers its link
+// generation to save power (NVIDIA's nvidia-smi query reference: the current
+// generation and width "may be reduced when the GPU is not in use",
+// https://nvidia.custhelp.com/app/answers/detail/a_id/3751/~/useful-nvidia-smi-queries;
+// Dell, https://www.dell.com/support/kbdoc/en-uk/000235789/nvidia-smi-output),
+// so the speed at the moment of a probe is not a property of the boot. Width
+// is compared, as fingerprint-probe's pcieLinksDegraded already gates it
+// (current_link_width against max_link_width,
+// drivers/pci/pci-sysfs.c, https://github.com/torvalds/linux/blob/master/drivers/pci/pci-sysfs.c). The
+// same NVIDIA sentence covers width too; both probes run on an idle node, and
+// whether an idle datacenter GPU ever narrows its link is a hardware
+// calibration point, not a published figure.
 var (
-	inventoryCounts = []string{"acceleratorCount", "cpuCount", "nvmeCount"}
+	inventoryCounts = []string{"acceleratorCount", "cpuCount", "nvmeCount", "dimmCount"}
 	inventoryLists  = []string{"pciAddresses", "nvmePciAddresses"}
 	inventoryMemory = "memoryTotalGB"
+	inventoryFaults = []string{
+		"pcieLinksDegraded", "pcieUpstreamLinksDegraded",
+		"pcieDevicesAerFatal", "pcieDevicesAerNonfatal",
+		"fabricLinkPortsNotActive", "ethPortsDown",
+		"manifestNonConformant",
+	}
+	inventoryRates = []string{"fabricLinkRateMinGbps", "fabricLinkWidthMin", "ethPortSpeedMinGbps"}
+	// inventoryDetail is evidence kept beside a regression, so a finding names
+	// the link or component rather than only a count.
+	inventoryDetail = map[string]string{
+		"pcieLinksDegraded":         "pcieLinkDetail",
+		"pcieUpstreamLinksDegraded": "pcieLinkDetail",
+		"pcieDevicesAerFatal":       "pcieAerDetail",
+		"pcieDevicesAerNonfatal":    "pcieAerDetail",
+		"manifestNonConformant":     verdict.ManifestDetail,
+	}
 )
+
+// maxFindingDetail bounds the evidence quoted in one finding.
+const maxFindingDetail = 160
 
 func inventoryOf(metrics map[string]string) map[string]string {
 	out := map[string]string{}
-	for _, k := range append(append(append([]string{}, inventoryCounts...), inventoryLists...), inventoryMemory) {
+	keys := append(append(append(append([]string{}, inventoryCounts...), inventoryLists...), inventoryFaults...), inventoryRates...)
+	keys = append(keys, inventoryMemory)
+	for _, d := range inventoryDetail {
+		keys = append(keys, d)
+	}
+	for _, k := range keys {
 		if v, ok := metrics[k]; ok {
+			out[k] = v
+		}
+	}
+	for k, v := range metrics {
+		if isComponentConformance(k) {
 			out[k] = v
 		}
 	}
 	return out
 }
 
-// missingInventory says what the baseline had that after does not. A reading
-// present in the baseline and absent after is missing too: fail closed.
+// conformantSuffix is how pkg/verdict names a manifest component's figure.
+// manifestNonConformant ends the same way and is a count, not a component.
+var conformantSuffix = verdict.ConformanceMetric("")
+
+func isComponentConformance(k string) bool {
+	return strings.HasSuffix(k, conformantSuffix) && k != verdict.ManifestNonConformant
+}
+
+// missingInventory says what came back worse after a cycle than in the
+// baseline. The name is historical: it covers regressions as well as losses.
 func missingInventory(base, after map[string]string) []string {
 	var lost []string
-	for _, k := range inventoryCounts {
+	// compare reads one numeric reading in both maps. worse says whether the
+	// after value is a regression from the before value.
+	compare := func(k string, worse func(b, a float64) bool, arrow string) {
 		b, ok := base[k]
 		if !ok {
-			continue
+			return
 		}
-		bn, berr := strconv.Atoi(b)
+		bn, berr := strconv.ParseFloat(b, 64)
+		if berr != nil {
+			return // n/a in the baseline: nothing to lose
+		}
 		a, present := after[k]
-		an, aerr := strconv.Atoi(a)
+		an, aerr := strconv.ParseFloat(a, 64)
 		switch {
-		case berr != nil:
-			// n/a in the baseline: nothing to lose.
 		case !present || aerr != nil:
-			lost = append(lost, fmt.Sprintf("%s was %d and is now %q", k, bn, a))
-		case an < bn:
-			lost = append(lost, fmt.Sprintf("%s %d -> %d", k, bn, an))
+			lost = append(lost, fmt.Sprintf("%s was %s and is now %q", k, b, a))
+		case worse(bn, an):
+			f := fmt.Sprintf("%s %s %s %s", k, b, arrow, a)
+			if d := strings.TrimSpace(after[inventoryDetail[k]]); inventoryDetail[k] != "" && d != "" {
+				if len(d) > maxFindingDetail {
+					d = d[:maxFindingDetail] + "…"
+				}
+				f += " (" + d + ")"
+			}
+			lost = append(lost, f)
 		}
+	}
+	fell := func(b, a float64) bool { return a < b }
+	rose := func(b, a float64) bool { return a > b }
+
+	for _, k := range inventoryCounts {
+		compare(k, fell, "->")
 	}
 	for _, k := range inventoryLists {
 		b, ok := base[k]
@@ -732,15 +818,23 @@ func missingInventory(base, after map[string]string) []string {
 			lost = append(lost, fmt.Sprintf("%s lost %s", k, strings.Join(gone, ",")))
 		}
 	}
-	if b, ok := base[inventoryMemory]; ok {
-		bf, berr := strconv.ParseFloat(b, 64)
-		af, aerr := strconv.ParseFloat(after[inventoryMemory], 64)
-		switch {
-		case berr != nil:
-		case aerr != nil:
-			lost = append(lost, fmt.Sprintf("%s was %s and is now %q", inventoryMemory, b, after[inventoryMemory]))
-		case af < bf*(1-memoryLossFraction):
-			lost = append(lost, fmt.Sprintf("%s %s -> %s", inventoryMemory, b, after[inventoryMemory]))
+	compare(inventoryMemory, func(b, a float64) bool { return a < b*(1-memoryLossFraction) }, "->")
+	for _, k := range inventoryFaults {
+		compare(k, rose, "->")
+	}
+	for _, k := range inventoryRates {
+		compare(k, fell, "->")
+	}
+	var conformant []string
+	for k := range base {
+		if isComponentConformance(k) {
+			conformant = append(conformant, k)
+		}
+	}
+	sort.Strings(conformant)
+	for _, k := range conformant {
+		if base[k] == "1" && after[k] != "1" {
+			lost = append(lost, fmt.Sprintf("%s was 1 and is now %q", k, after[k]))
 		}
 	}
 	return lost

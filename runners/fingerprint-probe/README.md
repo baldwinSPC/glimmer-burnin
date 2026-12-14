@@ -296,6 +296,9 @@ Read in-band (`firmware.go`), with no expectation in the runner:
 | `gpuSerialDigests`, `gpuBoardPartNumbers`, `driverVersion`, `cudaVersion` | `nvidia-smi -q -x` (NVIDIA), sysfs `serial_number` (AMD) |
 | `nicFirmwareVersions`, `nicFirmwareMixed` | per NIC PCI function: `/sys/class/infiniband/*/fw_ver` (InfiniBand, RoCE), else the `ETHTOOL_GDRVINFO` ioctl (`ethtool -i`) |
 | `nvmeFirmwareRevisions`, `nvmeFirmwareMixed` | `/sys/class/nvme/*/firmware_rev`, as `nvme0=REV,...` (the same name and format disk-io emits) |
+| `kernelRelease` | `/proc/sys/kernel/osrelease` (what `uname -r` prints); `n/a` when unreadable |
+| `amdgpuDriverVersion` | `/sys/module/amdgpu/version`, the file `amd-smi version` and `rocminfo` read. AMD's out-of-tree (DKMS) Instinct driver sets it; the in-tree driver has none, so `n/a` (amd-smi prints `N/A`). Omitted when amdgpu is not loaded |
+| `rocmVersion` | `<root>/.info/version` from the `rocm-core` package, where `<root>` is `FINGERPRINT_PROBE_ROCM_ROOT`: mount the host's `/opt/rocm` read-only through `spec.runner.hostPaths` and point the variable at it. Unset or unreadable is `n/a` (the image's own `/opt/rocm` would describe the image, not the node). Emitted only with an AMD accelerator or the amdgpu module |
 
 Version lists are the distinct versions, sorted and comma-joined. A version
 that could not be read is `n/a`; if any device of a class is unreadable, that
@@ -314,6 +317,12 @@ What each source needs from the test:
   Without it, a node with any Ethernet NIC that is not also an RDMA device
   reads `nicFirmwareVersions=n/a`.
 
+NVSwitch, CPLD, PSU and power-shelf firmware are not readable in-band: NVIDIA
+publishes NVSwitch firmware only in the baseboard's Redfish firmware inventory
+(`HGX_FW_NVSwitch_<n>`). `redfish-oob` reports them as
+`nvswitchFirmwareVersions`, `cpldFirmwareVersions`, `psuFirmwareVersions` and
+`powerShelfFirmwareVersions`, which a manifest gates the same way.
+
 **Versions are labels and are never gated directly.** The expected versions
 are a manifest: JSON in a ConfigMap named by the profile's
 `spec.manifestRef` (in a cluster, or as a ConfigMap document in a `burnin run`
@@ -323,9 +332,17 @@ suite), or a file passed to `burnin run --manifest`:
 {"components": [
   {"metric": "biosVersion",           "allowed": ["2.3.4", "2.3.5"]},
   {"metric": "gpuVbiosVersions",      "allowed": ["96.00.89.00.01"]},
-  {"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q"]}
+  {"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q"]},
+  {"metric": "kernelRelease",         "allowed": ["6.8.0-60-generic"]}
 ]}
 ```
+
+`manifestNonConformant` is withheld when any component is not reported by the
+result being judged, so one manifest that mixes in-band components (this
+runner) with out-of-band ones (`redfish-oob`'s `psuFirmwareVersions` and the
+like) never yields a node-wide count on either test. Gate the per-component
+`<metric>Conformant` figures on the test that reports them, or keep one
+manifest per runner.
 
 Both dispatchers compare every result with it at verdict time
 (`pkg/verdict.ApplyManifest`), deriving `biosVersionConformant` and so on (1/0;
@@ -374,6 +391,7 @@ firmware changed since its previous run.
 | `FINGERPRINT_PROBE_PHY_WINDOW_SECONDS` | `0` | seconds between the two error-counter reads; 0 means the Delta metrics are `n/a`; capped at 600 |
 | `FINGERPRINT_PROBE_EXPECTED_LLDP` | unset | `<interface>=<chassis>\|<port>` list the cabling is compared with; unset means no listening and no cabling metrics |
 | `FINGERPRINT_PROBE_LLDP_TIMEOUT_SECONDS` | `35` | how long to wait for a frame per interface; capped at 120 |
+| `FINGERPRINT_PROBE_ROCM_ROOT` | unset | where the host's `/opt/rocm` is mounted (read-only, through `spec.runner.hostPaths`); unset means `rocmVersion=n/a` on an AMD node |
 | `FINGERPRINT_PROBE_PORT_EXCLUDE` | unset | comma-separated globs on interface and InfiniBand device names (`eno*,mlx5_bond*`) left out of every port metric, so management NICs are not fabric ports |
 
 Host access is through `spec.runner.hostPaths` and nothing else, read-only. The

@@ -987,6 +987,22 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		}{UnitNone, ThresholdUseAcceptance}
 	}
 
+	// Kernel, amdgpu and ROCm versions (fingerprint-probe) and PSU, power-shelf,
+	// CPLD and NVSwitch firmware (redfish-oob) as manifest keys (#955).
+	for _, name := range []string{
+		"kernelRelease", "amdgpuDriverVersion", "rocmVersion",
+		"psuFirmwareVersions", "powerShelfFirmwareVersions", "cpldFirmwareVersions", "nvswitchFirmwareVersions",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+		want[name+"Conformant"] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
+	}
+
 	// The cross-segment reference and trend metrics are asserted separately so
 	// this table's column alignment is not widened by their long names.
 	for name, w := range map[string]struct {

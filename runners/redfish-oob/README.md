@@ -115,6 +115,7 @@ v1_14_0, SoftwareInventory v1_15_0, LogEntry v1_22_0):
 | leaks | `ThermalSubsystem/LeakDetection` (2023.2), `CoolingUnit.LeakDetection`, `Chassis.LeakDetectors`, `LeakDetection.LeakDetectors`, de-duplicated | `leakDetectorCount` (Min), `leakDetectorsTriggered`, `leakDetectorFaults` |
 | CDUs and coolant | `ThermalEquipment/CDUs/*` and their Primary/Secondary `CoolantConnectors`; `ThermalSubsystem/CoolantConnectors` | `cduUnhealthy`, `coolantFlowMinLpm` (Min), `coolantDeltaTMaxC`, `coolantSupplyTempMaxC` |
 | firmware | `UpdateService/FirmwareInventory/*` read at both ends of the window and unioned | `redfishFirmwareInventory`, `redfishFirmwareComponents`, `redfishFirmwareInventoryUnstable` (Evidence) |
+| component firmware | `PowerSupply.FirmwareVersion` of each present supply; `PowerDistribution.FirmwareVersion` of each shelf; FirmwareInventory entries whose `RelatedItem` is a `Switch` or whose Id/Name names an `NVSwitch` (InfoROM entries excluded) or a `CPLD` | `psuFirmwareVersions`, `powerShelfFirmwareVersions`, `nvswitchFirmwareVersions`, `cpldFirmwareVersions` — distinct versions, sorted; labels a manifest gates (`<metric>Conformant`), `n/a` when any member of the class reports none |
 | event logs | `{Managers,Systems,Chassis}/*/LogServices/*/Entries`, at both ends | `selCriticalNew`, `selWarningNew` — entries absent at the start, by identity rather than the BMC's clock |
 | coverage | — | `redfishSamples`, `redfishSampleFailures`, `redfishOffHostLinks`, `redfishVersion`, `redfishOemVendors` |
 
@@ -145,6 +146,12 @@ and nothing here assumes an answer:
 - **Helios**: every Redfish resource name below the service root is
   unconfirmed. The runner reads the DMTF names; a rack manager that uses
   them is covered, one that does not is `n/a` plus `redfishOemVendors`.
+- Redfish has no CPLD resource, and NVIDIA publishes NVSwitch firmware only
+  through the firmware inventory (`HGX_FW_NVSwitch_<n>`, `HGX_InfoROM_NVSwitch_<n>`,
+  `CPLDMB_0`, `CPLDMID_0` on an HGX H100 baseboard). Those two classes are read
+  by name, a convention rather than a schema: an inventory that names them
+  otherwise reads `n/a`, which a Required gate fails closed. Not yet checked
+  against a live HGX baseboard or NVL72 switch tray.
 - Some BMCs omit endpoints from a single `FirmwareInventory` read; the second
   read and `redfishFirmwareInventoryUnstable` exist for that.
 
