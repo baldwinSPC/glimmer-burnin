@@ -250,7 +250,9 @@ func TestIssue950GatesAreShipped(t *testing.T) {
 		`mixed-fleet.yaml: BurnInTest "power-swing-any-vendor"`:     {"eccUncorrected"},
 		`redfish-oob.yaml: BurnInTest "bmc-oob"`:                    {"cduUnhealthy", "powerShelfUnhealthy"},
 		`fingerprint-probe.yaml: BurnInTest "fingerprint-probe"`: {
-			"pcieLinksDegraded", "dimmsBelowRatedSpeed", "gpuVbiosMixed", "nicFirmwareMixed",
+			"pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieNicLinksDegraded", "pcieNicLinksUnknown",
+			"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown",
+			"dimmsBelowRatedSpeed", "gpuVbiosMixed", "nicFirmwareMixed",
 			"nvmeFirmwareMixed", "fecUncorrectableBlocksDelta", "opticAlarms",
 		},
 		`predicted-mi300x-8.yaml: BurnInTest "mi300x-8-gpu-burn"`: {"eccUncorrected"},

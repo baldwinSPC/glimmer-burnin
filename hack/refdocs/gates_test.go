@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog/predict"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -316,4 +318,71 @@ func equalSets(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestEveryGeneratedProfileCarriesThePCIeLinkGates holds the committed
+// `burnin profile generate` goldens to the degraded-PCIe-link decision: per
+// class, fail closed. Every generated profile carries a fingerprint-probe test
+// gating the GPU (width only), NIC and NVMe degraded and unknown counts Equal 0,
+// Required, as soon as
+// fingerprint-probe has a default image. Until it has one the generator leaves
+// the test out (it would stop the run at plan time asking for an image), and
+// this test fails if a golden carries a fingerprint-probe test anyway, or one
+// with any gate missing. cmd/burnin's test of the same name generates every
+// profile as if the image were published.
+func TestEveryGeneratedProfileCarriesThePCIeLinkGates(t *testing.T) {
+	want := verdict.PCIeLinkGates()
+	if slices.ContainsFunc(want, func(th contract.Threshold) bool { return strings.HasPrefix(th.Metric, "pcieOther") }) {
+		t.Error("verdict.PCIeLinkGates gates the other class, which is reported and gated only by opt-in")
+	}
+	for _, class := range []string{"Gpu", "Nic", "Nvme"} {
+		for _, m := range []string{"pcie" + class + "LinksDegraded", "pcie" + class + "LinksUnknown"} {
+			if !slices.ContainsFunc(want, func(th contract.Threshold) bool {
+				return th.Metric == m && th.Comparison == contract.EQ && th.Value == "0" &&
+					th.Applicability != contract.RequiredIfMeasurable
+			}) {
+				t.Errorf("verdict.PCIeLinkGates does not gate %s Equal 0, Required", m)
+			}
+		}
+	}
+	_, published := runnerimages.Default(contract.KindFingerprintProbe)
+	paths, err := filepath.Glob(filepath.Join(repoRoot, "cmd", "burnin", "testdata", "profiles", "*.yaml"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no generated profile goldens: %v", err)
+	}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p) // #nosec G304 -- a fixed glob under the repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, doc := range strings.Split(string(raw), "\n---\n") {
+			var prof burninv1alpha1.BurnInProfile
+			if err := yaml.UnmarshalStrict([]byte(doc), &prof); err != nil {
+				t.Fatalf("%s: %v", p, err)
+			}
+			var probes []*burninv1alpha1.BurnInTestSpec
+			for _, pt := range prof.Spec.Tests {
+				if pt.Inline != nil && pt.Inline.Kind == contract.KindFingerprintProbe {
+					probes = append(probes, pt.Inline)
+				}
+			}
+			where := filepath.Base(p) + " " + prof.Name
+			switch {
+			case published && len(probes) == 0:
+				t.Errorf("%s: fingerprint-probe has a default image and the profile carries no PCIe link gates; regenerate the goldens", where)
+			case !published && len(probes) > 0:
+				t.Errorf("%s: a fingerprint-probe test with no default image stops the run at plan time", where)
+			}
+			for _, probe := range probes {
+				for _, w := range want {
+					if !slices.ContainsFunc(probe.Thresholds, func(th contract.Threshold) bool {
+						return th.Metric == w.Metric && th.Comparison == w.Comparison && th.Value == w.Value &&
+							th.Applicability == w.Applicability
+					}) {
+						t.Errorf("%s: fingerprint-probe does not gate %s %s %s", where, w.Metric, w.Comparison, w.Value)
+					}
+				}
+			}
+		}
+	}
 }

@@ -473,7 +473,10 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"fingerprint-probe": {
-		measurands: []string{"acceleratorCount", "nvmeCount"},
+		measurands: []string{"acceleratorCount", "nvmeCount",
+			"pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieNicLinksDegraded", "pcieNicLinksUnknown",
+			"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown",
+			"pcieLinksDegraded", "pcieLinksUnknown"},
 		exec: []execCase{
 			{
 				// No skip: a probe that could not look has inventoried
@@ -493,10 +496,37 @@ var conformanceMatrix = map[string]conformance{
 				// The run looked at a tree with no bus/pci/devices at all —
 				// "could not look", not "a CPU-only node" — and must not
 				// count zero devices from it.
-				absent: []string{"acceleratorCount", "nvmeCount"},
+				absent: []string{"acceleratorCount", "nvmeCount", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown",
+					"pcieLinksDegraded", "pcieLinksUnknown"},
+			},
+			{
+				// A GPU whose link width reads 0 (the GPU class judges
+				// width; its idle speed is evidence): the link is counted
+				// unknown, which the default gate fails on, and the
+				// degraded count is a measured 0 rather than an n/a a
+				// RequiredIfMeasurable gate would skip.
+				id: caseCounterUnreadable, name: "a GPU's PCIe link width unreadable",
+				env: map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/sys"},
+				setup: func(t *testing.T, c *caseDirs) {
+					dev := "sys/bus/pci/devices/0000:3b:00.0/"
+					c.file(t, dev+"class", "0x030200\n")
+					c.file(t, dev+"vendor", "0x10de\n")
+					c.file(t, dev+"device", "0x2330\n")
+					c.file(t, dev+"current_link_width", "0\n")
+					c.file(t, dev+"max_link_width", "16\n")
+					c.file(t, dev+"current_link_speed", "32.0 GT/s PCIe\n")
+					c.file(t, dev+"max_link_speed", "32.0 GT/s PCIe\n")
+				},
+				want: runner.VerdictPass,
+				values: map[string]string{"pcieGpuLinksUnknown": "1", "pcieGpuLinksDegraded": "0",
+					"pcieNicLinksUnknown": "0", "pcieLinksUnknown": "1", "pcieLinksDegraded": "0"},
 			},
 		},
 		delegated: map[caseID][]string{
+			caseCounterUnreadable: {
+				"fingerprint-probe/links_class_test.go:TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks",
+				"fingerprint-probe/links_class_test.go:TestOnlyAPositivelyEstablishedAbsenceOfALinkIsNotCounted",
+			},
 			caseTelemetryMissing: {"fingerprint-probe/host_test.go:TestAnUnreadableNUMANodeOmitsTheMemoryTotal"},
 			caseTruncatedOutput:  {"fingerprint-probe/host_test.go:TestPartialCapacityDataIsOmitted"},
 		},
