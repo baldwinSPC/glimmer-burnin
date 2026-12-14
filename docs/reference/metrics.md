@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 870 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 894 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -703,6 +703,22 @@ the amdgpu vbios_version string, every distinct value across cards joined by "|"
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `amdgpuDriverVersion`
+
+the amdgpu kernel driver's module version (/sys/module/amdgpu/version, which amd-smi and rocminfo read; set by AMD's out-of-tree driver). A label. n/a for the in-tree driver, which has none; omitted when amdgpu is not loaded
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `amdgpuDriverVersionConformant`
+
+1 when amdgpuDriverVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `amdgpuFatalEvents`
 
 count of amdgpu kernel-log lines during the window that report an unrecovered or damaging fault: ring timeout, GPU reset or failed reset, RAS poison consumption, uncorrectable RAS errors, bad-page threshold reached, SMU failure
@@ -1150,6 +1166,22 @@ how many copy passes memory-bw-rocm was configured to time per direction; a conf
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `cpldFirmwareVersions`
+
+distinct FirmwareInventory versions of entries whose Id or Name names a CPLD (Redfish has no CPLD resource; this is the name the inventory gives), sorted. A label. n/a when FirmwareInventory lists none or one has no Version
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `cpldFirmwareVersionsConformant`
+
+1 when every cpldFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `cpuBenchIsa`
 
@@ -3122,6 +3154,22 @@ count of kernel log lines reporting an uncorrected or fatal hardware event that 
 
 Emitted by: [host-health](runners.md#host-health)
 
+### `kernelRelease`
+
+the running kernel's release string (/proc/sys/kernel/osrelease, as uname -r prints it). A label: gate kernelReleaseConformant through a manifest. n/a when unreadable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `kernelReleaseConformant`
+
+1 when kernelRelease is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `kernelTaintFaultBits`
 
 the taint bits that mean misbehaviour since boot: machine check (bit 4), bad page (5), die/oops (7), soft lockup (14). Gate Equal 0
@@ -4893,6 +4941,22 @@ comma-separated names of the driver properties the runner asked for and was refu
 
 Emitted by: [clockprobe](runners.md#clockprobe), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
+### `nvswitchFirmwareVersions`
+
+distinct FirmwareInventory versions of NVSwitch firmware (an entry whose RelatedItem is a Switch, or whose Id or Name names an NVSwitch; InfoROM entries excluded), sorted. A label. n/a when FirmwareInventory lists none or one has no Version
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `nvswitchFirmwareVersionsConformant`
+
+1 when every nvswitchFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `opticAlarms`
 
 readings beyond the module's OWN alarm thresholds (module temperature and Vcc, and on SFF-8636 each lane's Rx and Tx power and Tx bias), counted by comparing the reading with the thresholds on page 03h or 02h. Thresholds are read from the module, not held by the runner. Gate Equal 0. Read from the module EEPROM through ETHTOOL_GMODULEEEPROM, which the kernel allows only with CAP_NET_ADMIN that the runner does not request: n/a on a runner without it, when no module could be read, or when no module implements the figure
@@ -5249,9 +5313,25 @@ the first devices counted by pcieLinksBelowExpectedWidth, with the width they tr
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieGpuLinkSpeedBelowExpected`
+
+GPU and accelerator links whose current speed is below the lower of the device's and the slot's maximum, read at idle. Evidence, not a gate: a GPU lowers its link speed when idle, so a healthy node reads nonzero. GPU link speed is gated under load by pcie-link-soak (pcieLinkDowngrades). n/a when a GPU's speed could not be read and none is below
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
 ### `pcieGpuLinkSpeedBelowMax`
 
-GPU (display and 3D class) PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieGpuLinksDegraded, which is width and does not move at idle
+GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieGpuLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieGpuLinkSpeedDetail`
+
+the first GPUs counted by pcieGpuLinkSpeedBelowExpected: PCI address, class and current/expected speed in GT/s. A label; omitted when none
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5259,7 +5339,15 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieGpuLinksDegraded`
 
-GPU (display and 3D class) PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the WIDTH expected of them: the lower of the device's own max_link_width and the slot's. Width only: a GPU lowers its link speed at idle and the probe reads at idle, so speed is reported in pcieGpuLinkSpeedBelowExpected and gated under load by pcie-link-soak's pcieLinkDowngrades. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no GPU. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported reading and the two are independent
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieGpuLinksUnknown`
+
+GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width, or the slot's maximum width, was missing or unreadable (a link reading 0 lanes included); speed figures do not count, since GPU speed is not judged here. Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5291,7 +5379,7 @@ Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](r
 
 ### `pcieLinkDetail`
 
-the first degraded PCIe links, one per device: address, class, current and maximum width, current and maximum speed in GT/s. A label for the human reading a failed pcieLinksDegraded; omitted when none is degraded
+the first degraded PCIe links, one per device: PCI address (BDF), class, current/expected width and current/expected speed in GT/s, e.g. "0000:3b:00.0 gpu x8/x16 16/32 GT/s". The runner's log names every one. A label for the human reading a failed pcie&lt;Class&gt;LinksDegraded; omitted when none is degraded
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5329,6 +5417,14 @@ samples that read the link state, on the device with fewest — context for the 
 
 Emitted by: [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm)
 
+### `pcieLinkUnknownDetail`
+
+the first PCIe links counted unknown, one per device: PCI address, class and what could not be read. The runner's log names every one. A label; omitted when none
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
 ### `pcieLinkWidthDeficit`
 
 lanes by which the host link is narrower than the maximum width the device itself reports, worst device on the node. Zero is a link trained to its maximum; a card that trained x8 in an x16 slot reads 8 while every compute test still passes. A count, so Equal 0 is exact. n/a where the platform exposes no link (gate it RequiredIfMeasurable); omitted where it could not be read
@@ -5355,7 +5451,15 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieLinksDegraded`
 
-PCIe links narrower than the device's maximum width across GPUs, network controllers and NVMe: the sum of the three per-class counts. Gate Equal 0, or gate the class that matters. n/a under the same rule as the per-class counts
+the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below what device and slot allow (width only for GPUs). Includes the ungated other class; the default gates are per class
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieLinksUnknown`
+
+the sum of the four per-class pcie&lt;Class&gt;LinksUnknown counts: PCIe links that could not be judged. Gate Equal 0 beside pcieLinksDegraded
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5363,7 +5467,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieNicLinkSpeedBelowMax`
 
-network controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNicLinksDegraded, which is width and does not move at idle
+network controller (0x02xx class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieNicLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5371,7 +5475,15 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieNicLinksDegraded`
 
-network controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+network controller (0x02xx class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieNicLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieNicLinksUnknown`
+
+network controller (0x02xx class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5379,7 +5491,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieNvmeLinkSpeedBelowMax`
 
-NVMe controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNvmeLinksDegraded, which is width and does not move at idle
+NVMe controller (0x010802 class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieNvmeLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5387,7 +5499,39 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieNvmeLinksDegraded`
 
-NVMe controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+NVMe controller (0x010802 class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieNvmeLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieNvmeLinksUnknown`
+
+NVMe controller (0x010802 class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieOtherLinkSpeedBelowMax`
+
+PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieOtherLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieOtherLinksDegraded`
+
+PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. NOT gated by default: platform-internal functions report odd link figures on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieOtherLinksUnknown`
+
+PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). NOT gated by default: platform-internal functions can read unknown on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5603,6 +5747,22 @@ enforcedPowerLimitW as a percentage of defaultPowerLimitW: the SKU-portable form
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
+### `powerShelfFirmwareVersions`
+
+distinct PowerDistribution.FirmwareVersion values of PowerEquipment/PowerShelves members, sorted. A label. n/a when any shelf reports none, or the service has no shelf
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `powerShelfFirmwareVersionsConformant`
+
+1 when every powerShelfFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
+
 ### `powerShelfPowerPeakW`
 
 the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf
@@ -5658,6 +5818,22 @@ present power supplies (Status.State not Absent) the BMC reported in the redfish
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuFirmwareVersions`
+
+distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuFirmwareVersionsConformant`
+
+1 when every psuFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `psuImbalancePct`
 
@@ -6247,6 +6423,22 @@ the worst fabric-soak window in the reverse direction (the server node writing t
 **Unit** `Gbps` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
+
+### `rocmVersion`
+
+the host's ROCm release (&lt;ROCm root&gt;/.info/version from rocm-core), read only from the mount FINGERPRINT_PROBE_ROCM_ROOT names. A label. n/a when unset or unreadable; omitted on a node with no AMD accelerator or amdgpu module
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `rocmVersionConformant`
+
+1 when rocmVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1
+
+**Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
 ### `sampleIntervalMs`
 

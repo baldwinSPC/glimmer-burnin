@@ -32,8 +32,11 @@ func linksCfg(t *testing.T, tree string, cfg linkConfig) map[string]string {
 func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 	expect(t, links(t, "healthy", "400"), map[string]string{
 		"pcieGpuLinksDegraded": "0", "pcieNicLinksDegraded": "0", "pcieNvmeLinksDegraded": "0",
-		"pcieLinksDegraded":        "0",
+		"pcieOtherLinksDegraded": "0", "pcieLinksDegraded": "0",
+		"pcieGpuLinksUnknown": "0", "pcieNicLinksUnknown": "0", "pcieNvmeLinksUnknown": "0",
+		"pcieOtherLinksUnknown": "0", "pcieLinksUnknown": "0",
 		"pcieGpuLinkSpeedBelowMax": "0", "pcieNicLinkSpeedBelowMax": "0", "pcieNvmeLinkSpeedBelowMax": "0",
+		"pcieOtherLinkSpeedBelowMax": "0", "pcieGpuLinkSpeedBelowExpected": "0",
 		"ethPortCount": "1", "ethPortsDown": "0", "ethPortSpeedMinGbps": "400",
 		"fabricLinkPortCount": "1", "fabricLinkPortsNotActive": "0", "fabricLinkPortsNotLinkUp": "0",
 		"fabricLinkRateMinGbps": "400", "fabricLinkWidthMin": "4",
@@ -45,7 +48,7 @@ func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 		"pcieAerCorrectableTotal": "0",
 	})
 	got := links(t, "healthy", "")
-	for _, k := range []string{"pcieLinkDetail", "portDetail", "portsBelowExpectedSpeed", "pcieUpstreamDetail",
+	for _, k := range []string{"pcieLinkDetail", "pcieLinkUnknownDetail", "portDetail", "portsBelowExpectedSpeed", "pcieUpstreamDetail",
 		"pcieAerDetail", "pcieLinksBelowExpectedWidth"} {
 		if v, ok := got[k]; ok {
 			t.Errorf("%s = %q was emitted on a healthy host with no expectation", k, v)
@@ -56,14 +59,17 @@ func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 func TestDegradedLinksShowEveryFault(t *testing.T) {
 	got := links(t, "degraded", "400")
 	expect(t, got, map[string]string{
-		// One GPU at x8 of x16; the other is at full width but Gen1 of Gen5,
-		// which is a speed deficit only.
-		"pcieGpuLinksDegraded": "1", "pcieGpuLinkSpeedBelowMax": "2",
-		"pcieNicLinksDegraded": "0", "pcieNicLinkSpeedBelowMax": "0",
-		// The NVMe device exposes no link files: unknown, not healthy.
-		"pcieNvmeLinksDegraded": "n/a", "pcieNvmeLinkSpeedBelowMax": "n/a",
-		"pcieLinksDegraded": "1",
-		"ethPortCount":      "2", "ethPortsDown": "1", "ethPortSpeedMinGbps": "100",
+		// One GPU at x8 of x16; the other is at full width but Gen1 of Gen5
+		// in a Gen5 slot, which is how a GPU idles: width is judged, speed
+		// is evidence.
+		"pcieGpuLinksDegraded": "1", "pcieGpuLinksUnknown": "0", "pcieGpuLinkSpeedBelowMax": "2",
+		"pcieGpuLinkSpeedBelowExpected": "2",
+		"pcieNicLinksDegraded":          "0", "pcieNicLinksUnknown": "0", "pcieNicLinkSpeedBelowMax": "0",
+		// The NVMe device exposes no link files: unknown, not healthy. Its
+		// degraded count is a plain 0, and the unknown count fails the gate.
+		"pcieNvmeLinksDegraded": "0", "pcieNvmeLinksUnknown": "1", "pcieNvmeLinkSpeedBelowMax": "n/a",
+		"pcieLinksDegraded": "1", "pcieLinksUnknown": "1",
+		"ethPortCount": "2", "ethPortsDown": "1", "ethPortSpeedMinGbps": "100",
 		"fabricLinkPortCount": "2", "fabricLinkPortsNotActive": "1", "fabricLinkPortsNotLinkUp": "1",
 		"fabricLinkRateMinGbps": "100", "fabricLinkWidthMin": "2",
 		"ibPortCount": "2", "ibPortsNotActive": "1", "ibPortsNotLinkUp": "1",
@@ -71,8 +77,15 @@ func TestDegradedLinksShowEveryFault(t *testing.T) {
 		// eth0 at 100, eth1 down, mlx5_0/1 down, mlx5_0/2 at 100: all four below 400.
 		"portsBelowExpectedSpeed": "4",
 	})
-	if d := got["pcieLinkDetail"]; !strings.Contains(d, "0000:3b:00.0 gpu x8/x16") {
-		t.Errorf("pcieLinkDetail = %q, want it to name the x8 GPU", d)
+	if d := got["pcieLinkDetail"]; !strings.Contains(d, "0000:3b:00.0 gpu x8/x16 16/32 GT/s") ||
+		strings.Contains(d, "0000:3c:00.0") {
+		t.Errorf("pcieLinkDetail = %q, want the x8 GPU with current/expected width and speed, and not the idle one", d)
+	}
+	if d := got["pcieGpuLinkSpeedDetail"]; !strings.Contains(d, "0000:3c:00.0 gpu 2.5/32 GT/s") {
+		t.Errorf("pcieGpuLinkSpeedDetail = %q, want the idle GPU's speed", d)
+	}
+	if d := got["pcieLinkUnknownDetail"]; !strings.Contains(d, "0000:86:00.0 nvme no link attributes") {
+		t.Errorf("pcieLinkUnknownDetail = %q, want it to name the NVMe device", d)
 	}
 	if d := got["portDetail"]; !strings.Contains(d, "eth1 down") || !strings.Contains(d, "eth0 100 Gbps") {
 		t.Errorf("portDetail = %q, want eth1 down and eth0 at 100", d)
@@ -97,9 +110,19 @@ func TestUnreadableLinksAreNotApplicableNeverZero(t *testing.T) {
 	for _, m := range readLinks(t.TempDir(), linkConfig{expectedGbps: "400", widths: widthExpectations{"0000:3b": 16}}) {
 		got[m.key] = m.val
 	}
+	// The gated link counts are omitted, not n/a: nothing was looked at, and
+	// an absent metric fails its gate under every applicability.
 	for _, k := range []string{
-		"pcieGpuLinksDegraded", "pcieNicLinksDegraded", "pcieNvmeLinksDegraded", "pcieLinksDegraded",
-		"pcieGpuLinkSpeedBelowMax", "pcieNicLinkSpeedBelowMax", "pcieNvmeLinkSpeedBelowMax",
+		"pcieGpuLinksDegraded", "pcieNicLinksDegraded", "pcieNvmeLinksDegraded", "pcieOtherLinksDegraded",
+		"pcieGpuLinksUnknown", "pcieNicLinksUnknown", "pcieNvmeLinksUnknown", "pcieOtherLinksUnknown",
+		"pcieLinksDegraded", "pcieLinksUnknown",
+	} {
+		if v, ok := got[k]; ok {
+			t.Errorf("%s = %q on an unreadable host, want it omitted", k, v)
+		}
+	}
+	for _, k := range []string{
+		"pcieGpuLinkSpeedBelowMax", "pcieOtherLinkSpeedBelowMax", "pcieNicLinkSpeedBelowMax", "pcieNvmeLinkSpeedBelowMax",
 		"ethPortCount", "ethPortsDown", "ethPortSpeedMinGbps",
 		"fabricLinkPortCount", "fabricLinkPortsNotActive", "fabricLinkPortsNotLinkUp", "fabricLinkRateMinGbps",
 		"fabricLinkWidthMin",

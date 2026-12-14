@@ -3879,53 +3879,118 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	// Link width, link speed and port state from fingerprint-probe (#718, #724).
-	// Same rules as the platform block below: no expectation held by the runner,
-	// n/a and never 0 when unreadable.
+	// Same rules as the platform block below: no expectation held by the runner.
+	// The per-class link counts FAIL CLOSED: a device whose link cannot be read
+	// is counted in pcie<Class>LinksUnknown, which the default gate fails on
+	// (GPU, NIC, NVMe; GPU judges width only, Other is reported, not gated),
+	// and the degraded count stays a number rather than becoming an n/a a
+	// RequiredIfMeasurable gate would skip. Both are omitted when the PCI tree
+	// cannot be listed at all.
 	"pcieGpuLinksDegraded": {
 		Name: "pcieGpuLinksDegraded", Unit: UnitNone,
-		Description:  "GPU (display and 3D class) PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the WIDTH expected of them: the lower of the device's own max_link_width and the slot's. Width only: a GPU lowers its link speed at idle and the probe reads at idle, so speed is reported in pcieGpuLinkSpeedBelowExpected and gated under load by pcie-link-soak's pcieLinkDowngrades. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no GPU. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieGpuLinkSpeedBelowExpected": {
+		Name: "pcieGpuLinkSpeedBelowExpected", Unit: UnitNone,
+		Description:  "GPU and accelerator links whose current speed is below the lower of the device's and the slot's maximum, read at idle. Evidence, not a gate: a GPU lowers its link speed when idle, so a healthy node reads nonzero. GPU link speed is gated under load by pcie-link-soak (pcieLinkDowngrades). n/a when a GPU's speed could not be read and none is below",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieGpuLinkSpeedDetail": {
+		Name: "pcieGpuLinkSpeedDetail", Unit: UnitNone,
+		Description:  "the first GPUs counted by pcieGpuLinkSpeedBelowExpected: PCI address, class and current/expected speed in GT/s. A label; omitted when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieGpuLinksUnknown": {
+		Name: "pcieGpuLinksUnknown", Unit: UnitNone,
+		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width, or the slot's maximum width, was missing or unreadable (a link reading 0 lanes included); speed figures do not count, since GPU speed is not judged here. Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieGpuLinkSpeedBelowMax": {
 		Name: "pcieGpuLinkSpeedBelowMax", Unit: UnitNone,
-		Description:  "GPU (display and 3D class) PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieGpuLinksDegraded, which is width and does not move at idle",
+		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieGpuLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"pcieNicLinksDegraded": {
 		Name: "pcieNicLinksDegraded", Unit: UnitNone,
-		Description:  "network controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Description:  "network controller (0x02xx class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieNicLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNicLinksUnknown": {
+		Name: "pcieNicLinksUnknown", Unit: UnitNone,
+		Description:  "network controller (0x02xx class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieNicLinkSpeedBelowMax": {
 		Name: "pcieNicLinkSpeedBelowMax", Unit: UnitNone,
-		Description:  "network controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNicLinksDegraded, which is width and does not move at idle",
+		Description:  "network controller (0x02xx class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieNicLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"pcieNvmeLinksDegraded": {
 		Name: "pcieNvmeLinksDegraded", Unit: UnitNone,
-		Description:  "NVMe controller PCIe links trained narrower than the width the same device advertises (current_link_width below max_link_width). Gate Equal 0. n/a when no device of the class could be read and none is known degraded. A device that exposes no link files makes a zero n/a. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Description:  "NVMe controller (0x010802 class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieNvmeLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieNvmeLinksUnknown": {
+		Name: "pcieNvmeLinksUnknown", Unit: UnitNone,
+		Description:  "NVMe controller (0x010802 class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieNvmeLinkSpeedBelowMax": {
 		Name: "pcieNvmeLinkSpeedBelowMax", Unit: UnitNone,
-		Description:  "NVMe controller PCIe links whose current speed is below the device's maximum. Evidence, not a gate: an idle link retrains to a lower generation to save power, so a healthy node reads nonzero. Compare with pcieNvmeLinksDegraded, which is width and does not move at idle",
+		Description:  "NVMe controller (0x010802 class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieNvmeLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieOtherLinksDegraded": {
+		Name: "pcieOtherLinksDegraded", Unit: UnitNone,
+		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. NOT gated by default: platform-internal functions report odd link figures on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieOtherLinksUnknown": {
+		Name: "pcieOtherLinksUnknown", Unit: UnitNone,
+		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). NOT gated by default: platform-internal functions can read unknown on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieOtherLinkSpeedBelowMax": {
+		Name: "pcieOtherLinkSpeedBelowMax", Unit: UnitNone,
+		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieOtherLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"pcieLinksDegraded": {
 		Name: "pcieLinksDegraded", Unit: UnitNone,
-		Description:  "PCIe links narrower than the device's maximum width across GPUs, network controllers and NVMe: the sum of the three per-class counts. Gate Equal 0, or gate the class that matters. n/a under the same rule as the per-class counts",
+		Description:  "the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below what device and slot allow (width only for GPUs). Includes the ungated other class; the default gates are per class",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"pcieLinksUnknown": {
+		Name: "pcieLinksUnknown", Unit: UnitNone,
+		Description:  "the sum of the four per-class pcie<Class>LinksUnknown counts: PCIe links that could not be judged. Gate Equal 0 beside pcieLinksDegraded",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieLinkDetail": {
 		Name: "pcieLinkDetail", Unit: UnitNone,
-		Description:  "the first degraded PCIe links, one per device: address, class, current and maximum width, current and maximum speed in GT/s. A label for the human reading a failed pcieLinksDegraded; omitted when none is degraded",
+		Description:  "the first degraded PCIe links, one per device: PCI address (BDF), class, current/expected width and current/expected speed in GT/s, e.g. \"0000:3b:00.0 gpu x8/x16 16/32 GT/s\". The runner's log names every one. A label for the human reading a failed pcie<Class>LinksDegraded; omitted when none is degraded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkUnknownDetail": {
+		Name: "pcieLinkUnknownDetail", Unit: UnitNone,
+		Description:  "the first PCIe links counted unknown, one per device: PCI address, class and what could not be read. The runner's log names every one. A label; omitted when none",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -4446,6 +4511,44 @@ var registry = map[string]Metric{
 		Description:  "the CUDA version the installed driver supports, from nvidia-smi -q -x. A major.minor label that would compare as a decimal; omitted when unavailable",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Host software versions (#955), fingerprint-probe: labels a manifest
+	// component gates through <metric>Conformant.
+	"kernelRelease": {
+		Name: "kernelRelease", Unit: UnitNone,
+		Description:  "the running kernel's release string (/proc/sys/kernel/osrelease, as uname -r prints it). A label: gate kernelReleaseConformant through a manifest. n/a when unreadable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"amdgpuDriverVersion": {
+		Name: "amdgpuDriverVersion", Unit: UnitNone,
+		Description:  "the amdgpu kernel driver's module version (/sys/module/amdgpu/version, which amd-smi and rocminfo read; set by AMD's out-of-tree driver). A label. n/a for the in-tree driver, which has none; omitted when amdgpu is not loaded",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"rocmVersion": {
+		Name: "rocmVersion", Unit: UnitNone,
+		Description:  "the host's ROCm release (<ROCm root>/.info/version from rocm-core), read only from the mount FINGERPRINT_PROBE_ROCM_ROOT names. A label. n/a when unset or unreadable; omitted on a node with no AMD accelerator or amdgpu module",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"kernelReleaseConformant": {
+		Name: "kernelReleaseConformant", Unit: UnitNone,
+		Description:  "1 when kernelRelease is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"amdgpuDriverVersionConformant": {
+		Name: "amdgpuDriverVersionConformant", Unit: UnitNone,
+		Description:  "1 when amdgpuDriverVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"rocmVersionConformant": {
+		Name: "rocmVersionConformant", Unit: UnitNone,
+		Description:  "1 when rocmVersion is in the manifest's allowed set, 0 when not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"gpuInforomMixed": {
 		Name: "gpuInforomMixed", Unit: UnitNone,
@@ -5549,6 +5652,56 @@ var registry = map[string]Metric{
 		Description:  "UpdateService/FirmwareInventory as id=version pairs, sorted, the union of a read at each end of the window — a LABEL for drift comparison across nodes, never a gate",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
+	},
+	// Component firmware out of band (#955): labels a manifest component
+	// gates through <metric>Conformant. Distinct versions, sorted.
+	"psuFirmwareVersions": {
+		Name: "psuFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"powerShelfFirmwareVersions": {
+		Name: "powerShelfFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct PowerDistribution.FirmwareVersion values of PowerEquipment/PowerShelves members, sorted. A label. n/a when any shelf reports none, or the service has no shelf",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpldFirmwareVersions": {
+		Name: "cpldFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct FirmwareInventory versions of entries whose Id or Name names a CPLD (Redfish has no CPLD resource; this is the name the inventory gives), sorted. A label. n/a when FirmwareInventory lists none or one has no Version",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"nvswitchFirmwareVersions": {
+		Name: "nvswitchFirmwareVersions", Unit: UnitNone,
+		Description:  "distinct FirmwareInventory versions of NVSwitch firmware (an entry whose RelatedItem is a Switch, or whose Id or Name names an NVSwitch; InfoROM entries excluded), sorted. A label. n/a when FirmwareInventory lists none or one has no Version",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"psuFirmwareVersionsConformant": {
+		Name: "psuFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every psuFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfFirmwareVersionsConformant": {
+		Name: "powerShelfFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every powerShelfFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"cpldFirmwareVersionsConformant": {
+		Name: "cpldFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every cpldFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"nvswitchFirmwareVersionsConformant": {
+		Name: "nvswitchFirmwareVersionsConformant", Unit: UnitNone,
+		Description:  "1 when every nvswitchFirmwareVersions element is in the manifest's allowed set, 0 when any is not; derived by pkg/verdict.ApplyManifest. Gate Equal 1",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"redfishFirmwareComponents": {
 		Name: "redfishFirmwareComponents", Unit: UnitNone,

@@ -25,6 +25,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <map>
 
 namespace {
 
@@ -49,6 +51,32 @@ void expectScan(const char *name, const std::string &text, int wantCount, double
   char detail[256];
   std::snprintf(detail, sizeof(detail), "count=%d min=%.2f max=%.2f", s.count, s.min, s.max);
   expect(name, ok, detail);
+}
+
+// testcaseSections reads a capture under testdata/ (the harness runs this
+// program from the runner's directory) and splits it at its
+// "---- <testcase> ----" markers: one nvbandwidth invocation per section, which
+// is what the runner hands scanBandwidth. Text before the first marker is a
+// note about the file, not tool output, and is dropped.
+std::map<std::string, std::string> testcaseSections(const char *path) {
+  std::map<std::string, std::string> out;
+  std::ifstream in(path);
+  if (!in) {
+    expect(path, false, "cannot open the fixture");
+    return out;
+  }
+  std::string line, current;
+  bool inSection = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("---- ", 0) == 0 && line.size() > 10 &&
+        line.compare(line.size() - 5, 5, " ----") == 0) {
+      current = line.substr(5, line.size() - 10);
+      inSection = true;
+      continue;
+    }
+    if (inSection) out[current] += line + "\n";
+  }
+  return out;
 }
 
 }  // namespace
@@ -106,6 +134,58 @@ int main() {
              "\n"
              "SUM device_to_device_memcpy_read_ce 646.10\n",
              12, 53.55, 54.15);
+
+  // The whole capture, read from the file rather than pasted: both testcases,
+  // each the worst off-diagonal cell, and read and write DIFFERENT (#279: if
+  // the two always agreed exactly, one testcase would not be running and the
+  // other's figure would be reported twice).
+  {
+    auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix.txt");
+    expect("captured matrix: two testcases", sections.size() == 2, std::to_string(sections.size()));
+    expectScan("captured matrix: read", sections["device_to_device_memcpy_read_ce"], 12, 53.55, 54.15);
+    expectScan("captured matrix: write", sections["device_to_device_memcpy_write_ce"], 12, 53.43, 54.08);
+    const Sample r = scanBandwidth(sections["device_to_device_memcpy_read_ce"]);
+    const Sample w = scanBandwidth(sections["device_to_device_memcpy_write_ce"]);
+    expect("captured matrix: read and write differ", r.min != w.min && r.max != w.max, "");
+  }
+
+  // Asymmetric degradation (#279): one card's link narrower than the rest. The
+  // fixture is the capture above with every cell involving GPU 3 halved, as a
+  // Gen5 x8 link would cap it; it is synthetic and says so. The minimum must
+  // move to that card's worst cell and the maximum must not move, in both
+  // testcases. The minimum is also well under the matrix mean (40.37 read):
+  // reporting a mean would have hidden a half-speed link.
+  {
+    auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt");
+    expect("one narrow link: two testcases", sections.size() == 2, std::to_string(sections.size()));
+    expectScan("one narrow link: read min moves, max does not",
+               sections["device_to_device_memcpy_read_ce"], 12, 26.78, 54.15);
+    expectScan("one narrow link: write min moves, max does not",
+               sections["device_to_device_memcpy_write_ce"], 12, 26.72, 54.08);
+    // Half the healthy minimum is the most a half-width link can carry; a
+    // reported minimum above it means the degraded cells were dropped.
+    const Sample r = scanBandwidth(sections["device_to_device_memcpy_read_ce"]);
+    expect("one narrow link: read min is at most half the healthy min",
+           r.count == 12 && r.min <= 53.55 / 2 + 0.01, std::to_string(r.min));
+  }
+
+  // No peer path (#279): nvbandwidth v0.10.0 waives a peer testcase when no
+  // device pair can reach the other (testcase.cpp,
+  // filterHasAccessiblePeerPairs), prints the waiver as
+  // `NVB_WAIVED << " " << name << ": " << msg` with NVB_WAIVED = "Waived"
+  // (output.cpp), and exits 0. The runner detects it by a case-insensitive
+  // substring match and must find no figure in it, or a no-peer node would
+  // report a bandwidth instead of n/a. Built from the source, not captured.
+  {
+    const std::string waived =
+        "nvbandwidth Version: v0.10.0\n"
+        "Built from Git version: v0.10.0\n"
+        "\n"
+        "Waived device_to_device_memcpy_read_ce: no accessible peer GPU pairs "
+        "(P2P not supported between any devices)\n";
+    expect("no peer path: v0.10.0 waiver line is detected", containsCI(waived, "waived"), "");
+    expectScan("no peer path: waiver carries no figure", waived, 0, 0, 0);
+  }
 
   expectScan("N/A cells skipped",
              "memcpy local GPU(row) bandwidth (GB/s)\n"

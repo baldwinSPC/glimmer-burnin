@@ -781,7 +781,7 @@ CycleProgress is one node's position in a PowerCycle or Reboot loop. It is persi
 | `stage` | [CycleStage](#v1alpha1cyclestage) | yes | Stage is the step in flight. |
 | `cycle` | `int32` | yes | Cycle is the 1-based cycle in flight (0 during the baseline). |
 | `cyclesCompleted` | `int32` | yes | CyclesCompleted counts cycles whose node returned and was re-probed. |
-| `cycleFailures` | `int32` | yes | CycleFailures counts completed cycles after which inventory was missing. |
+| `cycleFailures` | `int32` | yes | CycleFailures counts completed cycles after which inventory was missing or had regressed (a narrower link, new AER errors, a port down or slower, a manifest component that no longer conforms). |
 | `bootID` | `string` |  | BootID is the node's boot ID when the current cycle's action was taken; the cycle has happened only once the node reports a different one. |
 | `actionAt` | `metav1.Time` |  | ActionAt is when the current cycle's action pod was seen running. |
 | `readyMaxSeconds` | `int32` |  | ReadyMaxSeconds is the longest any cycle took to return Ready. |

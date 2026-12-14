@@ -480,6 +480,71 @@ func TestMissingInventory(t *testing.T) {
 	}
 }
 
+// #955: a cycle that came back with everything present but WORSE fails too.
+func TestRegressionsAfterACycle(t *testing.T) {
+	base := map[string]string{
+		"acceleratorCount": "8", "dimmCount": "32", "pcieLinksDegraded": "0", "pcieUpstreamLinksDegraded": "0",
+		"pcieDevicesAerFatal": "0", "pcieDevicesAerNonfatal": "0", "fabricLinkPortsNotActive": "0",
+		"fabricLinkRateMinGbps": "400", "fabricLinkWidthMin": "4", "ethPortsDown": "1", "ethPortSpeedMinGbps": "100",
+		"manifestNonConformant": "0", "biosVersionConformant": "1", "kernelReleaseConformant": "1",
+	}
+	same := func(over map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range over {
+			m[k] = v
+		}
+		return m
+	}
+	for name, tc := range map[string]struct {
+		after map[string]string
+		want  string
+	}{
+		"unchanged":               {same(nil), ""},
+		"a narrower link":         {same(map[string]string{"pcieLinksDegraded": "1", "pcieLinkDetail": "0000:3b:00.0 gpu x8/x16"}), "pcieLinksDegraded 0 -> 1 (0000:3b:00.0 gpu x8/x16)"},
+		"a narrower bridge":       {same(map[string]string{"pcieUpstreamLinksDegraded": "2"}), "pcieUpstreamLinksDegraded 0 -> 2"},
+		"a DIMM dropped":          {same(map[string]string{"dimmCount": "31"}), "dimmCount 32 -> 31"},
+		"an IB port down":         {same(map[string]string{"fabricLinkPortsNotActive": "1"}), "fabricLinkPortsNotActive 0 -> 1"},
+		"an IB port slower":       {same(map[string]string{"fabricLinkRateMinGbps": "200"}), "fabricLinkRateMinGbps 400 -> 200"},
+		"an IB port narrower":     {same(map[string]string{"fabricLinkWidthMin": "2"}), "fabricLinkWidthMin 4 -> 2"},
+		"new fatal AER":           {same(map[string]string{"pcieDevicesAerFatal": "1"}), "pcieDevicesAerFatal 0 -> 1"},
+		"new non-fatal AER":       {same(map[string]string{"pcieDevicesAerNonfatal": "3"}), "pcieDevicesAerNonfatal 0 -> 3"},
+		"an Ethernet port down":   {same(map[string]string{"ethPortsDown": "2"}), "ethPortsDown 1 -> 2"},
+		"off the manifest":        {same(map[string]string{"manifestNonConformant": "1", "manifestDetail": "biosVersion: 2.4 not in [2.3]", "biosVersionConformant": "0"}), "manifestNonConformant 0 -> 1 (biosVersion: 2.4 not in [2.3])"},
+		"a component unreadable":  {same(map[string]string{"kernelReleaseConformant": "n/a"}), `kernelReleaseConformant was 1 and is now "n/a"`},
+		"a link reading now n/a":  {same(map[string]string{"pcieLinksDegraded": "n/a"}), `pcieLinksDegraded was 0 and is now "n/a"`},
+		"a link reading gone":     {func() map[string]string { m := same(nil); delete(m, "fabricLinkRateMinGbps"); return m }(), `fabricLinkRateMinGbps was 400 and is now ""`},
+		"better is not a failure": {same(map[string]string{"ethPortsDown": "0", "fabricLinkRateMinGbps": "800", "dimmCount": "33"}), ""},
+	} {
+		got := strings.Join(missingInventory(base, tc.after), "; ")
+		if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: findings %q, want %q", name, got, tc.want)
+		}
+	}
+	// A baseline that could not read a figure has nothing to lose, and a
+	// manifest that was already off before the cycle is not a new failure.
+	if got := missingInventory(map[string]string{"dimmCount": "n/a", "manifestNonConformant": "1", "biosVersionConformant": "0"},
+		map[string]string{"dimmCount": "n/a", "manifestNonConformant": "1", "biosVersionConformant": "0"}); len(got) != 0 {
+		t.Errorf("unreadable or already non-conformant baseline reported %v", got)
+	}
+	// inventoryOf keeps the comparison's readings, evidence and every
+	// component's conformance, and nothing else.
+	inv := inventoryOf(map[string]string{"pcieLinksDegraded": "0", "pcieLinkDetail": "x", "gpuVbiosVersionsConformant": "1",
+		"manifestNonConformant": "0", "gpuVbiosVersions": "96.00.89.00.01", "kernelRelease": "6.8.0"})
+	for _, k := range []string{"pcieLinksDegraded", "pcieLinkDetail", "gpuVbiosVersionsConformant", "manifestNonConformant"} {
+		if _, ok := inv[k]; !ok {
+			t.Errorf("inventoryOf dropped %s", k)
+		}
+	}
+	for _, k := range []string{"gpuVbiosVersions", "kernelRelease"} {
+		if _, ok := inv[k]; ok {
+			t.Errorf("inventoryOf kept %s, a label the manifest, not the cycle, judges", k)
+		}
+	}
+}
+
 func TestParseAllowedCycleMethods(t *testing.T) {
 	m, err := ParseAllowedCycleMethods(" reboot, link-flap ")
 	if err != nil || !m[burninv1alpha1.CycleMethodReboot] || !m[burninv1alpha1.CycleMethodLinkFlap] || m[burninv1alpha1.CycleMethodPowerCycle] {

@@ -52,6 +52,38 @@ func MemoryStressGates() []contract.Threshold {
 	}
 }
 
+// PCIeLinkGates is fingerprint-probe's baseline-free gate set for degraded PCIe
+// links, per device class, each Equal 0 and Required:
+//
+//   - GPU and accelerator: pcieGpuLinksDegraded, which judges WIDTH only, and
+//     pcieGpuLinksUnknown. A GPU lowers its link speed at idle, and the probe
+//     reads the link once, at idle, so speed is reported
+//     (pcieGpuLinkSpeedBelowExpected) and gated under load by pcie-link-soak's
+//     pcieLinkDowngrades instead.
+//   - NIC and NVMe: pcie<Class>LinksDegraded, width and speed, and
+//     pcie<Class>LinksUnknown. ASPM's L0s and L1 keep the trained speed, and
+//     neither class is documented to retrain slower at idle.
+//   - Other: NOT gated. Platform-internal functions report odd or unreadable
+//     link figures on healthy hosts; both counts are reported, and gating them
+//     is an opt-in documented in config/samples/fingerprint-probe.yaml.
+//
+// Expected is the lower of the device's own maximum and its slot's, both read
+// from the hardware, so no baseline is involved. Required is the decision, not
+// a default left alone: the runner never declares these counts n/a, an
+// unreadable link is counted unknown so the gate FAILS on it, and a PCI tree it
+// could not list omits them, which fails too.
+func PCIeLinkGates() []contract.Threshold {
+	var out []contract.Threshold
+	for _, m := range []string{
+		"pcieGpuLinksDegraded", "pcieGpuLinksUnknown",
+		"pcieNicLinksDegraded", "pcieNicLinksUnknown",
+		"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown",
+	} {
+		out = append(out, contract.Threshold{Metric: m, Comparison: contract.EQ, Value: "0"})
+	}
+	return out
+}
+
 // spreadGateKinds says which built-in kinds print which spread. It is the set
 // of runners that actually emit the metric — a gate on a metric no runner of the
 // kind prints fails closed on every node, so this is an allow-list and not a
@@ -85,17 +117,23 @@ var spreadGateKinds = map[contract.TestKind][]string{
 //     PeerSpreadCeilingPct. These are RequiredIfMeasurable, because a spread is
 //     n/a — a positive claim — on a single-device node, under MIG and on a
 //     heterogeneous board; Required would fail every healthy single-GPU node.
+//
 //   - Fault counters: xidEvents Equal 0 for host-health, whose runner exists to
 //     read it. The default applicability is kept, so a node whose kernel log
 //     could not be read FAILS rather than being certified by an absent zero.
+//
 //   - Host memory (memory-stress): MemoryStressGates, the same gates
 //     config/samples/node-acceptance.yaml's host-memory-stress carries,
 //     including its fail-closed DIMM ECC gate.
+//
 //   - Device-reported limits (host-health): temperature margin to the device's
 //     own slowdown threshold, PCIe link width equal to the device maximum, and
 //     enforced power limit at least the device default. All RequiredIfMeasurable.
 //     Link GENERATION is emitted (pcieLinkGenDeficit) but not gated: an idle link
 //     retrains to a lower generation, so a gate would fail healthy nodes.
+//
+//   - Degraded PCIe links (fingerprint-probe): PCIeLinkGates, per class and
+//     fail closed.
 //
 // Unknown and custom kinds get nil: this project cannot say what somebody
 // else's runner emits, and a gate on a metric it never prints fails every node.
@@ -120,6 +158,9 @@ func BaselineFreeGates(kind contract.TestKind) []contract.Threshold {
 	}
 	if kind == contract.KindMemoryStress {
 		out = append(out, MemoryStressGates()...)
+	}
+	if kind == contract.KindFingerprintProbe {
+		out = append(out, PCIeLinkGates()...)
 	}
 	if kind == contract.KindHostHealth {
 		out = append(out,

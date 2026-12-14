@@ -171,16 +171,59 @@ the hex is what lets someone look the part up.
 
 Read from `/sys/bus/pci/devices`, `/sys/class/net` and `/sys/class/infiniband`
 (`links.go`). The runner holds no expectation of what a platform's links should
-be; unreadable reads `n/a`, never 0.
+be; unreadable reads `n/a`, never 0, except the per-class PCIe link counts,
+which count an unreadable link as unknown (below).
 
-- **PCIe.** For display/3D, network and NVMe devices, `current_link_width`
-  against `max_link_width` of the same device. `pcieGpuLinksDegraded`,
-  `pcieNicLinksDegraded`, `pcieNvmeLinksDegraded` and their sum
-  `pcieLinksDegraded` count links trained narrower than advertised (gate
-  `Equal 0`); `pcieLinkDetail` names them. Speed below maximum is reported
-  separately as `pcie<Class>LinkSpeedBelowMax` and is Evidence: an idle link
-  retrains to a lower generation, so it is not a sound gate. A device that
-  exposes no link files makes a zero count `n/a`.
+- **PCIe, per class, fail closed.** Four classes: `Gpu` (display `0x03xx`
+  and processing accelerators `0x12xx`), `Nic` (`0x02xx`), `Nvme`
+  (`0x010802`) and `Other` (everything else except bridges and ports,
+  `0x06xx`). For each device, the current width and speed are compared with
+  the EXPECTED width and speed: the lower of the device's own maximum
+  (`max_link_width`, `max_link_speed`) and the maximum of the port it hangs off
+  (the slot). A Gen5 x16 card in a Gen4 x8 slot at Gen4 x8 is not degraded; at
+  x4 it is.
+  - `pcie<Class>LinksDegraded` counts links below the expected width or speed,
+    except for `Gpu`, which judges WIDTH only (below).
+  - `pcie<Class>LinksUnknown` counts links that could not be judged: any of
+    the four device figures or the slot's two maxima missing, unreadable, `0`
+    lanes or an unknown speed (for `Gpu`, the width figures only). These are
+    never folded into an `n/a`; the sample gates both counts `Equal 0`,
+    `Required`, for `Gpu`, `Nic` and `Nvme`, so an unreadable link fails the
+    node.
+  - `pcieLinksDegraded` and `pcieLinksUnknown` are the sums over the classes.
+  - `pcieLinkDetail` names each degraded device as
+    `<BDF> <class> x<cur>/x<expected> <cur>/<expected> GT/s`, and
+    `pcieLinkUnknownDetail` each unknown one with what could not be read; the
+    labels hold the first six, and the runner's log names every one.
+  - Not counted, because the kernel establishes there is no link of the
+    device's own to judge: a virtual function (`physfn`), a display or
+    other-class function the kernel shows no link files for (conventional PCI,
+    like a BMC's VGA), and an integrated endpoint on a root bus whose
+    capability reads zero. A 3D controller, accelerator, NIC or NVMe device with
+    no link files is unknown.
+  - Both counts are `0` on a node with no device of a class, and are omitted
+    when `/sys/bus/pci/devices` cannot be listed.
+  - **GPU speed is not judged here.** GPUs lower their link speed when idle
+    (the `nvidia-smi` documentation says the current PCIe generation and width
+    "may be reduced when the GPU is not in use"; the PCIe Base Specification
+    lets any component change speed autonomously, which Link Control 2's
+    Hardware Autonomous Speed Disable bit exists to turn off). This probe reads
+    the link once, at idle, so `pcieGpuLinksDegraded` is width only, and the
+    idle speed is reported as `pcieGpuLinkSpeedBelowExpected` and
+    `pcieGpuLinkSpeedDetail` (`<BDF> gpu <cur>/<expected> GT/s`). GPU link
+    speed is gated under load by `pcie-link-soak` (`pcieLinkDowngrades`); the
+    two samples are meant to run together.
+  - **NIC and NVMe are judged on width and speed.** ASPM's low-power states
+    (L0s, L1; PCIe Base Specification, Active State Power Management) save
+    power without changing the trained speed, and no NIC or NVMe
+    documentation found describes retraining slower at idle the way GPUs do.
+    The specification still permits it, so a part that does would read
+    degraded here; override that class's gate for the platform and say why.
+  - **Other is reported, not gated** by default: chipset and SoC functions
+    report odd or unreadable link figures on healthy hosts. The sample shows
+    the opt-in gates.
+  - `pcie<Class>LinkSpeedBelowMax` is speed below the device's own maximum,
+    ignoring the slot. It is evidence only.
 - **Upstream port.** The bridge a device hangs off is found from its sysfs
   path. `pcieUpstreamLinksDegraded` counts devices whose bridge link is
   narrower than the bridge's maximum or than the device's own width.
@@ -296,6 +339,9 @@ Read in-band (`firmware.go`), with no expectation in the runner:
 | `gpuSerialDigests`, `gpuBoardPartNumbers`, `driverVersion`, `cudaVersion` | `nvidia-smi -q -x` (NVIDIA), sysfs `serial_number` (AMD) |
 | `nicFirmwareVersions`, `nicFirmwareMixed` | per NIC PCI function: `/sys/class/infiniband/*/fw_ver` (InfiniBand, RoCE), else the `ETHTOOL_GDRVINFO` ioctl (`ethtool -i`) |
 | `nvmeFirmwareRevisions`, `nvmeFirmwareMixed` | `/sys/class/nvme/*/firmware_rev`, as `nvme0=REV,...` (the same name and format disk-io emits) |
+| `kernelRelease` | `/proc/sys/kernel/osrelease` (what `uname -r` prints); `n/a` when unreadable |
+| `amdgpuDriverVersion` | `/sys/module/amdgpu/version`, the file `amd-smi version` and `rocminfo` read. AMD's out-of-tree (DKMS) Instinct driver sets it; the in-tree driver has none, so `n/a` (amd-smi prints `N/A`). Omitted when amdgpu is not loaded |
+| `rocmVersion` | `<root>/.info/version` from the `rocm-core` package, where `<root>` is `FINGERPRINT_PROBE_ROCM_ROOT`: mount the host's `/opt/rocm` read-only through `spec.runner.hostPaths` and point the variable at it. Unset or unreadable is `n/a` (the image's own `/opt/rocm` would describe the image, not the node). Emitted only with an AMD accelerator or the amdgpu module |
 
 Version lists are the distinct versions, sorted and comma-joined. A version
 that could not be read is `n/a`; if any device of a class is unreadable, that
@@ -314,6 +360,12 @@ What each source needs from the test:
   Without it, a node with any Ethernet NIC that is not also an RDMA device
   reads `nicFirmwareVersions=n/a`.
 
+NVSwitch, CPLD, PSU and power-shelf firmware are not readable in-band: NVIDIA
+publishes NVSwitch firmware only in the baseboard's Redfish firmware inventory
+(`HGX_FW_NVSwitch_<n>`). `redfish-oob` reports them as
+`nvswitchFirmwareVersions`, `cpldFirmwareVersions`, `psuFirmwareVersions` and
+`powerShelfFirmwareVersions`, which a manifest gates the same way.
+
 **Versions are labels and are never gated directly.** The expected versions
 are a manifest: JSON in a ConfigMap named by the profile's
 `spec.manifestRef` (in a cluster, or as a ConfigMap document in a `burnin run`
@@ -323,9 +375,17 @@ suite), or a file passed to `burnin run --manifest`:
 {"components": [
   {"metric": "biosVersion",           "allowed": ["2.3.4", "2.3.5"]},
   {"metric": "gpuVbiosVersions",      "allowed": ["96.00.89.00.01"]},
-  {"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q"]}
+  {"metric": "nvmeFirmwareRevisions", "allowed": ["GDC7102Q"]},
+  {"metric": "kernelRelease",         "allowed": ["6.8.0-60-generic"]}
 ]}
 ```
+
+`manifestNonConformant` is withheld when any component is not reported by the
+result being judged, so one manifest that mixes in-band components (this
+runner) with out-of-band ones (`redfish-oob`'s `psuFirmwareVersions` and the
+like) never yields a node-wide count on either test. Gate the per-component
+`<metric>Conformant` figures on the test that reports them, or keep one
+manifest per runner.
 
 Both dispatchers compare every result with it at verdict time
 (`pkg/verdict.ApplyManifest`), deriving `biosVersionConformant` and so on (1/0;
@@ -374,6 +434,7 @@ firmware changed since its previous run.
 | `FINGERPRINT_PROBE_PHY_WINDOW_SECONDS` | `0` | seconds between the two error-counter reads; 0 means the Delta metrics are `n/a`; capped at 600 |
 | `FINGERPRINT_PROBE_EXPECTED_LLDP` | unset | `<interface>=<chassis>\|<port>` list the cabling is compared with; unset means no listening and no cabling metrics |
 | `FINGERPRINT_PROBE_LLDP_TIMEOUT_SECONDS` | `35` | how long to wait for a frame per interface; capped at 120 |
+| `FINGERPRINT_PROBE_ROCM_ROOT` | unset | where the host's `/opt/rocm` is mounted (read-only, through `spec.runner.hostPaths`); unset means `rocmVersion=n/a` on an AMD node |
 | `FINGERPRINT_PROBE_PORT_EXCLUDE` | unset | comma-separated globs on interface and InfiniBand device names (`eno*,mlx5_bond*`) left out of every port metric, so management NICs are not fabric ports |
 
 Host access is through `spec.runner.hostPaths` and nothing else, read-only. The

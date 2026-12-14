@@ -87,13 +87,28 @@ func TestMI300XKnownAnswers(t *testing.T) {
 	if p := got[MetricHostToDevice]; p.Bound != 32 {
 		t.Errorf("hostToDeviceBandwidthGBs: got %+v, want bound 32", p)
 	}
-	// The ROCm runner emits no peer figure on two or more devices (#402).
+	// memory-bw-rocm reports the worst peer cell (#667). A UBB is a full mesh
+	// with one 128 GB/s (bidirectional) link per pair, so the worst pair's
+	// peak is 64 GB/s per direction and the floor half that: the same 32 GB/s
+	// the runner's own per-link floor (peer_matrix.h) applies to every cell.
 	for _, m := range []string{MetricPeerRead, MetricPeerWrite} {
-		if _, ok := got[m]; ok {
-			t.Errorf("%s predicted on AMD, whose runner does not report it on a multi-GPU node", m)
+		p, ok := got[m]
+		if !ok {
+			t.Errorf("%s not predicted on MI300X", m)
+			continue
 		}
-		if _, ok := skipped(r, m); !ok {
-			t.Errorf("%s: not listed as skipped", m)
+		if p.Peak != 64 || p.Bound != 32 || p.Applicability != contract.RequiredIfMeasurable {
+			t.Errorf("%s: got %+v, want peak 64 bound 32 RequiredIfMeasurable", m, p)
+		}
+	}
+}
+
+func TestMI355XPeerFloorMatchesTheRunner(t *testing.T) {
+	got := byMetric(For(mustLookup(t, hwcatalog.VendorAMD, 0x75a3), nil))
+	// 7 x 144 GB/s links (MI355X brochure): 72 per direction, floor 36.
+	for _, m := range []string{MetricPeerRead, MetricPeerWrite} {
+		if p := got[m]; p.Peak != 72 || p.Bound != 36 {
+			t.Errorf("%s: got %+v, want peak 72 bound 36", m, p)
 		}
 	}
 }
@@ -197,12 +212,14 @@ func TestEveryPredictionObeysTheRules(t *testing.T) {
 // RunnerEmits is a claim about two C++ sources; hold it to them. Every metric
 // listed for a vendor must appear as its runner's key in that runner's source.
 func TestRunnerEmitsMatchesTheRunnerSources(t *testing.T) {
+	// A key is emitted either as a values-map key ("key") or straight from a
+	// printf format ("key=...", as memory-bw-rocm prints its peer summary).
 	keys := map[string]string{
-		MetricMemoryBandwidth: `"memory_bandwidth_gbs"`,
-		MetricHostToDevice:    `"h2d_bandwidth_gbs"`,
-		MetricDeviceToHost:    `"d2h_bandwidth_gbs"`,
-		MetricPeerRead:        `"peer_read_bandwidth_gbs"`,
-		MetricPeerWrite:       `"peer_write_bandwidth_gbs"`,
+		MetricMemoryBandwidth: "memory_bandwidth_gbs",
+		MetricHostToDevice:    "h2d_bandwidth_gbs",
+		MetricDeviceToHost:    "d2h_bandwidth_gbs",
+		MetricPeerRead:        "peer_read_bandwidth_gbs",
+		MetricPeerWrite:       "peer_write_bandwidth_gbs",
 	}
 	srcs := map[uint16]string{
 		hwcatalog.VendorNVIDIA: "memory-bw/memory_bw.cc",
@@ -215,7 +232,7 @@ func TestRunnerEmitsMatchesTheRunnerSources(t *testing.T) {
 		}
 		src := string(raw)
 		for _, m := range RunnerEmits[vendor] {
-			if !strings.Contains(src, keys[m]) {
+			if !strings.Contains(src, `"`+keys[m]+`"`) && !strings.Contains(src, `"`+keys[m]+`=`) {
 				t.Errorf("%s: RunnerEmits lists %s but the source has no %s", rel, m, keys[m])
 			}
 		}

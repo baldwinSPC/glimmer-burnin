@@ -19,6 +19,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hwcatalog"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
@@ -269,10 +270,29 @@ var profilePlans = map[string][]testPlan{
 	},
 }
 
+// pcieLinkPlan is the degraded-PCIe-link check every generated profile
+// carries: fingerprint-probe, gated per device class by verdict.PCIeLinkGates.
+var pcieLinkPlan = testPlan{"pcie-links", contract.KindFingerprintProbe, 0, false}
+
+// pcieLinkProbeAvailable reports whether fingerprint-probe has a default image.
+// Until it does, a generated test of that kind would stop the run at plan time
+// asking for spec.runner.image, so the plan is left out; the day a verified
+// tag joins runnerimages' defaults, every generated profile carries the PCIe
+// link gates with no further change here (hack/refdocs holds the goldens to
+// that). A variable so a test can generate as if the image were published.
+var pcieLinkProbeAvailable = func() bool {
+	_, ok := runnerimages.Default(contract.KindFingerprintProbe)
+	return ok
+}
+
 func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSrc string, res corev1.ResourceName, opts genOptions) *burninv1alpha1.BurnInProfile {
 	var tests []burninv1alpha1.ProfileTest
 	droppedECC := false
-	for _, tp := range profilePlans[pk] {
+	plans := profilePlans[pk]
+	if pcieLinkProbeAvailable() {
+		plans = append(slices.Clone(plans), pcieLinkPlan)
+	}
+	for _, tp := range plans {
 		th := verdict.BaselineFreeGates(tp.kind)
 		if opts.noHostECC && tp.kind == contract.KindMemoryStress {
 			th = slices.DeleteFunc(th, func(t contract.Threshold) bool { return t.Metric == verdict.HostECCMetric })
@@ -287,12 +307,15 @@ func buildProfile(platformName, pk string, e hwcatalog.Entry, count int, countSr
 			DurationSeconds: tp.duration,
 			Thresholds:      th,
 		}
-		if tp.kind != contract.KindHostHealth && tp.kind != contract.KindMemoryStress {
+		if tp.kind != contract.KindHostHealth && tp.kind != contract.KindMemoryStress && tp.kind != contract.KindFingerprintProbe {
 			q := resource.MustParse(fmt.Sprint(count))
 			spec.Resources = corev1.ResourceRequirements{Limits: corev1.ResourceList{res: q}}
 		}
 		if tp.kind == contract.KindHostHealth {
 			spec.Runner = kernelLogGrant()
+		}
+		if tp.kind == contract.KindFingerprintProbe {
+			spec.Runner = hostSysfsGrant()
 		}
 		tests = append(tests, burninv1alpha1.ProfileTest{Inline: &spec})
 	}
@@ -326,6 +349,18 @@ func kernelLogGrant() *burninv1alpha1.RunnerSpec {
 		RunAsUser:  &root,
 		HostPaths: []burninv1alpha1.HostPathMount{
 			{Path: "/dev/kmsg", MountPath: "/dev/kmsg", Type: &charDev},
+		},
+	}
+}
+
+// hostSysfsGrant is the read-only /sys mount config/samples/fingerprint-probe.yaml
+// carries. Without it the probe reads no PCI tree and ends in an Error.
+func hostSysfsGrant() *burninv1alpha1.RunnerSpec {
+	dir := corev1.HostPathDirectory
+	readOnly := true
+	return &burninv1alpha1.RunnerSpec{
+		HostPaths: []burninv1alpha1.HostPathMount{
+			{Path: "/sys", MountPath: "/host/sys", ReadOnly: &readOnly, Type: &dir},
 		},
 	}
 }

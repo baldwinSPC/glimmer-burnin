@@ -37,6 +37,10 @@ spec:
       - vendor: amd
         image: ghcr.io/baldwinspc/glimmer-burnin-pcie-link-soak-rocm:REPLACE-ME
   thresholds:
+    # GPU link SPEED is judged here, under load. fingerprint-probe reads the
+    # link at idle, when a GPU lowers its speed to save power, so it gates GPU
+    # link width only (config/samples/fingerprint-probe.yaml) and leaves speed
+    # to this gate.
     - metric: pcieLinkDowngrades
       comparison: Equal
       value: "0"
