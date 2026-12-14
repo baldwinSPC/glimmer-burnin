@@ -137,6 +137,16 @@ over the matrix hides the single bad lane the measurement exists to find. The
 makes ONE degraded link visible as a spread rather than as a slightly lower
 average.
 
+What has been checked, and how (#279):
+
+| Case | Evidence |
+|---|---|
+| Matrix measured, read and write differ | Captured on 4 × RTX PRO 6000 Blackwell Server behind one PCIe switch: `testdata/rtx-pro-6000-peer-matrix.txt` (read 53.55–54.15, write 53.43–54.08 GB/s); `scan_test.cc` reads the file |
+| Minimum is the worst off-diagonal cell | Same capture and test: 0 → 3 read, 3 ← 1 write; the `N/A` diagonal is skipped |
+| One link narrower (asymmetric degradation) | **Synthetic** fixture `testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt`: the capture with every GPU 3 cell halved, as a Gen5 x8 link caps it. The minimum moves to 26.78 / 26.72 GB/s and the maximum stays at 54.15 / 54.08. No link could be forced narrower on the node itself |
+| No peer path | nvbandwidth v0.10.0's waiver line, built from its source (`Waived <testcase>: no accessible peer GPU pairs …`), is detected and carries no figure. Not yet seen on hardware |
+| Single-GPU `n/a` | Unit-tested in `runners/memorybw_metricnames_test.go`; the GB10 capture below predates the peer cases |
+
 **On a single-GPU node these are `n/a` — not absent, and not a skip of the whole
 test.** There is no peer, so the runner declares the figures unmeasurable.
 Omitting the keys would make a gate on them fail closed and condemn every
@@ -369,8 +379,12 @@ above, that changes nothing for these three copy-engine testcases.
 [`pkg/runnerimages/images.go`](../../pkg/runnerimages/images.go). These items
 were open before that and remain unverified:
 
-1. **A multi-GPU node**, where the min and max metrics should diverge and the
-   matrix scan has more than one cell to read per testcase.
+1. ~~**A multi-GPU node**, where the min and max metrics should diverge and the
+   matrix scan has more than one cell to read per testcase.~~ Done on 4 × RTX
+   PRO 6000 (see [the peer matrix](#the-peer-matrix)). Still open from #279: a
+   single-GPU run of the current image showing `peer_read_bandwidth_gbs=n/a`
+   beside the three device-local figures, and a multi-GPU node with no peer
+   path showing the waiver turn into `n/a`.
 2. **A node with no accelerator exits 2, not 1.** The skip path is the one that
    matters most and is the one a single healthy Spark cannot exercise.
 3. ~~**`scan_test.cc` is still not run by CI**~~ — closed:
