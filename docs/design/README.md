@@ -55,7 +55,9 @@ The scope decides what a verdict is *about*. A Node verdict is about a node. A
 **Pair** verdict (server pod on one node, client on another) is about the *link*,
 and a **Group** verdict (one rank per node) is about the *collective*; both
 produce one result naming every node involved, because a link cannot be blamed
-on one end. A Pair costs two concurrency slots and a Group one per rank.
+on one end. A **Rack** test runs each tray (node) as an ordinary Node
+execution and adds one verdict per rack (`status.rackVerdicts`), passed only when
+every targeted tray passed. A Pair costs two concurrency slots and a Group one per rank.
 
 ## The rest of the design
 

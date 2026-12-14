@@ -106,12 +106,12 @@ scarce resource, which is time on silicon.
 | `clockprobe` | Sustained clock under load | Node | shipped | shipped (gfx1151) | — | shipped |
 | `power-swing` | Load transients, VRM/PSU behaviour | Node, Group | in tree | in tree | — | in tree, not hardware-verified · [#166] |
 | `memory-bw` | Host↔device and device-local bandwidth | Node | shipped | shipped (gfx1151) | — | shipped · [#170] |
-| *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | later | — | in `memory-bw` · verify [#279] |
+| *(p2p cases)* | All-pairs peer bandwidth | Node | in tree | in tree | — | in `memory-bw` · verify [#279] |
 | `p2p-link-soak` | NVLink/XGMI peer links held for the soak, judged per directed link | Node | in tree | in tree | — | in tree, not hardware-verified · [#941] |
 | `vram-pattern` | Device memory patterns over the VRAM the soak never touches | Node | in tree | in tree | — | in tree, not hardware-verified · [#649] |
 | `pcie-link-soak` | Sustained host↔device copies with link speed/width and AER watch | Node | in tree | in tree | — | in tree, not hardware-verified · [#942] |
 | `memory-stress` | Host DIMM stress | Node | shipped | shipped | shipped | shipped (vendor-free) |
-| `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | planned | — | shipped · [#171] |
+| `host-health` | Xid, ECC, PCIe AER, NIC counters | Node | shipped | in tree | — | shipped · [#171] |
 | `dcgm-diag` | Vendor diagnostic suite | Node | shipped | — | — | shipped (site-supplied DCGM) |
 | `rvs-diag` | AMD vendor diagnostic suite | Node | — | in tree (unverified; RVS bundled) | — | [#169] · [#668] |
 | `xpu-diag` | Intel vendor diagnostic suite | Node | — | — | parked (unverified, unpublished) | [#172] · [#474] · [#695] |
@@ -251,11 +251,11 @@ branch. Adding an accelerator should mean adding a runner, not adding an
 ### R7 — Open-source launch
 
 This repository is already public. The items below are the ones that would
-normally have happened first, which makes a couple of them live rather than
-preparatory — most obviously the absence of any non-public way to report a
-vulnerability in software that runs on production hardware.
+normally have happened first. Most have since landed: private vulnerability
+reporting ([SECURITY.md](../SECURITY.md)), a supported install, signed
+artifacts, a CI licence check and a design document addressed to people.
 
-- [#176] A stranger cannot report a vulnerability — **the live one**
+- [#176] A stranger cannot report a vulnerability
 - [#174] There is still no supported way to install the operator
 - [#175] Nothing this project publishes is signed
 - [#177] The licence policy is enforced by prose, not by CI
@@ -299,7 +299,7 @@ makes a new runner a routine change.
 
 ## On report formats
 
-One of the planned renderers emits the schema NVIDIA's `dcgmi diag -j` uses.
+One of the renderers (`pkg/report/nvvs`) emits the schema NVIDIA's `dcgmi diag -j` uses.
 That deserves a precise statement of what is and is not being claimed.
 
 **What it is:** documents whose structure and key names match the NVVS schema,

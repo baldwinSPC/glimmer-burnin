@@ -1,0 +1,52 @@
+name: Docs site
+
+# Builds the documentation site from main and deploys it to GitHub Pages.
+# The same strict build runs on every PR as ci.yml's `docs` job, so what lands
+# on main has already built once; this workflow only publishes it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Nothing by default: each job asks for exactly what it needs.
+permissions: {}
+
+# One deployment at a time. A newer push supersedes a queued one, but a
+# deployment already running is never cancelled halfway through.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install the pinned build tools (every package hash-checked)
+        run: python -m pip install --require-hashes --no-deps -r docs/requirements.txt
+      - name: Build the site (strict)
+        run: mkdocs build --strict
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # The only job holding a write scope or an OIDC token: deploy-pages needs
+    # both to publish the artifact the build job uploaded.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

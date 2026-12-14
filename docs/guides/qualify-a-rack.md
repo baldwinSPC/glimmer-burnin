@@ -100,8 +100,8 @@ holding one tray, then two. A tray that fails a rung is held
 ## 5. Run the rack at Rack scope
 
 At Rack scope each tray runs as its own Node-scope execution, and the run adds
-one verdict per rack (`status.rackVerdicts`) and one per power feed and fabric
-rail (`status.topologyVerdicts`). A rack passes only when every targeted tray
+one verdict per rack (`status.rackVerdicts`) and one per scale-up domain,
+power feed and fabric rail (`status.topologyVerdicts`). A rack passes only when every targeted tray
 passed, and the dissenting trays are named.
 
 ```yaml

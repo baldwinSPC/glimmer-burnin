@@ -43,8 +43,9 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 ## Summary: the biggest gaps
 
 1. **Nothing here is proven on data-centre hardware.** The link soaks, the
-   SM10x compute-smoke image, hpl-mxp, rvs-diag and every `-rocm` runner are
-   built in CI and unpublished. Tracked per platform in #648, #661, #772 and
+   SM10x compute-smoke image, hpl-mxp, rvs-diag and most `-rocm` runners are
+   built in CI and unpublished. The five published `-rocm` images (`v0.1.0`)
+   were qualified on a Strix Halo APU only ([AMD](vendors/amd.md)). Tracked per platform in #648, #661, #772 and
    #773.
 2. **NVSwitch and the scale-up domain are unobserved.** `p2p-link-soak` holds
    every peer link of a node and reads NVLink or XGMI error counters, but
@@ -226,8 +227,8 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | HGX H100/H200 (sm_90) | Soak family, clockprobe, memory-bw, vram-pattern, dcgm-diag, nccl, fabric runners, link soaks. compute-smoke is a Skip; gemm-sweep is partial. | NVLink switch counters (#660, #679). Captures (#772). |
 | HGX B300 (sm_103) | Soak family through the sm_100 family cubins. compute-smoke through the `compute-smoke-sm10x` image. memory-bw, link soaks. dcgm-diag depends on the site's DCGM. | gemm-sweep is an Error without an SM10x FP4 path (#651). NVLink (#660). Captures (#773). |
 | GB300 NVL72 (sm_103, Grace) | As B300 per tray. Fabric runners. | Scale-up domain and IMEX (#675). Switch trays (#679). Rack power and CDU (#954). Grace CPU sensors (#951). |
-| MI300X/MI325X (gfx942) | Every `-rocm` runner is built; none is published or hardware-verified (#661, #531). | RAS signatures (#665). gpu_metrics (#663). |
-| MI355X (gfx950) | Every `-rocm` runner is built for gfx950; none is published or hardware-verified. | Everything above. |
+| MI300X/MI325X (gfx942) | Every `-rocm` runner is built. The published `memory-bw`, `clockprobe`, `gpu-burn` and `thermal-soak` ROCm images carry gfx942 code; none is hardware-verified on gfx942 (#661, #531). | RAS signatures (#665). gpu_metrics (#663). |
+| MI355X (gfx950) | Every `-rocm` runner is built for gfx950; no published image carries gfx950 code, and none is hardware-verified. | Everything above. |
 | Helios | None specific. | libfabric and Ultra Ethernet runner, UALink reader, neutral metric names (#685). Rack OOB (#954). |
 
 ---

@@ -88,7 +88,8 @@ Every run below uses a profile with no thresholds and `spec.baseline: true`.
    one. Whether the Pensando NICs expose RDMA verbs to it is **unconfirmed**.
 4. A site-supplied diagnostic image (RVS, or a licensed AGFHC) pointed at a
    kind through `spec.runner.image`, as [the vendor page](../vendors/amd.md)
-   describes.
+   describes. For RVS that kind is `rvs-diag`, whose image is built from
+   `runners/rvs-diag` (none is published).
 5. The `-rocm` runners **only after** they are rebuilt with `GPU_TARGETS`
    naming the device's own `gfx` target. The shared default list
    (`runners/common/rocm_targets`, taken by every `-rocm` runner) does not include

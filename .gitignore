@@ -70,3 +70,11 @@ cover.out
 /thermal-soak-rocm
 /xpu-diag
 /node-cycle
+
+# The documentation site (mkdocs build) and its local virtualenv.
+/site/
+/.venv-docs/
+
+# Python bytecode (docs site hooks)
+__pycache__/
+*.pyc
