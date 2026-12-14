@@ -657,7 +657,7 @@ func (r *CLIRuntime) args(spec RunSpec, name string) []string {
 		}
 	}
 
-	for _, m := range expandDeviceDirMounts(spec) {
+	for _, m := range expandDeviceDirMounts(spec, r.Logf) {
 		if runtimeCreatesNode(spec, m) {
 			continue
 		}
@@ -726,8 +726,8 @@ func runtimeCreatesNode(spec RunSpec, m Mount) bool {
 }
 
 // expandDeviceDirMounts replaces the bind mount of a DIRECTORY the runtime
-// also creates device nodes in with bind mounts of that directory's other
-// entries (#989).
+// also creates device nodes in with bind mounts of that directory's entries
+// (#989).
 //
 // The shipped case is /dev/infiniband, declared `type: Directory`: Translate
 // grants each character device in it with --device (#289), and --privileged
@@ -737,16 +737,27 @@ func runtimeCreatesNode(spec RunSpec, m Mount) bool {
 // finds the node already there and fails the create with EEXIST. runc ignores
 // EEXIST, which is why Docker and Podman never showed it.
 //
-// The directory's device nodes therefore come only from the runtime, and the
-// rest of it — by-ibdev/ and by-path/, which hold udev's symlinks to those
-// nodes — is bind-mounted entry by entry, so nothing a tool might read is
-// lost. udev writes those symlinks relative ("../uverbs0"), so inside the
-// container they resolve to the nodes the runtime created. This needs no
-// device-cgroup rule, so it does not depend on each engine's support for one.
+// So the directory is mounted entry by entry instead, and args drops each
+// entry the runtime creates itself through runtimeCreatesNode: the nodes in
+// spec.Devices, or every device node under --privileged. A node the runtime
+// does NOT create (one left out of spec.Devices, or a block device, which
+// Translate never grants) is still bind-mounted, so nothing visible through
+// the directory mount is lost. by-ibdev/ and by-path/, which hold udev's
+// symlinks to the nodes, are bind-mounted as directories; a directory bind
+// keeps its symlinks as links, and udev writes them relative ("../uverbs0"),
+// so inside the container they resolve to the nodes the runtime created. This
+// needs no device-cgroup rule, so it does not depend on each engine's support
+// for one.
+//
+// A SYMLINK directly in the directory is never bind-mounted: Docker and
+// Podman resolve a bind source on the host, so /dev/infiniband/x -> /etc
+// would expose the host's /etc. It is dropped with a logged note. udev puts
+// no top-level symlinks in /dev/infiniband today. Falling back to mounting
+// the whole directory instead would bring back the EEXIST under youki.
 //
 // A directory the runtime creates no node in, a mount onto a different path,
 // and a directory that cannot be listed are left exactly as declared.
-func expandDeviceDirMounts(spec RunSpec) []Mount {
+func expandDeviceDirMounts(spec RunSpec, logf func(format string, args ...any)) []Mount {
 	out := make([]Mount, 0, len(spec.Mounts))
 	for _, m := range spec.Mounts {
 		if m.Source != m.Target || !runtimeCreatesNodesUnder(spec, m.Target) {
@@ -759,10 +770,14 @@ func expandDeviceDirMounts(spec RunSpec) []Mount {
 			continue
 		}
 		for _, e := range entries {
-			if e.Type()&(os.ModeDevice|os.ModeCharDevice) != 0 {
-				continue // created by the runtime
-			}
 			p := filepath.Join(m.Source, e.Name())
+			if e.Type()&os.ModeSymlink != 0 {
+				if logf != nil {
+					logf("not mounting symlink %s: a bind mount would follow it on the host; "+
+						"%s is mounted entry by entry because the runtime creates device nodes in it", p, m.Source)
+				}
+				continue
+			}
 			out = append(out, Mount{Source: p, Target: p, ReadOnly: m.ReadOnly})
 		}
 	}

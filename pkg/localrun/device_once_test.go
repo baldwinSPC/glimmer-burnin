@@ -1,6 +1,7 @@
 package localrun
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -174,6 +175,7 @@ func TestADeviceDirectoryIsNotMountedOverTheNodesTheRuntimeCreates(t *testing.T)
 // applies with no explicit grant.
 func TestPrivilegedDeviceDirectoryIsSplitToo(t *testing.T) {
 	fakeDirListing(t, "/dev/infiniband", infinibandListing...)
+	fakeDeviceNodes(t, "/dev/infiniband/uverbs0", "/dev/infiniband/uverbs1", "/dev/infiniband/rdma_cm")
 	args := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{
 		Image: "i", Privileged: true,
 		Mounts: []Mount{{Source: "/dev/infiniband", Target: "/dev/infiniband", ReadOnly: true}},
@@ -199,9 +201,60 @@ func TestOtherDirectoryMountsAreLeftAlone(t *testing.T) {
 		{Image: "i", Privileged: true, Mounts: []Mount{{Source: "/data", Target: "/data"}}},
 	}
 	for i, spec := range cases {
-		got := expandDeviceDirMounts(spec)
+		got := expandDeviceDirMounts(spec, nil)
 		if len(got) != 1 || got[0] != spec.Mounts[0] {
 			t.Errorf("case %d: mounts = %+v, want %+v unchanged", i, got, spec.Mounts)
 		}
+	}
+}
+
+// A node the runtime does not create stays visible: a spec that grants only
+// uverbs0 still gets uverbs1 and rdma_cm through per-entry mounts, and a block
+// device (which Translate never grants) stays mounted.
+func TestUngrantedNodesInADeviceDirectoryStayMounted(t *testing.T) {
+	fakeDirListing(t, "/dev/infiniband", append(infinibandListing,
+		fakeEntry{name: "blk0", mode: os.ModeDevice})...)
+	args := strings.Join((&CLIRuntime{Binary: "docker"}).args(RunSpec{
+		Image:   "i",
+		Devices: []string{"/dev/infiniband/uverbs0"},
+		Mounts:  []Mount{{Source: "/dev/infiniband", Target: "/dev/infiniband", ReadOnly: true}},
+	}, "n"), " ")
+	if strings.Contains(args, "source=/dev/infiniband/uverbs0") || !strings.Contains(args, "--device /dev/infiniband/uverbs0") {
+		t.Errorf("uverbs0 should come only from --device: %s", args)
+	}
+	for _, d := range []string{"uverbs1", "rdma_cm", "blk0", "by-ibdev", "by-path"} {
+		want := "--mount type=bind,source=/dev/infiniband/" + d + ",target=/dev/infiniband/" + d + ",readonly"
+		if !strings.Contains(args, want) {
+			t.Errorf("%s vanished: it was visible through the directory mount and the runtime does not create it: %s", d, args)
+		}
+	}
+}
+
+// A top-level symlink is never a bind source: Docker and Podman resolve the
+// source on the host, so a link pointing outside the directory would expose
+// whatever it names. It is dropped and logged, and the directory is still not
+// mounted whole.
+func TestASymlinkInADeviceDirectoryIsNeverABindSource(t *testing.T) {
+	fakeDirListing(t, "/dev/infiniband", append(infinibandListing,
+		fakeEntry{name: "escape", mode: os.ModeSymlink}, // -> /etc
+		fakeEntry{name: "alias0", mode: os.ModeSymlink}, // -> uverbs0
+	)...)
+	var logged []string
+	r := &CLIRuntime{Binary: "docker", Logf: func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }}
+	args := strings.Join(r.args(RunSpec{
+		Image:   "i",
+		Devices: []string{"/dev/infiniband/uverbs0", "/dev/infiniband/uverbs1", "/dev/infiniband/rdma_cm"},
+		Mounts:  []Mount{{Source: "/dev/infiniband", Target: "/dev/infiniband"}},
+	}, "n"), " ")
+	for _, l := range []string{"escape", "alias0"} {
+		if strings.Contains(args, "/dev/infiniband/"+l) {
+			t.Errorf("symlink %s is a bind source: %s", l, args)
+		}
+	}
+	if strings.Contains(args, "source=/dev/infiniband,") {
+		t.Errorf("fell back to mounting the whole directory: %s", args)
+	}
+	if len(logged) != 2 || !strings.Contains(logged[0], "symlink") {
+		t.Errorf("dropped symlinks were not logged: %q", logged)
 	}
 }
