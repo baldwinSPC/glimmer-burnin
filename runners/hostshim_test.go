@@ -33,6 +33,11 @@ package runners
 //	CUDASHIM_COPY_MARK       a file path: one byte is appended to it for each of
 //	                         the first eight memcpy calls the runner makes, so
 //	                         a test can tell how far the runner has got
+//	CUDASHIM_LAUNCH_MARK     N: once the runner has issued N kernel launches the
+//	                         shim prints "cudashim: N kernel launches issued" to
+//	                         stderr, unbuffered: the runner's stdout is only
+//	                         flushed at its snapshots, so this is how a test
+//	                         learns the load is running, in place of a sleep
 //	CUDASHIM_CC              compute capability "major.minor" (default 9.0)
 //	HIPSHIM_GFX              gcnArchName (default gfx942:sramecc+:xnack-)
 //
@@ -150,6 +155,13 @@ inline void copied() {
     std::fputc('.', f);
     std::fclose(f);
   }
+}
+// launched counts kernel launches and, at CUDASHIM_LAUNCH_MARK of them, says
+// so on stderr (see the header).
+inline void launched() {
+  static std::atomic<long> n{0};
+  static const long at = std::strtol(env("CUDASHIM_LAUNCH_MARK", "0"), nullptr, 10);
+  if (at > 0 && n.fetch_add(1) + 1 == at) std::fprintf(stderr, "cudashim: %ld kernel launches issued\n", at);
 }
 // faultCode is the sticky error the context answers once it has faulted.
 inline cudaError_t faultCode() {
@@ -389,7 +401,7 @@ template <class F> cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(int
 template <class F> cudaError_t cudaFuncSetAttribute(F, int, int) { return cudashim::gate(); }
 
 // A rewritten launch: the arguments are evaluated, nothing runs.
-template <class... A> inline void stubbedLaunch(A &&...) {}
+template <class... A> inline void stubbedLaunch(A &&...) { cudashim::launched(); }
 
 // The kernel-side vocabulary, so a kernel body compiles as host code.
 #define __global__
