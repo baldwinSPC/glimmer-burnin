@@ -2,7 +2,7 @@
 
 # Acceptance in 30 minutes: rtx-pro-6000
 
-Part: NVIDIA RTX PRO 6000 Blackwell Server Edition (PCI `10de:2bb5`). Devices per node: **1** (generator default for a single-device platform).
+Part: NVIDIA RTX PRO 6000 Blackwell Server Edition (PCI `10de:2bb5`). Devices per node: **4** (hwcatalog measured: burnin calibrate 2026-12-13: deviceCount reported 4 on 10 run(s) of node-b; inputs sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1).
 GPU resource requested: `nvidia.com/gpu`.
 
 These profiles carry no baseline. Their gates compare a node with itself (peer spread across its
@@ -25,9 +25,9 @@ after the first fleet runs, pin your own with `burnin baseline`.
 | `host-health` | 30 | `pcieLinkWidthDeficit Equal 0` | RequiredIfMeasurable |
 | `host-health` | 30 | `powerLimitRatioPct GreaterThanOrEqual 100` | RequiredIfMeasurable |
 | `clockprobe` | 300 | `sustainedClockSpreadPct LessThanOrEqual 10` | RequiredIfMeasurable |
-| `clockprobe` | 300 | `deviceCount Equal 1` | Required |
+| `clockprobe` | 300 | `deviceCount Equal 4` | Required |
 | `gpu-burn` | 600 | `sustainedClockSpreadPct LessThanOrEqual 10` | RequiredIfMeasurable |
-| `gpu-burn` | 600 | `deviceCount Equal 1` | Required |
+| `gpu-burn` | 600 | `deviceCount Equal 4` | Required |
 
 `RequiredIfMeasurable` gates are skipped, and reported as not evaluated, where the driver does not expose the figure. `extended` adds a thermal soak and a host-memory stress run; host memory is sized by the runner itself (70 percent of what is available), because the catalog describes device memory.
 Its DIMM ECC gate (`dimmUncorrectedDelta`) fails closed on a host with no EDAC memory controller, which includes any host without ECC memory: such a host has not shown that its DIMMs are healthy. For those hosts, generate with `--no-host-ecc`, which drops the gate and records that in the profile's annotations.

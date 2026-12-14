@@ -81,8 +81,9 @@ error (hardware unjudged) instead of a measurement: HIP has no JIT fallback.
 4. `clockprobe`, `thermal-soak`, `gpu-burn` with their `-rocm` images, one GPU
    before all eight, step 3's readings logged throughout.
 5. `nccl` with the `nccl-rocm` (RCCL) image at Node scope.
-6. A site-supplied diagnostic image (RVS, or a licensed AGFHC) through
-   `spec.runner.image`.
+6. `rvs-diag` (the ROCm Validation Suite), with an image the site builds
+   from `runners/rvs-diag` and names in `spec.runner.image` (none is
+   published), or a licensed AGFHC image through `spec.runner.image`.
 
 Expected outcomes that are not faults: `dcgm-diag` and `gpudirect-rdma` do
 not apply to AMD.

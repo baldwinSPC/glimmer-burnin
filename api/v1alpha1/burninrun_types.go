@@ -534,6 +534,26 @@ const (
 	AttemptErrorRetry AttemptTrigger = "ErrorRetry"
 )
 
+// ClaimAllocation is one device a DRA driver allocated to one of a test's
+// pods: the four fields of resource.k8s.io/v1's
+// DeviceRequestAllocationResult that identify it, plus where it was. See
+// https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/resource-claim-v1/
+type ClaimAllocation struct {
+	// Node is the node the pod holding the claim ran on.
+	Node string `json:"node"`
+	// Claim is the pod's name for the claim (spec.resourceClaims[].name).
+	Claim string `json:"claim"`
+	// Request is the request within the claim this device satisfied.
+	Request string `json:"request"`
+	// Driver is the DRA driver that allocated it (gpu.nvidia.com,
+	// compute-domain.nvidia.com, ...).
+	Driver string `json:"driver"`
+	// Pool is the driver's resource pool, usually the node name.
+	Pool string `json:"pool"`
+	// Device is the device's name within the pool (gpu-0, channel-0, ...).
+	Device string `json:"device"`
+}
+
 // TestAttempt is one execution of a test on a node — one pod, one exit code,
 // one set of metrics.
 //
@@ -929,6 +949,18 @@ type TestResult struct {
 	// Absent where no runner container ever started.
 	// +optional
 	RunnerImages []string `json:"runnerImages,omitempty"`
+
+	// ClaimAllocations are the devices Dynamic Resource Allocation gave this
+	// test's pods through spec.resourceClaims, read from each claim's
+	// status.allocation while the pod ran: one entry per allocated device per
+	// node, de-duplicated across attempts. For a ComputeDomain channel claim
+	// the entry with driver compute-domain.nvidia.com names the IMEX channel
+	// (device channel-0 is IMEX channel 0). Evidence, never part of a verdict.
+	// Absent for a test with no claims, and for a claim already deleted when
+	// the operator first saw its pod running.
+	// +optional
+	// +kubebuilder:validation:MaxItems=256
+	ClaimAllocations []ClaimAllocation `json:"claimAllocations,omitempty"`
 
 	// Attempts is the per-execution history, in order.
 	Attempts []TestAttempt `json:"attempts,omitempty"`

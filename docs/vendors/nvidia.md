@@ -19,7 +19,7 @@ verified, in tree, planned — is defined once in
 | `clockprobe` | sustained clock under load | shipped |
 | `memory-bw` | host↔device and device-local bandwidth | shipped; p2p cases in tree, verify [#279] |
 | `host-health` | Xid, ECC, PCIe AER, NIC counters | shipped |
-| `dcgm-diag` | vendor diagnostic suite | shipped, **site-supplied image** |
+| `dcgm-diag` | vendor diagnostic suite | shipped, **site-supplied DCGM** |
 | `gpudirect-rdma` | GPU↔NIC peer-memory path | shipped |
 | `nccl` | collective bandwidth (Pair and Group) | shipped |
 | `memory-stress`, `ib-write-bw` | host memory, RDMA wire | shipped (vendor-free) |
@@ -74,12 +74,17 @@ cannot run. Both `12.x` (consumer/workstation Blackwell, this image's kernel)
 and `10.x` (datacenter Blackwell) are *in scope*. A `10.x` part does NVFP4 in
 hardware by a different instruction path (`tcgen05.mma`) that this image does
 not implement, so it is an **Error** (exit 3), never a Skip: the hardware is
-unjudged, not inapplicable. See `runners/compute-smoke/arch_match.h`.
+unjudged, not inapplicable. See `runners/compute-smoke/arch_match.h`. Those
+parts take the separate, unpinned `compute-smoke-sm10x` image, selected with
+`spec.runner.image` ([its README](../../runners/compute-smoke-sm10x/README.md)).
 
 ## dcgm-diag: site-supplied
 
-DCGM is not redistributed by this project. The kind exists, and you point it at
-your own image containing `dcgmi`:
+DCGM is not redistributed by this project. The kind's default image is a
+wrapper that contains no DCGM; the site supplies it at run time — mounted at
+`/usr/local/dcgm`, copied in by `spec.runner.prepare`, or through an already
+running host engine (see [the runner README](../../runners/dcgm-diag/README.md#supplying-dcgm)).
+Or point the kind at your own image containing `dcgmi`:
 
 ```yaml
 spec:

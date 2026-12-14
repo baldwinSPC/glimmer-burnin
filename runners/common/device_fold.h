@@ -117,6 +117,11 @@ struct Budget {
     // Every resource under the vendor's domain matched the allow-set; count
     // is their sum.
     Established,
+    // A DRA claim took EVERY matching device on the node (allocationMode
+    // All). There is no count to compare, and none is needed: nothing the
+    // container sees can be another pod's. Iterated like Absent, and the
+    // node's expected count still applies in full.
+    AllOfNode,
     // A resource under the vendor's domain was NOT in the allow-set — a MIG
     // profile the set does not name, a vGPU stack's gpumem/gpucores, a
     // renamed resource. The allocation cannot be established, and a runner
@@ -174,7 +179,7 @@ inline bool parseWhole(const std::string &s, long *out) {
 }
 }  // namespace detail
 
-inline Budget parseBudget(const char *csv, const VendorResources &vendor) {
+inline Budget parseLimits(const char *csv, const VendorResources &vendor) {
   if (csv == nullptr) return {Budget::Absent, 0, ""};
   // Set but EMPTY is not a state the operator produces — it omits the variable
   // when there are no limits — so it is somebody overriding the injected value
@@ -216,6 +221,116 @@ inline Budget parseBudget(const char *csv, const VendorResources &vendor) {
     return {Budget::Established, 0, ""};
   }
   return {Budget::Established, total, ""};
+}
+
+// ── Dynamic Resource Allocation claims ─────────────────────────────────────
+
+// A pod allocated its accelerators through DRA (#675) has no nvidia.com/gpu
+// limit: its devices come from ResourceClaims. The operator reads each claim's
+// requests when it builds the pod and passes the device count per DeviceClass
+// as BURNIN_RESOURCE_CLAIMS ("gpu.nvidia.com=4,
+// compute-domain-default-channel.nvidia.com=1"), interpreting no class. A count
+// is a whole number, "all" (allocationMode All: every matching device on the
+// node), or "?" (the operator could not establish one). This image adds its own
+// vendor's accelerator classes to the budget, exactly as it sums its own
+// vendor's limits.
+constexpr const char *kClaimsEnv = "BURNIN_RESOURCE_CLAIMS";
+
+struct VendorClaimClasses {
+  // A DeviceClass ending in this suffix is the vendor's; one in neither list
+  // below makes the budget Unrecognised (vfio.gpu.nvidia.com, say: a GPU bound
+  // to VFIO for a VM is not a device this container can drive).
+  const char *suffix;
+  // Classes whose devices are accelerators this runner counts.
+  std::vector<std::string> counted;
+  // Classes of the vendor's that are NOT accelerators and are ignored: the
+  // IMEX channel and daemon of an NVIDIA ComputeDomain.
+  std::vector<std::string> ignored;
+};
+
+// The DeviceClasses NVIDIA's DRA driver installs (deployments/helm
+// templates/deviceclass-*.yaml at v0.5.1):
+// https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/tree/v0.5.1/deployments/helm/dra-driver-nvidia-gpu/templates
+// gpu.nvidia.com is a whole GPU, mig.nvidia.com a MIG instance (counted, as
+// the nvidia.com/mig- limits are), vfio.gpu.nvidia.com a VFIO passthrough GPU
+// (unrecognised). compute-domain-default-channel.nvidia.com and
+// compute-domain-daemon.nvidia.com are a ComputeDomain's IMEX channel and
+// daemon, not accelerators.
+inline VendorClaimClasses nvidiaClaimClasses() {
+  return {".nvidia.com", {"gpu.nvidia.com", "mig.nvidia.com"},
+          {"compute-domain-default-channel.nvidia.com", "compute-domain-daemon.nvidia.com"}};
+}
+// AMD's DRA driver installs gpu.amd.com, and gpu.amd.com-spx when its
+// AutoPartition gate is on (a whole GPU, for a classic amd.com/gpu request):
+// https://github.com/ROCm/k8s-gpu-dra-driver/blob/main/helm-charts-k8s/templates/deviceclass.yaml
+// gpu.amd.com-spx does not end in ".amd.com", so it is listed by name.
+inline VendorClaimClasses amdClaimClasses() { return {".amd.com", {"gpu.amd.com", "gpu.amd.com-spx"}, {}}; }
+
+inline VendorClaimClasses claimClassesFor(const VendorResources &vendor) {
+  if (std::strcmp(vendor.domain, "nvidia.com/") == 0) return nvidiaClaimClasses();
+  if (std::strcmp(vendor.domain, "amd.com/") == 0) return amdClaimClasses();
+  return {"", {}, {}};
+}
+
+// applyClaims adds BURNIN_RESOURCE_CLAIMS to the budget the limits gave:
+//
+//   - unset: the limits' budget, unchanged (every pod before DRA);
+//   - a counted class with a whole count: added to the limits' count (an
+//     Absent limits budget counts as zero once a claim has been counted);
+//   - a counted class with "all": AllOfNode, because the pod holds every
+//     matching device on the node and nothing it sees is another pod's;
+//   - a counted class with "?" or garbage: Malformed, exit 3;
+//   - a class of the vendor's in neither list: Unrecognised, exit 3;
+//   - an ignored class, or another vendor's: no effect.
+//
+// A limits budget that is already Unrecognised or Malformed stays so.
+inline Budget applyClaims(const Budget &limits, const char *csv, const VendorClaimClasses &vc) {
+  if (csv == nullptr) return limits;
+  if (limits.state == Budget::Unrecognised || limits.state == Budget::Malformed) return limits;
+  if (*csv == '\0') return {Budget::Malformed, 0, std::string(kClaimsEnv) + " (set but empty)"};
+  long total = 0;
+  bool counted = false, all = false;
+  const std::string s(csv);
+  size_t pos = 0;
+  while (pos <= s.size()) {
+    size_t comma = s.find(',', pos);
+    if (comma == std::string::npos) comma = s.size();
+    const std::string item = s.substr(pos, comma - pos);
+    pos = comma + 1;
+    if (item.empty()) continue;
+    const size_t eq = item.find('=');
+    if (eq == std::string::npos) return {Budget::Malformed, 0, std::string(kClaimsEnv) + " entry " + item};
+    const std::string cls = item.substr(0, eq);
+    const std::string qty = item.substr(eq + 1);
+    const bool isCounted = std::find(vc.counted.begin(), vc.counted.end(), cls) != vc.counted.end();
+    if (!isCounted) {
+      if (std::find(vc.ignored.begin(), vc.ignored.end(), cls) != vc.ignored.end()) continue;
+      const std::string suffix(vc.suffix);
+      const bool vendors = !suffix.empty() && cls.size() > suffix.size() &&
+                           cls.compare(cls.size() - suffix.size(), suffix.size(), suffix) == 0;
+      if (vendors) return {Budget::Unrecognised, 0, "DeviceClass " + cls + " (" + kClaimsEnv + ")"};
+      continue;  // another vendor's class, or not a device class at all
+    }
+    if (qty == "all") {
+      all = true;
+      continue;
+    }
+    long n = 0;
+    if (!detail::parseWhole(qty, &n)) return {Budget::Malformed, 0, std::string(kClaimsEnv) + " entry " + item};
+    total += n;
+    counted = true;
+  }
+  if (all) return {Budget::AllOfNode, 0, ""};
+  if (!counted) return limits;
+  const long fromLimits = limits.state == Budget::Established ? limits.count : 0;
+  return {Budget::Established, fromLimits + total, ""};
+}
+
+// parseBudget is the allocation this pod was handed: its limits
+// (BURNIN_RESOURCE_LIMITS, csv) plus its DRA claims (BURNIN_RESOURCE_CLAIMS,
+// read from the environment unless the caller passes them, as the tests do).
+inline Budget parseBudget(const char *csv, const VendorResources &vendor, const char *claims = std::getenv(kClaimsEnv)) {
+  return applyClaims(parseLimits(csv, vendor), claims, claimClassesFor(vendor));
 }
 
 // ── Expected accelerators ──────────────────────────────────────────────────
@@ -314,7 +429,7 @@ inline Plan planIteration(int visible, const Budget &b, const Expectation &e = {
   }
   if (e.state == Expectation::Established) {
     long required = 0;
-    if (b.state == Budget::Absent) required = e.count;
+    if (b.state == Budget::Absent || b.state == Budget::AllOfNode) required = e.count;
     if (b.state == Budget::Established) required = std::min(e.count, b.count);
     if (required > static_cast<long>(visible)) {
       char buf[384];
@@ -327,18 +442,20 @@ inline Plan planIteration(int visible, const Budget &b, const Expectation &e = {
       return {Plan::Fail, 0, buf};
     }
   }
-  if (visible == 0 && (b.state == Budget::Absent || (b.state == Budget::Established && b.count == 0))) {
+  if (visible == 0 && (b.state == Budget::Absent || b.state == Budget::AllOfNode || (b.state == Budget::Established && b.count == 0))) {
     return {Plan::Skip, 0, "no accelerator visible to this container"};
   }
   switch (b.state) {
     case Budget::Absent:
+    case Budget::AllOfNode:
       return {Plan::Iterate, visible, ""};
     case Budget::Unrecognised:
       return {Plan::Error, 0,
-              "BURNIN_RESOURCE_LIMITS names " + b.detail +
+              "the pod's allocation (BURNIN_RESOURCE_LIMITS / BURNIN_RESOURCE_CLAIMS) names " + b.detail +
                   ", a resource under this runner's vendor domain that it does not know how to count; the allocation cannot be established, so no device is measured"};
     case Budget::Malformed:
-      return {Plan::Error, 0, "BURNIN_RESOURCE_LIMITS entry " + b.detail + " is not name=whole-number; the allocation cannot be established"};
+      return {Plan::Error, 0, "the pod's allocation entry " + b.detail +
+                                  " is not name=whole-number (or a claim count the operator could not establish, \"?\"); the allocation cannot be established"};
     case Budget::Established:
       break;
   }

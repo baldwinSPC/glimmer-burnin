@@ -119,7 +119,7 @@ func fatalXidAfterCopy() func(*caseDirs, *os.Process) {
 func init() {
 	measurands := []string{"p2p_link_min_bandwidth_gbs", "p2p_link_bandwidth_spread_pct",
 		"p2p_link_window_spread_pct", "p2p_miscompares", "p2p_link_errors", "p2p_cycles", "elapsed_s",
-		"nvlink_links_down", "nvlink_active_links_min"}
+		"nvlink_links_down", "p2p_active_links_min"}
 	nvlinkLib := map[string]string{"LD_LIBRARY_PATH": "{dir}/lib", "DYLD_LIBRARY_PATH": "{dir}/lib"}
 	with := func(extra map[string]string) map[string]string {
 		out := map[string]string{}
@@ -133,7 +133,7 @@ func init() {
 	}
 	two := busA + "," + busB
 	linkErrors := []string{"p2p_link_errors"}
-	nvlinkKeys := []string{"p2p_link_errors", "nvlink_links_down", "nvlink_active_links_min", "nvlink_link_speed_min_mbs"}
+	nvlinkKeys := []string{"p2p_link_errors", "nvlink_links_down", "p2p_active_links_min", "nvlink_link_speed_min_mbs"}
 	registerHostRunner(hostRunner{
 		dir: "p2p-link-soak", kind: "p2p-link-soak", sources: []string{"p2p_link_soak.cu"},
 		env: map[string]string{"FAKE_NVML_BUSES": two, "BURNIN_RESOURCE_LIMITS": "nvidia.com/gpu=2",

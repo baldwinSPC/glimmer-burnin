@@ -1924,14 +1924,6 @@ var registry = map[string]Metric{
 		ThresholdUse:      ThresholdUseAcceptance,
 		MayBeUnmeasurable: true,
 	},
-	"nvlinkActiveLinksMin": {
-		Name: "nvlinkActiveLinksMin", Unit: UnitNone,
-		Description:       "the fewest active NVLinks on any device of the node, at either end of the soak window (nvmlDeviceGetNvLinkState). Gate it against the part's published link count (pkg/hwcatalog LinkCount: 18 per GPU on Hopper and Blackwell); a link that never trained is the commonest NVLink fault and shows only here",
-		Aggregation:       AggMin,
-		Combination:       CombineMin,
-		ThresholdUse:      ThresholdUseAcceptance,
-		MayBeUnmeasurable: true,
-	},
 	"nvlinkLinkSpeedMinMBs": {
 		Name: "nvlinkLinkSpeedMinMBs", Unit: UnitMegabytesPerSecond,
 		Description:       "the lowest per-link NVLink speed NVML reports over every active link of every device, at either end of the soak window, in MB/s (NVML_FI_DEV_NVLINK_GET_SPEED, \"NVLink Speed in MBps\"). What NVML reports for a healthy link of each generation is not published, so calibrate it before gating; n/a where the driver has no speed field",
@@ -1955,6 +1947,13 @@ var registry = map[string]Metric{
 		Combination:       CombineSum,
 		ThresholdUse:      ThresholdUseAcceptance,
 		MayBeUnmeasurable: true,
+	},
+	"p2pActiveLinksMin": {
+		Name: "p2pActiveLinksMin", Unit: UnitNone,
+		Description:  "the fewest scale-up links any one device had up at the end of the soak: active NVLinks through nvmlDeviceGetNvLinkState. A GPU that lost a link still reaches its peers, so this count, not bandwidth, is what shows it. n/a with no NVLink, and on the ROCm runner, which does not read an XGMI link count",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"p2pLinkCount": {
 		Name: "p2pLinkCount", Unit: UnitNone,
@@ -2923,6 +2922,12 @@ var registry = map[string]Metric{
 	"builtCudaArch": {
 		Name: "builtCudaArch", Unit: UnitNone,
 		Description:  "the nvcc arch target this runner IMAGE was compiled for (\"sm_121a\"), printed by the runner so a stored result names the image that produced it. A property of the image that was pinned rather than of the part it landed on, and the runner already reports a mismatch itself as an Error naming the fix",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"forcedComputeCap": {
+		Name: "forcedComputeCap", Unit: UnitNone,
+		Description:  "the compute capability a FAULT-INJECTION build of compute-smoke or gemm-sweep pretended the device reported (\"9.0\"). Only a hand-built binary compiled with the test-only BURNIN_*_FORCE_CC_* macros prints it, and no Dockerfile may define them; its presence marks every verdict in the result as fabricated for a test",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

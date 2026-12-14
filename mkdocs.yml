@@ -1,0 +1,166 @@
+# The documentation site: every page under docs/ plus README.md as the home
+# page, built with MkDocs Material and deployed to GitHub Pages by
+# .github/workflows/docs.yml.
+#
+#   python3 -m venv .venv && .venv/bin/pip install --require-hashes -r docs/requirements.txt
+#   .venv/bin/mkdocs build --strict      # or: make docs-site
+#
+# The pages are written to read correctly on GitHub first, so their links are
+# relative to the repository: hack/docsite/hooks.py serves README.md as the
+# home page and points a link at a repository file outside docs/ (a Go
+# package, a sample, a workflow) at that file on GitHub. A link whose target
+# does not exist is a warning there, and `strict` makes every warning fail
+# the build.
+site_name: Glimmer burn-in
+site_description: GPU and accelerator burn-in and acceptance testing for Kubernetes and bare hosts.
+site_url: https://baldwinspc.github.io/glimmer-burnin/
+repo_url: https://github.com/baldwinSPC/glimmer-burnin
+repo_name: baldwinSPC/glimmer-burnin
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+# The build tools' pins live beside the pages but are not a page.
+exclude_docs: |
+  requirements.txt
+
+strict: true
+
+validation:
+  omitted_files: warn
+  not_found: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+hooks:
+  - hack/docsite/hooks.py
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      # hack/docsite/hooks.py sets GitHub's heading anchors as the slugify.
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - quickstart.md
+      - concepts.md
+      - Guides:
+          - guides/qualify-a-rack.md
+          - guides/investigate-a-failed-node.md
+          - guides/write-a-runner.md
+  - Running burn-in:
+      - thresholds.md
+      - soaks.md
+      - pair-matrix.md
+      - bare-metal.md
+      - node-agent.md
+      - preos-live-image.md
+      - tenancy.md
+      - label-domain.md
+  - Results:
+      - sinks.md
+      - reports.md
+      - importing-run-summaries.md
+      - integrations.md
+      - observability.md
+      - node-telemetry.md
+  - Hardware:
+      - hardware-catalog.md
+      - qualification-coverage.md
+      - Vendors:
+          - vendors/README.md
+          - vendors/nvidia.md
+          - vendors/amd.md
+          - vendors/intel.md
+          - vendors/rocm-new-arch.md
+      - Platforms:
+          - platforms/hgx-h100.md
+          - platforms/hgx-h200.md
+          - platforms/hgx-b200.md
+          - platforms/hgx-b300.md
+          - platforms/gb200-nvl72.md
+          - platforms/gb300-nvl72.md
+          - platforms/mi300x-8.md
+          - platforms/mi325x-8.md
+          - platforms/mi355x-8.md
+          - platforms/rtx-6000-ada.md
+          - platforms/rtx-pro-6000.md
+      - Day one:
+          - hardware/day-one.md
+          - hardware/b300.md
+          - hardware/gb300.md
+          - hardware/rtx-pro-6000.md
+          - hardware/mi355x.md
+          - hardware/helios.md
+      - First contact:
+          - first-contact/README.md
+          - first-contact/hgx-h100.md
+          - first-contact/hgx-b300.md
+          - first-contact/gb300-nvl72.md
+          - first-contact/mi300x-class.md
+          - first-contact/helios.md
+  - Operations:
+      - upgrading.md
+      - compatibility.md
+      - api-versioning.md
+      - verifying-images.md
+      - verifying-releases.md
+  - Reference:
+      - reference/README.md
+      - reference/crds.md
+      - reference/metrics.md
+      - reference/runners.md
+      - runner-contract.md
+  - Design:
+      - design/README.md
+      - design/run-lifecycle.md
+      - design/runners-and-sinks.md
+      - design/verdicts.md
+      - design/soaks.md
+      - design/0000-template.md
+  - Development:
+      - dev/invariants.md
+      - dev/new-testkind-playbook.md
+      - dev/multi-device.md
+      - dev/accelerator-modes.md
+      - dev/adr-implementation-language.md
+      - dev/spike-intel-xpu-manager.md
+  - roadmap.md

@@ -1,7 +1,6 @@
 // collective_test.cc — tests for collective.h: parsing the collective axis,
-// the per-collective bus-bandwidth scale, buffer sizing, and the seed/expect
-// pairs that make each collective's correctness check possible without a
-// second, drifting implementation of "what the answer should be".
+// the per-collective bus-bandwidth scale, buffer sizing, clique numbering, the
+// per-rank per-index data patterns and the run-length rules.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
@@ -13,15 +12,22 @@
 // runners/cxxtests_test.go does exactly that under `make test`. It lives in
 // this subdirectory, sibling to collective.h, rather than beside nccl_pair.cu
 // and main.go, because a directory holding a Go package cannot also hold a
-// .cc file. This project
-// has no multi-GPU node, so this is the ONLY place allgather, reducescatter
-// and alltoall are exercised before the HGX/MI300X verification pass — see
-// that issue for what a real capture must confirm.
+// .cc file.
+//
+// THE REFERENCE COLLECTIVES BELOW are plain C++ models of what NCCL does to
+// the buffers (a sum, a gather, a scatter, an exchange, a ring shift). They
+// are how the patterns are proven to verify: a correct collective over the
+// patterns yields zero miscompares, and each way a fabric can corrupt a
+// collective — a dropped or duplicated rank, a chunk to the wrong peer, a
+// block at the wrong offset, a buffer never written — yields some. This
+// project has no multi-GPU node, so this is where the data check is tested.
 
 #include "collective.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <vector>
 
 using namespace burnin;
@@ -39,6 +45,9 @@ void check(bool ok, const char *what) {
 
 bool near(double a, double b) { return std::fabs(a - b) < 1e-9; }
 
+const Collective kAll[] = {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter,
+                           Collective::AllToAll, Collective::SendRecv};
+
 void testParseCollective() {
 	Collective c;
 	check(ParseCollective("", &c) && c == Collective::AllReduce, "empty string is the default, AllReduce");
@@ -46,185 +55,261 @@ void testParseCollective() {
 	check(ParseCollective("allgather", &c) && c == Collective::AllGather, "\"allgather\" parses");
 	check(ParseCollective("reducescatter", &c) && c == Collective::ReduceScatter, "\"reducescatter\" parses");
 	check(ParseCollective("alltoall", &c) && c == Collective::AllToAll, "\"alltoall\" parses");
-	check(!ParseCollective("AllReduce", &c), "case-sensitive: the capitalised form is refused, not silently accepted");
+	check(ParseCollective("sendrecv", &c) && c == Collective::SendRecv, "\"sendrecv\" parses");
+	check(!ParseCollective("AllReduce", &c), "case-sensitive: the capitalised form is refused");
 	check(!ParseCollective("all_gather", &c), "the underscored spelling is refused");
-	check(!ParseCollective("broadcast", &c), "a collective this header does not implement is refused, not silently mapped to AllReduce");
-
-	for (Collective want : {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter, Collective::AllToAll}) {
+	check(!ParseCollective("broadcast", &c), "a collective this header does not implement is refused");
+	for (Collective want : kAll) {
 		Collective got;
 		check(ParseCollective(CollectiveName(want), &got) && got == want,
 		      "CollectiveName's own output round-trips through ParseCollective");
 	}
 }
 
+// The factors, pinned against nccl-tests doc/PERFORMANCE.md and
+// src/sendrecv.cu (URLs in collective.h).
 void testBusBandwidthScale() {
-	// AllReduce must agree EXACTLY with nccl_pair.cu's existing
-	// busBandwidth(double, int) — 2*(n-1)/n — because a Node-scope all-reduce
-	// and a Pair-scope all-reduce reporting different numbers for identical
-	// traffic is the "two figures under one name" failure the registry forbids.
-	auto existingAllReduceFactor = [](int n) { return n < 2 ? 0.0 : 2.0 * (n - 1) / n; };
-	for (int n : {2, 3, 4, 8, 16}) {
-		check(near(BusBandwidthScale(Collective::AllReduce, n), existingAllReduceFactor(n)),
-		      "AllReduce's scale matches nccl_pair.cu's own formula");
+	for (int n : {2, 3, 4, 8, 72}) {
+		const double d = n;
+		check(near(BusBandwidthScale(Collective::AllReduce, n), 2.0 * (d - 1) / d), "AllReduce is 2*(n-1)/n");
+		check(near(BusBandwidthScale(Collective::AllGather, n), (d - 1) / d), "AllGather is (n-1)/n");
+		check(near(BusBandwidthScale(Collective::ReduceScatter, n), (d - 1) / d), "ReduceScatter is (n-1)/n");
+		check(near(BusBandwidthScale(Collective::AllToAll, n), (d - 1) / d), "AllToAll is (n-1)/n");
+		check(near(BusBandwidthScale(Collective::SendRecv, n), 1.0), "SendRecv is 1");
 	}
-
 	check(near(BusBandwidthScale(Collective::AllReduce, 2), 1.0), "AllReduce at n=2 is exactly 1");
-	check(near(BusBandwidthScale(Collective::AllGather, 2), 0.5), "AllGather at n=2 is (n-1)/n = 0.5");
-	check(near(BusBandwidthScale(Collective::ReduceScatter, 4), 0.75), "ReduceScatter at n=4 is 0.75");
-	check(near(BusBandwidthScale(Collective::AllToAll, 8), 0.875), "AllToAll at n=8 is 7/8");
-
-	// n=1 and n=0 are exactly zero for every collective — a run over one rank
-	// crosses no interconnect, and the caller must refuse this case rather than
-	// report a genuine zero as a measurement.
-	for (Collective c : {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter, Collective::AllToAll}) {
+	check(near(BusBandwidthScale(Collective::AllReduce, 72), 142.0 / 72.0), "AllReduce over an NVL72 clique");
+	for (Collective c : kAll) {
 		check(near(BusBandwidthScale(c, 1), 0.0), "every collective's scale is 0 at n=1");
-		check(near(BusBandwidthScale(c, 0), 0.0), "every collective's scale is 0 at n=0 (defensive)");
+		check(near(BusBandwidthScale(c, 0), 0.0), "every collective's scale is 0 at n=0");
 	}
-
-	check(near(BusBandwidth(Collective::AllReduce, 10.0, 8), 10.0 * BusBandwidthScale(Collective::AllReduce, 8)),
-	      "BusBandwidth applies the scale to algbw");
+	check(near(BusBandwidth(Collective::AllReduce, 10.0, 8), 17.5), "BusBandwidth is algbw times the scale");
 }
 
 void testPlanBuffers() {
-	// AllReduce: unchanged from today — send, recv and the allocation are all
-	// exactly the swept element count.
 	{
-		BufferPlan p = PlanBuffers(Collective::AllReduce, 1024, 4);
-		check(p.SendCount == 1024 && p.RecvCount == 1024 && p.BufElements == 1024,
-		      "AllReduce buffer plan is the swept count on every field");
+		const BufferPlan p = PlanBuffers(Collective::AllReduce, 1024, 4);
+		check(p.SendCount == 1024 && p.RecvCount == 1024 && p.BufElements == 1024, "AllReduce: count both ways");
 	}
-	// AllGather: send is 1/n of the swept total; recv (and the allocation) is
-	// SendCount*nranks EXACTLY, matching NCCL's own contract for the sizes it
-	// requires between sendcount and recvbuf.
 	{
-		BufferPlan p = PlanBuffers(Collective::AllGather, 1024, 4);
-		check(p.SendCount == 256, "AllGather SendCount is totalCount/nranks");
-		check(p.RecvCount == p.SendCount * 4, "AllGather RecvCount is SendCount*nranks exactly");
-		check(p.BufElements == p.RecvCount, "AllGather allocates exactly RecvCount, the larger of the two");
+		const BufferPlan p = PlanBuffers(Collective::AllGather, 1024, 4);
+		check(p.SendCount == 256 && p.RecvCount == 1024 && p.BufElements == 1024, "AllGather: per-rank send");
 	}
-	// ReduceScatter: the inverse of AllGather — send is n times the per-rank
-	// recv.
 	{
-		BufferPlan p = PlanBuffers(Collective::ReduceScatter, 1024, 4);
-		check(p.RecvCount == 256, "ReduceScatter RecvCount is totalCount/nranks");
-		check(p.SendCount == p.RecvCount * 4, "ReduceScatter SendCount is RecvCount*nranks exactly");
+		const BufferPlan p = PlanBuffers(Collective::ReduceScatter, 1024, 4);
+		check(p.SendCount == 1024 && p.RecvCount == 256 && p.BufElements == 1024, "ReduceScatter: per-rank recv");
 	}
-	// AllToAll: chunk*nranks reconstructs both buffers, and both are equal —
-	// every device sends and receives the same total.
 	{
-		BufferPlan p = PlanBuffers(Collective::AllToAll, 1024, 4);
-		check(p.ChunkCount == 256, "AllToAll chunk is totalCount/nranks");
-		check(p.SendCount == 1024 && p.RecvCount == 1024, "AllToAll send and recv are both the reconstructed total");
+		const BufferPlan p = PlanBuffers(Collective::AllToAll, 1000, 3);
+		check(p.ChunkCount == 333 && p.SendCount == 999 && p.RecvCount == 999, "AllToAll: whole chunks only");
 	}
-	// A swept size smaller than nranks must not produce a zero-sized buffer —
-	// NCCL would reject a zero count, and the test would silently measure
-	// nothing while looking like it ran.
 	{
-		BufferPlan p = PlanBuffers(Collective::AllGather, 3, 8);
-		check(p.SendCount >= 1, "a tiny message still gets at least one element per rank");
+		const BufferPlan p = PlanBuffers(Collective::SendRecv, 1024, 4);
+		check(p.SendCount == 1024 && p.RecvCount == 1024 && p.ChunkCount == 0, "SendRecv: the whole message");
 	}
-	// nranks<=0 must not divide by zero.
-	{
-		BufferPlan p = PlanBuffers(Collective::AllToAll, 1024, 0);
-		check(p.ChunkCount >= 1, "a defensive nranks=0 does not crash or zero out the plan");
+	for (Collective c : kAll) {
+		const BufferPlan p = PlanBuffers(c, 2, 72);
+		check(p.SendCount >= 1 && p.RecvCount >= 1, "a tiny message still gets at least one element per rank");
+		check(p.BufElements >= p.SendCount && p.BufElements >= p.RecvCount, "BufElements holds both buffers");
 	}
 }
 
-void testSeedAndExpect() {
-	// AllGather: device `rank` seeds (rank+1); the gathered segment for that
-	// same rank must read back exactly what it seeded.
-	for (int rank = 0; rank < 8; ++rank) {
-		check(near(SeedForAllGather(rank), ExpectedAllGatherSegment(rank)),
-		      "AllGather: what a rank seeds is exactly what its gathered segment must read");
+void testClique() {
+	check(GlobalRank(0, 0, 4) == 0 && GlobalRank(17, 3, 4) == 71, "rank-major numbering: 18 trays x 4 = 0..71");
+	check(TotalRanks(18, 4) == 72, "an NVL72 is 72 global ranks");
+	std::set<int> seen;
+	for (int r = 0; r < 18; ++r) {
+		for (int i = 0; i < 4; ++i) seen.insert(GlobalRank(r, i, 4));
 	}
-	check(!near(SeedForAllGather(0), SeedForAllGather(1)), "distinct ranks seed distinct values, or a swapped segment would go unnoticed");
-
-	// AllToAll: what sender `i` seeds for peer `j` is exactly what receiver `j`
-	// must find in the chunk that arrived FROM `i` — the identity a correctness
-	// check needs to catch both a wrong VALUE and a chunk from/to the wrong
-	// peer.
-	for (int i = 0; i < 4; ++i) {
-		for (int j = 0; j < 4; ++j) {
-			check(near(SeedForAllToAll(i, j), ExpectedAllToAllChunk(i, j)),
-			      "AllToAll: sender i's chunk for peer j is exactly what receiver j must read from sender i");
-		}
-	}
-	// Every (sender, peer) pair is distinguishable, including from its own
-	// transpose — a chunk swapped between two peers must be catchable.
-	check(!near(SeedForAllToAll(1, 2), SeedForAllToAll(2, 1)), "(1,2) and its transpose (2,1) are distinct values");
-	check(!near(SeedForAllToAll(1, 2), SeedForAllToAll(1, 3)), "two chunks from the same sender to different peers are distinct");
-	check(!near(SeedForAllToAll(1, 2), SeedForAllToAll(3, 2)), "two chunks to the same peer from different senders are distinct");
-
-	// Every value used across a realistic rank count stays well inside
-	// float32's exact-integer range (2^24), so no seed/expect comparison can
-	// fail from rounding rather than from a real defect.
-	check(SeedForAllToAll(63, 63) < (1 << 24), "even at 64 ranks every AllToAll seed value is exactly representable in float32");
+	check(seen.size() == 72 && *seen.begin() == 0 && *seen.rbegin() == 71, "numbering is a bijection onto 0..T-1");
+	check(RingSendPeer(71, 72) == 0 && RingRecvPeer(0, 72) == 71, "the ring wraps");
+	check(AgreeDevicesPerRank({4, 4, 4}).ok && AgreeDevicesPerRank({4, 4, 4}).perRank == 4, "equal counts agree");
+	check(!AgreeDevicesPerRank({4, 2, 4}).ok, "a ragged clique is refused");
+	check(AgreeDevicesPerRank({4, 2, 4}).why.find("4,2,4") != std::string::npos, "the refusal names every count");
+	check(!AgreeDevicesPerRank({0, 0}).ok, "zero devices is never an agreement");
+	check(!AgreeDevicesPerRank({}).ok, "no counts is no agreement");
 }
 
-// simulateAllToAll models, in plain C++, exactly what nccl_pair.cu's
-// runLocalMultiGpu does for one message size: fill sendBuf per BufferPlan's
-// ChunkCount, then read back the chunk this device received from each sender
-// using a (possibly DIFFERENT) plan. It returns the number of elements that
-// would read as a miscompare. Real device-to-device movement is not modelled
-// — the point is the OFFSET ARITHMETIC alone, which is exactly what the real
-// bug was: PlanBuffers itself was always correct, the defect was a caller
-// seeding at one plan's ChunkCount and reading at another's.
-std::size_t simulateAllToAll(int devices, const BufferPlan &seedPlan, const BufferPlan &usePlan) {
-	// One send buffer per device, seeded at seedPlan's layout — mirrors
-	// nccl_pair.cu's per-device host vector before the H2D copy.
-	std::vector<std::vector<float>> sendBufs(devices, std::vector<float>(seedPlan.BufElements, 0.0f));
-	for (int i = 0; i < devices; ++i) {
-		for (int j = 0; j < devices; ++j) {
-			const float v = SeedForAllToAll(i, j);
-			const std::size_t base = static_cast<std::size_t>(j) * seedPlan.ChunkCount;
-			for (std::size_t k = 0; k < seedPlan.ChunkCount && base + k < sendBufs[i].size(); ++k) {
-				sendBufs[i][base + k] = v;
+// ── reference collectives ────────────────────────────────────────────────────
+
+using Bufs = std::vector<std::vector<float>>;
+
+Bufs seed(Collective c, int total, const BufferPlan &plan) {
+	Bufs send(total, std::vector<float>(plan.SendCount));
+	for (int g = 0; g < total; ++g) FillSend(c, g, total, plan, send[g].data());
+	return send;
+}
+
+// reference does to the send buffers what NCCL's collective does.
+Bufs reference(Collective c, int total, const BufferPlan &plan, const Bufs &send) {
+	Bufs recv(total, std::vector<float>(plan.RecvCount, 0.0f));
+	for (int g = 0; g < total; ++g) {
+		for (size_t k = 0; k < plan.RecvCount; ++k) {
+			switch (c) {
+			case Collective::AllReduce: {
+				float s = 0;
+				for (int h = 0; h < total; ++h) s += send[h][k];
+				recv[g][k] = s;
+				break;
+			}
+			case Collective::ReduceScatter: {
+				float s = 0;
+				for (int h = 0; h < total; ++h) s += send[h][static_cast<size_t>(g) * plan.RecvCount + k];
+				recv[g][k] = s;
+				break;
+			}
+			case Collective::AllGather:
+				recv[g][k] = send[k / plan.SendCount][k % plan.SendCount];
+				break;
+			case Collective::AllToAll: {
+				const size_t from = k / plan.ChunkCount, j = k % plan.ChunkCount;
+				recv[g][k] = send[from][static_cast<size_t>(g) * plan.ChunkCount + j];
+				break;
+			}
+			case Collective::SendRecv:
+				recv[g][k] = send[RingRecvPeer(g, total)][k];
+				break;
 			}
 		}
 	}
-	// "Deliver" using usePlan's chunk size: what device `i` sends to peer `j`
-	// is the `usePlan.ChunkCount`-sized slice at offset `j*usePlan.ChunkCount`
-	// of sendBufs[i] — mirrors launchGroup's ncclSend/ncclRecv offsets.
-	std::size_t wrong = 0;
-	for (int receiver = 0; receiver < devices; ++receiver) {
-		for (int sender = 0; sender < devices; ++sender) {
-			const float expect = ExpectedAllToAllChunk(sender, receiver);
-			const std::size_t base = static_cast<std::size_t>(receiver) * usePlan.ChunkCount;
-			for (std::size_t k = 0; k < usePlan.ChunkCount && base + k < sendBufs[sender].size(); ++k) {
-				if (sendBufs[sender][base + k] != expect) ++wrong;
+	return recv;
+}
+
+long long wrongAll(Collective c, int total, const BufferPlan &plan, const Bufs &recv) {
+	long long w = 0;
+	for (int g = 0; g < total; ++g) w += CountWrong(c, g, total, plan, recv[g].data());
+	return w;
+}
+
+void testPatternsVerify() {
+	for (Collective c : kAll) {
+		for (int total : {2, 3, 8, 12}) {
+			for (size_t count : {size_t{1}, size_t{7}, size_t{1024}, size_t{5000}}) {
+				const BufferPlan plan = PlanBuffers(c, count, total);
+				const Bufs send = seed(c, total, plan);
+				const Bufs recv = reference(c, total, plan, send);
+				check(wrongAll(c, total, plan, recv) == 0, "a correct collective over the patterns has no miscompare");
+
+				// A buffer the collective never wrote: every element is wrong,
+				// because no pattern value is 0.
+				const Bufs zero(total, std::vector<float>(plan.RecvCount, 0.0f));
+				check(wrongAll(c, total, plan, zero) == static_cast<long long>(plan.RecvCount) * total,
+				      "an unwritten receive buffer is wrong in every element");
+				// ExpectedRecv agrees with CountWrong's fast path.
+				for (size_t k = 0; k < plan.RecvCount; k += 97) {
+					check(ExpectedRecv(c, total - 1, total, plan, k) == recv[total - 1][k],
+					      "ExpectedRecv is what the reference collective delivered");
+				}
 			}
 		}
 	}
-	return wrong;
 }
 
-// THE REGRESSION TEST FOR THE REAL BUG: nccl_pair.cu's first draft of
-// runLocalMultiGpu seeded AllToAll ONCE at the largest swept size's plan and
-// then launched/read at each size's OWN (smaller) plan. This proves that
-// mismatch produces a nonzero miscompare count — a fabricated Fail on
-// hardware that measured nothing wrong, on the one verdict this project never
-// retries — and that using ONE plan throughout (the fix) does not.
+void testFaultsAreCaught() {
+	const int total = 8;
+	for (Collective c : kAll) {
+		const BufferPlan plan = PlanBuffers(c, 4096, total);
+		const Bufs send = seed(c, total, plan);
+
+		// A rank's contribution replaced by another rank's (dropped plus
+		// duplicated): rank 5 sends what rank 2 sent.
+		Bufs dup = send;
+		dup[5] = send[2];
+		check(wrongAll(c, total, plan, reference(c, total, plan, dup)) > 0,
+		      "a rank that delivered another rank's data is caught");
+
+		// Data landing one element off.
+		Bufs recv = reference(c, total, plan, send);
+		std::vector<float> shifted(recv[3].size());
+		for (size_t k = 0; k < shifted.size(); ++k) shifted[k] = recv[3][(k + 1) % shifted.size()];
+		recv[3] = shifted;
+		check(wrongAll(c, total, plan, recv) > 0, "data at the wrong offset is caught");
+
+		// One flipped element.
+		Bufs one = reference(c, total, plan, send);
+		one[7][plan.RecvCount / 2] += 1.0f;
+		check(wrongAll(c, total, plan, one) == 1, "a single corrupted element counts exactly once");
+	}
+
+	{
+		const BufferPlan plan = PlanBuffers(Collective::AllToAll, 4096, total);
+		const Bufs send = seed(Collective::AllToAll, total, plan);
+		Bufs recv = reference(Collective::AllToAll, total, plan, send);
+		std::swap(recv[1], recv[2]);
+		check(wrongAll(Collective::AllToAll, total, plan, recv) > 0, "AllToAll: receivers swapped is caught");
+	}
+	{
+		const BufferPlan plan = PlanBuffers(Collective::SendRecv, 4096, total);
+		const Bufs send = seed(Collective::SendRecv, total, plan);
+		Bufs recv(total);
+		for (int g = 0; g < total; ++g) recv[g] = send[RingSendPeer(g, total)];  // the ring run backwards
+		check(wrongAll(Collective::SendRecv, total, plan, recv) > 0, "SendRecv: the ring in the wrong direction");
+	}
+}
+
+// THE REGRESSION TEST FOR THE REAL BUG: seeding at one plan and reading at
+// another reads chunks and blocks from the wrong offsets. nccl_pair.cu reseeds
+// every swept size for that reason.
 void testSeedPlanMustMatchUsePlan() {
-	const int devices = 4;
-	const BufferPlan maxPlan = PlanBuffers(Collective::AllToAll, 32 * 1024 * 1024, devices);
-	const BufferPlan smallPlan = PlanBuffers(Collective::AllToAll, 256 * 1024 / 4, devices);
-	check(smallPlan.ChunkCount < maxPlan.ChunkCount,
-	      "precondition: a realistic small sweep size has a strictly smaller chunk than the max");
+	const int total = 4;
+	for (Collective c : {Collective::AllToAll}) {
+		const BufferPlan big = PlanBuffers(c, 1 << 16, total);
+		const BufferPlan small = PlanBuffers(c, 1 << 10, total);
+		const Bufs seededBig = seed(c, total, big);
+		// Launch at the small plan over buffers seeded at the big one.
+		Bufs truncated(total);
+		for (int g = 0; g < total; ++g) {
+			truncated[g].assign(seededBig[g].begin(), seededBig[g].begin() + static_cast<long>(small.SendCount));
+		}
+		check(wrongAll(c, total, small, reference(c, total, small, truncated)) > 0,
+		      "seeding at one plan and reading at another miscompares — the bug this pins");
+		check(wrongAll(c, total, small, reference(c, total, small, seed(c, total, small))) == 0,
+		      "one plan throughout produces no miscompare");
+	}
+}
 
-	// THE BUG: seed at the max layout, launch/read at a smaller one.
-	const std::size_t buggyWrong = simulateAllToAll(devices, /*seedPlan=*/maxPlan, /*usePlan=*/smallPlan);
-	check(buggyWrong > 0,
-	      "seeding at maxPlan and reading at a smaller plan DOES miscompare — this is the bug this test pins, "
-	      "not a property to preserve. If this ever reads 0, PlanBuffers' shape changed and this test needs "
-	      "rethinking, not deletion");
+void testExactness() {
+	check(ReductionIsExact(2) && ReductionIsExact(72) && ReductionIsExact(1024), "realistic cliques are exact");
+	check(!ReductionIsExact(100000), "a clique past float32's exact range is refused");
+	check(!ReductionIsExact(0), "no clique is not exact");
+	check(WeightSum(16) == 136 && WeightSum(72) == 580, "WeightSum");
+	const float biggest = static_cast<float>(WeightSum(1024)) * IndexFactor(kIndexPeriod - 1);
+	check(biggest < static_cast<float>(kExactLimit), "the largest reduced value at 1024 ranks is below 2^24");
+	float lo = 1e30f, hi = 0;
+	std::set<float> distinct;
+	for (uint32_t a = 0; a < 64; ++a) {
+		for (uint64_t k = 0; k < 64; ++k) {
+			const float v = Tag(a, 3, k);
+			lo = std::min(lo, v);
+			hi = std::max(hi, v);
+			distinct.insert(v);
+			check(v == std::floor(v), "a tag is an integer");
+		}
+	}
+	check(lo >= 1.0f && hi < static_cast<float>(kExactLimit), "tags are in [1, 2^24)");
+	check(distinct.size() > 4000, "tags of neighbouring inputs are (almost) all distinct");
+	check(Tag(1, 2, 3) != Tag(2, 1, 3) && Tag(1, 2, 3) != Tag(1, 2, 4), "a tag tells sender, peer and index apart");
+}
 
-	// THE FIX: seed and read using the SAME plan, whatever size it is for.
-	check(simulateAllToAll(devices, /*seedPlan=*/smallPlan, /*usePlan=*/smallPlan) == 0,
-	      "seeding and reading with the SAME plan (the fix: one plan per swept size, used throughout) "
-	      "produces zero miscompares");
-	check(simulateAllToAll(devices, /*seedPlan=*/maxPlan, /*usePlan=*/maxPlan) == 0,
-	      "the same holds at the largest size, where the old bug was invisible — which is exactly why "
-	      "it shipped past a sweep whose last size happened to be correct");
+void testRunMode() {
+	RunMode m;
+	check(ParseRunMode("", &m) && m == RunMode::Sweep, "empty is the sweep");
+	check(ParseRunMode("soak", &m) && m == RunMode::Soak, "soak parses");
+	check(!ParseRunMode("Soak", &m) && !ParseRunMode("burn", &m), "an unknown mode is refused, never the default");
+	check(StopVote(59.9, 60) == 0 && StopVote(60.0, 60) == 1, "the vote turns at the duration");
+
+	SoakStats s;
+	s.observe(10, 20);
+	s.observe(8, 16);
+	s.observe(9, 18);
+	check(s.batches == 3 && near(s.minBusBw, 16) && near(s.minAlgBw, 8) && near(s.lastBusBw, 18),
+	      "the soak keeps the worst batch and the count");
+
+	SnapshotClock clk(15);
+	check(!clk.Due(14.9) && clk.Due(15.0) && !clk.Due(20) && clk.Due(31), "a snapshot every interval");
+	check(clk.Due(100) && !clk.Due(104), "a stall owes one snapshot, not a burst");
+	SnapshotClock def(0);
+	check(near(def.every, kDefaultSnapshotSeconds), "a non-positive interval is the default");
 }
 
 }  // namespace
@@ -233,8 +318,12 @@ int main() {
 	testParseCollective();
 	testBusBandwidthScale();
 	testPlanBuffers();
-	testSeedAndExpect();
+	testClique();
+	testPatternsVerify();
+	testFaultsAreCaught();
 	testSeedPlanMustMatchUsePlan();
+	testExactness();
+	testRunMode();
 	if (failures != 0) {
 		std::printf("%d failure(s)\n", failures);
 		return 1;

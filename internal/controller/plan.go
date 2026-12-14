@@ -266,6 +266,11 @@ func buildPlanWithLabels(
 	if err := burninplan.RefuseMisplacedCycle(tests); err != nil {
 		return nil, err
 	}
+	// DRA claims (#675) that no container uses, or that cannot be allocated
+	// once per pod; see pkg/plan/resourceclaims.go and dra.go.
+	if err := burninplan.RefuseMalformedResourceClaims(tests); err != nil {
+		return nil, err
+	}
 	if err := refuseUnresolvableCycleProbe(tests); err != nil {
 		return nil, err
 	}

@@ -37,16 +37,21 @@
 #     value: "0"
 #     applicability: RequiredIfMeasurable
 #
-# NVLink link health (#679) is read at both ends of the window. On an NVLink
-# fleet these hold from day one, from the parts' published link count (18 per
-# GPU on H100/H200 and on B200/B300/GB200/GB300: NVIDIA NVLink page,
-# https://www.nvidia.com/en-us/data-center/nvlink/); all are n/a without
-# NVLink, so RequiredIfMeasurable keeps them off a PCIe board:
+# The active-NVLink count is a spec figure, not a calibration: every NVLink 4
+# and NVLink 5 data-centre GPU in pkg/hwcatalog has 18 links (H100 and H200
+# SXM, B200, B300, GB300; NVIDIA NVLink page and the Blackwell Ultra technical
+# blog). A GPU that lost a link still reaches its peers, so only this count
+# shows it. Add it on those parts; it reads n/a over PCIe and on the ROCm
+# runner, which does not read an XGMI link count:
 #
-#   - metric: nvlinkActiveLinksMin       # a link that never trained
-#     comparison: GreaterThanOrEqual
+#   - metric: p2pActiveLinksMin          # a link that never trained, or is gone
+#     comparison: Equal
 #     value: "18"
-#     applicability: RequiredIfMeasurable
+#
+# NVLink link health (#679) is read at both ends of the window. These hold
+# from day one on an NVLink fleet; all are n/a without NVLink, so
+# RequiredIfMeasurable keeps them off a PCIe board:
+#
 #   - metric: nvlinkLinksDown            # a link lost under load
 #     comparison: Equal
 #     value: "0"

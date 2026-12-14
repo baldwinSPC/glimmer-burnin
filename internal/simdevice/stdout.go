@@ -180,6 +180,15 @@ var DeviceKinds = []DeviceKind{
 				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples",
 				"throttle_events", "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
 				"enforced_power_limit_w"}},
+		// The SM10x build of the same source (#651). Neither image has an
+		// image-wide arch gate: the kernel family is gated per precision cell
+		// (fp4/fp8), and bf16/fp16/fp64 run on any part, so a profile selects
+		// it by spec.runner.image rather than RunnerFor.
+		Alt: []*Runner{{Dir: "gemm-sweep-sm10x", Source: "gemm_sweep.cu", Marker: "GEMM_SWEEP", Spreads: gemmSpreads,
+			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
+				"gemm_iterations", "wall_tflops", "kernel_duty_pct", "samples_taken", "throttled_samples",
+				"throttle_events", "power_cap_samples", "sm_clock_mhz", "gpu_temp_c", "power_draw_w",
+				"enforced_power_limit_w"}}},
 		AMD: &Runner{Dir: "gemm-sweep-rocm", Source: "gemm_sweep_rocm.cc", Marker: "GEMM_SWEEP", Spreads: gemmSpreads,
 			Fold: []string{"nonfinite_count", "max_abs_error", "max_relative_error", "achieved_tflops", "total_kernel_ms",
 				"gemm_iterations", "sm_clock_mhz", "gpu_temp_c", "power_draw_w", "enforced_power_limit_w"}},
@@ -246,7 +255,7 @@ var p2pLinkSoakSpreads = []Spread{
 
 // p2pLinkSoakFold is p2p_soak.h's kDeviceFold.
 var p2pLinkSoakFold = []string{"p2p_link_min_bandwidth_gbs", "p2p_miscompares", "p2p_link_errors",
-	"p2p_link_uncorrected_errors"}
+	"p2p_link_uncorrected_errors", "p2p_active_links_min"}
 
 // Runners is every image of this kind: the primary image per vendor, then Alt.
 func (k DeviceKind) Runners() []*Runner {

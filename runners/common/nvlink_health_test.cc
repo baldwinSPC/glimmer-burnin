@@ -291,6 +291,34 @@ int main() {
   w = window([] { g.links = 0; });
   CHECK(w.got == Got::Unknown, "NVLinks at one end and none at the other is unknown");
 
+  // ── ActiveLinks: the per-device input to p2p_active_links_min ────────────
+  {
+    auto active = [] { return nvlinkhealth::ActiveLinks(nvlinkhealth::Take(dev(), api())); };
+    g = Fake{};
+    g.up = 17;
+    auto a = active();
+    CHECK(a.got == Got::Value && a.v == 17, "17 of 18 up: %llu", a.v);
+    g = Fake{};
+    g.up = 0;
+    a = active();
+    CHECK(a.got == Got::Value && a.v == 0, "every link down is a zero, not n/a");
+    g = Fake{};
+    g.links = 0;
+    a = active();
+    CHECK(a.got == Got::Absent, "no NVLink is a declaration");
+    g = Fake{};
+    g.stateRc = 999;
+    a = active();
+    CHECK(a.got == Got::Unknown, "a failed state query is unknown");
+    g = Fake{};
+    g.links = 36;
+    g.up = 36;
+    a = active();
+    CHECK(a.got == Got::Value && a.v == 36, "NVML_NVLINK_MAX_LINKS is 36: %llu", a.v);
+    CHECK(nvlinkhealth::ActiveLinks(nvlinkhealth::Take(nullptr, api())).got == Got::Unknown,
+          "no handle is unknown");
+  }
+
   // ── Fold across a node ────────────────────────────────────────────────────
   g = Fake{};
   const auto healthy = window();
@@ -298,21 +326,17 @@ int main() {
   const auto oneDown = window([] { g.up = 17; });
   auto n = nvlinkhealth::Fold({healthy, oneDown});
   CHECK(n.linksDown.got == Got::Value && n.linksDown.v == 1, "links down summed over devices");
-  CHECK(n.activeLinksMin.got == Got::Value && n.activeLinksMin.v == 17, "the least-connected device: %llu",
-        n.activeLinksMin.v);
 
   g = Fake{};
   g.links = 0;
   const auto pcie = window();
   n = nvlinkhealth::Fold({pcie, pcie});
-  CHECK(n.linksDown.got == Got::Absent && n.activeLinksMin.got == Got::Absent, "a PCIe board declares n/a");
-  n = nvlinkhealth::Fold({healthy, pcie});
-  CHECK(n.activeLinksMin.got == Got::Unknown, "a mixed board cannot state an active-link floor");
+  CHECK(n.linksDown.got == Got::Absent && n.symbolErrors.got == Got::Absent, "a PCIe board declares n/a");
 
   g = Fake{};
   const auto unread = window([] { g.stateRc = 999; });
   n = nvlinkhealth::Fold({healthy, unread});
-  CHECK(n.linksDown.got == Got::Unknown && n.activeLinksMin.got == Got::Unknown,
+  CHECK(n.linksDown.got == Got::Unknown && n.linksSlowed.got == Got::Unknown,
         "one unreadable device leaves every node figure unknown");
   CHECK(nvlinkhealth::Fold({}).linksDown.got == Got::Unknown, "no device is unknown");
 

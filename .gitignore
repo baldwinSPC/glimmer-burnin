@@ -31,6 +31,7 @@ cover.out
 /compute-smoke
 /compute-smoke-rocm
 /compute-smoke-sm10x
+/gemm-sweep-sm10x
 /dcgm-diag
 /disk-io
 /fabric-soak
@@ -70,3 +71,11 @@ cover.out
 /thermal-soak-rocm
 /xpu-diag
 /node-cycle
+
+# The documentation site (mkdocs build) and its local virtualenv.
+/site/
+/.venv-docs/
+
+# Python bytecode (docs site hooks)
+__pycache__/
+*.pyc

@@ -66,7 +66,7 @@ mesh.
 | `p2p_link_uncorrected_errors` | `p2pLinkUncorrectedErrors` | NVLink 5: link recoveries that FAILED and took the link down (field 214). n/a on NVLink 4 and earlier, where NVML has no such counter (an uncorrectable NVLink fault is Xid 74, in `xidFatalEvents`) |
 | `nvlink_links_down` | `nvlinkLinksDown` | links active at the start that are not at the end (a link NVML reports asleep is not down; one reported active-but-traffic-disabled is), summed over devices; n/a with no NVLink |
 | `nvlink_links_slowed` | `nvlinkLinksSlowed` | active links whose NVML speed is lower at the end than at the start (retrained slower) |
-| `nvlink_active_links_min` | `nvlinkActiveLinksMin` | the fewest active NVLinks on any device, at either end of the window; gate it against the part's link count (18 on H100/H200, B200, B300, GB200, GB300) |
+| `p2p_active_links_min` | `p2pActiveLinksMin` | the fewest NVLinks any one GPU had up at the end of the soak (`nvmlDeviceGetNvLinkState`, through `nvlink_health.h`); 18 on every NVLink 4 and 5 data-centre part in `pkg/hwcatalog`; n/a with no NVLink |
 | `nvlink_link_speed_min_mbs` | `nvlinkLinkSpeedMinMBs` | the lowest per-link speed NVML reports (`NVML_FI_DEV_NVLINK_GET_SPEED`, MBps) over active links; calibrate before gating |
 | `nvlink_symbol_errors`, `nvlink_effective_errors` | `nvlinkSymbolErrors`, `nvlinkEffectiveErrors` | NVLink 5 FEC-corrected symbol errors and effective errors over the window, reported apart from `p2p_link_errors` because a healthy link raises them at its raw error rate; n/a before NVLink 5 |
 | `p2p_link_count`, `p2p_windows`, `p2p_window_s`, `p2p_cycles`, `p2p_buffer_bytes`, `elapsed_s` | | the shape of the run |

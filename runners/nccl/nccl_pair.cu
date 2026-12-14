@@ -1,4 +1,5 @@
-// nccl_pair: an N-rank NCCL all-reduce benchmark, one process per node.
+// nccl_pair: an N-rank NCCL collective benchmark, one process per node, every
+// device the process was allocated a rank of its own.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
@@ -18,15 +19,34 @@
 // starts one pod per node and tells each of them which rank it is and where rank
 // 0 answers. So this program takes its rank from the wrapper, exchanges NCCL's
 // bootstrap handle over TCP — rank 0 serves it to the other nranks-1 — and runs
-// the same collective nccl-tests runs, computing algorithm and bus bandwidth
-// WITH THE SAME FORMULAS (see busBandwidth below). What is lost relative to
-// nccl-tests is its breadth of collectives and its multi-node topology
-// reporting; what is gained is that no launcher is needed at any rank count.
+// the collectives nccl-tests runs, computing algorithm and bus bandwidth WITH
+// THE SAME FORMULAS (collective/collective.h, BusBandwidthScale). What is lost
+// relative to nccl-tests is its multi-node topology reporting; what is gained
+// is that no launcher is needed at any rank count.
 //
-// It serves BOTH scopes the operator executes. At Pair scope the wrapper passes
+// It serves every scope the operator executes. At Pair scope the wrapper passes
 // --nranks 2 and the roles come from BURNIN_ROLE; at Group scope they come from
-// BURNIN_RANK/BURNIN_NRANKS and there may be any number of them. The only thing
-// that changes inside this file is how many peers rank 0 serves the handle to.
+// BURNIN_RANK/BURNIN_NRANKS and there may be any number of them; at Node scope
+// (--local-multi-gpu) there is one process and no bootstrap at all.
+//
+// ── EVERY DEVICE A RANK, AT EVERY SCOPE (#677) ───────────────────────────────
+//
+// A process drives EVERY device it can see: one communicator per device, each
+// device one global rank (process rank r's device i is r*perRank+i), all joined
+// with ncclCommInitRank inside ONE ncclGroupStart/End — NCCL's documented
+// pattern for a process that drives several GPUs, since outside a group the
+// first init would block waiting for the others. Before this, every rank ran
+// cudaSetDevice(0): an eighteen-tray NVL72 group exercised 18 of its 72 GPUs and
+// certified the rack. Every rank reports its device count in its hello, and rank
+// 0 refuses a ragged clique (collective.h, AgreeDevicesPerRank).
+//
+// At Node scope the same clique is formed in one process by ncclCommInitAll.
+// After formation the two paths are the same code: one collective chosen by
+// --collective (allreduce, allgather, reducescatter, alltoall, sendrecv), the
+// per-rank per-index data patterns of collective.h checked on every rank's
+// every device, and a run length chosen by --mode: the message-size sweep, or
+// a soak that repeats the largest size until --duration has elapsed, printing
+// a SNAPSHOT line every --snapshot-seconds.
 //
 // ── WHY THE UNIQUE ID IS EXCHANGED HERE AND NOT BY THE WRAPPER ───────────────
 //
@@ -40,30 +60,22 @@
 //
 // ── OUTPUT ───────────────────────────────────────────────────────────────────
 //
-// One RESULT line per message size, and nothing else machine-readable. The
-// wrapper — not this program — decides which single figure becomes
-// busBandwidthGBs, because the operator's parser is last-occurrence-wins and a
-// program that printed "busbw=" once per size would silently report only the
-// last size measured. See README.md.
+// Lines the wrapper (main.go, results.go) reads, and nothing else
+// machine-readable:
 //
-// ── THE SECOND PATH: --local-multi-gpu ────────────────────────────────────────
+//   RESULT_CLIQUE ranks=<T> local=<P> collective=<c> mode=<m>
+//   RESULT size_bytes=<n> time_us=<t> algbw_gbs=<a> busbw_gbs=<b>   one per size
+//   SNAPSHOT seq=<n> elapsed_s=<s> batches=<n> wrong=<n> min_busbw_gbs=<b> ...
+//   RESULT_SOAK batches=<n> min_busbw_gbs=<b> min_algbw_gbs=<a> elapsed_s=<s>
+//   RESULT_WRONG <n>                                    miscompares, this process
 //
-// Everything above is the ORIGINAL path: one process is one rank, and N of
-// them (N=2 at Pair scope, N>=2 at Group scope) find each other over TCP and
-// join ONE communicator across NODES. --local-multi-gpu is a second, disjoint
-// path added for Node scope: one process, EVERY device the pod was allocated,
-// joined into N communicators via ncclCommInitAll — NCCL's own API for a
-// single process driving multiple devices, no bootstrap handle exchange
-// needed because there is no second process to exchange it with. See
-// collective.h for the collective-specific arithmetic and buffer sizing this
-// path needs that the single-collective, single-buffer-pair path above never
-// did.
+// The wrapper — not this program — decides which single figure becomes
+// busBandwidthGBs, because the operator's parser is last-occurrence-wins.
 //
-// It exists because DGX BasePOD validation runs the 8-GPU intra-node
-// all-reduce BEFORE any multi-node test, and AMD's CVF gates intra-node
-// all-reduce bandwidth the same way — neither is expressible as two pods
-// exchanging a handle over a fabric that does not exist between two GPUs in
-// one box.
+// NOT COMPILED LOCALLY with nvcc: the first real build is the runner-image
+// build in CI. The host harness (runners/hostharness_ncclpair_test.go) builds
+// this file against stand-in CUDA and NCCL headers and runs it, two processes
+// over loopback included, so its control flow is exercised without a GPU.
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -73,10 +85,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <chrono>
 #include <string>
 #include <vector>
 
@@ -89,8 +102,7 @@
 
 namespace {
 
-// The vendor runtime as burnin::handles::Api sees it. NOT COMPILED locally:
-// this is device code and the first build is the runner-image build in CI.
+// The vendor runtime as burnin::handles::Api sees it.
 struct CudaApi {
 	using Error = cudaError_t;
 	using Stream = cudaStream_t;
@@ -106,7 +118,6 @@ struct CudaApi {
 };
 template <class T> using DeviceBuffer = burnin::handles::Buffer<CudaApi, T>;
 using DeviceStream = burnin::handles::Stream<CudaApi>;
-using DeviceEvent = burnin::handles::Event<CudaApi>;
 
 // Exit codes are the runner contract's, so a crash of this program is still an
 // Error and never a hardware verdict.
@@ -158,25 +169,48 @@ bool recvAll(int fd, void *buf, size_t n) {
 	return true;
 }
 
-// kRankHello is the four bytes a fetching rank sends before it is counted, and
-// kHelloTimeoutSec is how long rank 0 waits for them. The value is arbitrary and
-// only has to be something a probe will not send, which is anything at all.
-constexpr uint32_t kRankHello = 0x4E43434CU;  // "NCCL"
+// kRankHello is the four bytes a fetching rank sends before it is counted,
+// followed by its local device count (four bytes, network order). The magic
+// changed from "NCCL" when the count was added, so a rank on an older image is
+// treated as a stranger rather than misread — the same "NCC2" runners/nccl-rocm
+// speaks. kHelloTimeoutSec is how long rank 0 waits for a hello once a
+// connection is accepted.
+constexpr uint32_t kRankHello = 0x4E434332U;  // "NCC2"
 constexpr int kHelloTimeoutSec = 5;
+// How long a rank that has checked in waits for rank 0's answer: rank 0 holds
+// every connection until the whole cohort has checked in.
+constexpr int kReplyTimeoutSec = 600;
+
+// Rank 0's reply status: the handle follows only on kReplyOk.
+constexpr uint32_t kReplyOk = 1;
+constexpr uint32_t kReplyRefused = 0;
 
 // serveUniqueId: rank 0 publishes the bootstrap handle to every other rank.
 //
-// It serves EXACTLY nranks-1 connections and then closes, which is the whole
-// difference between two ranks and N. The count is load-bearing in both
-// directions: serving fewer leaves a rank that can never join, and the collective
-// then blocks until something kills it; serving more would keep a socket open for
-// a peer that does not exist.
+// It serves EXACTLY nranks-1 ranks and then closes. The count is load-bearing in
+// both directions: serving fewer leaves a rank that can never join, serving more
+// keeps a socket open for a peer that does not exist.
+//
+// It COLLECTS every hello before answering any, because the answer depends on
+// all of them: each rank reports how many devices it drives, and the clique is
+// formed only if they agree. Answering early would release a rank into
+// ncclCommInitRank that then waits forever on a clique rank 0 later refuses to
+// form. On a refusal every rank is told, so every pod exits 3 with the same
+// sentence instead of hanging.
 //
 // It is NOT the pod's readiness port — the wrapper owns that one, and it must
-// stay separate so that a kubelet probe cannot be mistaken for a rank. That
-// separation matters more at Group scope than it did at Pair: a probe accepted
-// here would consume one of the N-1 slots and strand a real rank.
-int serveUniqueId(int port, int nranks, const ncclUniqueId &id) {
+// stay separate so that a kubelet probe cannot be mistaken for a rank.
+//
+// A CONNECTION IS NOT A RANK. A kubelet tcpSocket probe is exactly
+// connect-then-close, and sendAll succeeds writing into the send buffer even
+// when the peer has already sent FIN — so a peer must IDENTIFY ITSELF before it
+// is counted, or a probe consumes a rank's slot and strands a real one.
+// (Reproduced by compiling an earlier version of this function verbatim and
+// driving it with one probe plus two real fetchers.)
+//
+// Returns 0 when served, -1 on a socket failure, and 1 with *why set when the
+// clique was refused.
+int serveUniqueId(int port, int nranks, int myDevices, const ncclUniqueId &id, std::string *why) {
 	int ln = ::socket(AF_INET, SOCK_STREAM, 0);
 	if (ln < 0) return -1;
 	int one = 1;
@@ -193,36 +227,24 @@ int serveUniqueId(int port, int nranks, const ncclUniqueId &id) {
 	// the whole cohort because at Group scope the wrapper releases all of them at
 	// once, so they arrive together rather than in turn.
 	const int waiting = nranks > 1 ? nranks - 1 : 1;
-	if (::listen(ln, waiting) != 0) {
+	if (::listen(ln, waiting + 8) != 0) {
 		::close(ln);
 		return -1;
 	}
 	std::fprintf(stderr, "nccl_pair: rank 0 publishing the NCCL bootstrap handle on port %d to %d peer(s)\n",
 	             port, waiting);
 
-	// A CONNECTION IS NOT A RANK, and counting accepts instead of ranks strands
-	// one.
-	//
-	// A kubelet tcpSocket probe is exactly connect-then-close. sendAll writes 128
-	// bytes into the send buffer, which SUCCEEDS even when the peer has already
-	// sent FIN — so a probe was indistinguishable from a rank that received the
-	// handle. After nranks-1 such accepts this function closed the listener and
-	// returned 0, logging that it had served every peer, while a real rank got
-	// ECONNREFUSED for its whole fetch budget and the collective blocked until
-	// something killed it. Reproduced by compiling this function verbatim and
-	// driving it with one probe plus two real fetchers.
-	//
-	// So a peer must IDENTIFY ITSELF before it is counted. This is the same rule
-	// rendezvous.go's acceptPeer already applies to the wrapper's own readiness
-	// listener, for the same reason and in the same words: connections that are
-	// not the peer are expected and are not errors, they are read with a short
-	// deadline and dropped, and the loop keeps waiting for a real one.
-	int served = 0;
+	std::vector<int> fds;
+	std::vector<int> perRank{myDevices};
 	int strangers = 0;
-	while (served < waiting) {
+	auto closeAll = [&]() {
+		for (int fd : fds) ::close(fd);
+		::close(ln);
+	};
+	while (static_cast<int>(fds.size()) < waiting) {
 		int fd = ::accept(ln, nullptr, nullptr);
 		if (fd < 0) {
-			::close(ln);
+			closeAll();
 			return -1;
 		}
 		// A short receive deadline: a real rank sends its hello immediately, and a
@@ -231,37 +253,52 @@ int serveUniqueId(int port, int nranks, const ncclUniqueId &id) {
 		tv.tv_sec = kHelloTimeoutSec;
 		::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-		uint32_t hello = 0;
-		if (!recvAll(fd, &hello, sizeof(hello)) || ntohl(hello) != kRankHello) {
+		uint32_t hello[2] = {0, 0};
+		if (!recvAll(fd, hello, sizeof(hello)) || ntohl(hello[0]) != kRankHello) {
 			::close(fd);
 			if (++strangers % 10 == 1) {
 				std::fprintf(stderr, "nccl_pair: ignored %d connection(s) that did not identify as a "
 				                     "rank (a readiness probe looks like this); still waiting for %d\n",
-				             strangers, waiting - served);
+				             strangers, waiting - static_cast<int>(fds.size()));
 			}
 			continue;
 		}
-		bool ok = sendAll(fd, &id, sizeof(id));
-		::close(fd);
-		if (!ok) {
-			::close(ln);
-			return -1;
-		}
-		++served;
-		std::fprintf(stderr, "nccl_pair: served the bootstrap handle to %d of %d peer(s)\n",
-		             served, waiting);
+		fds.push_back(fd);
+		perRank.push_back(static_cast<int>(ntohl(hello[1])));
+		std::fprintf(stderr, "nccl_pair: %zu of %d peer(s) checked in (%d local device(s))\n", fds.size(), waiting,
+		             perRank.back());
 	}
-	::close(ln);
-	return 0;
+
+	const burnin::DevicesAgreement agreed = burnin::AgreeDevicesPerRank(perRank);
+	const uint32_t status = htonl(agreed.ok ? kReplyOk : kReplyRefused);
+	bool sent = true;
+	for (int fd : fds) {
+		bool ok = sendAll(fd, &status, sizeof(status));
+		if (ok && agreed.ok) ok = sendAll(fd, &id, sizeof(id));
+		sent = sent && ok;
+	}
+	closeAll();
+	if (!agreed.ok) {
+		*why = agreed.why;
+		return 1;
+	}
+	if (sent) std::fprintf(stderr, "nccl_pair: served the bootstrap handle to %d peer(s)\n", waiting);
+	return sent ? 0 : -1;
 }
 
-int fetchUniqueId(const std::string &peer, int port, ncclUniqueId *id) {
-	// Retry: a non-root rank is released by the wrapper only after rank 0 has
-	// been started, but "started" and "bound" are a few milliseconds apart and a
-	// single refused connect here would be reported as a fabric fault. At Group
-	// scope the whole cohort is released at once, so several ranks may retry
-	// against the same listener simultaneously — the backlog in serveUniqueId is
-	// what absorbs that.
+// fetchUniqueId: every rank but 0 pulls the bootstrap handle from the root.
+//
+// Only CONNECTING is retried: a non-root rank is released by the wrapper only
+// after rank 0 has been started, but "started" and "bound" are a few
+// milliseconds apart, and a single refused connect here would be reported as a
+// fabric fault. Once the hello is sent, rank 0 has counted this rank and holds
+// the socket until every peer has checked in, so the reply is waited for and
+// never re-requested: a second hello from the same rank would be counted as a
+// second rank.
+//
+// Returns 0 with the handle, -1 on failure, and 1 with *why set when rank 0
+// refused to form the clique.
+int fetchUniqueId(const std::string &peer, int port, int myDevices, ncclUniqueId *id, std::string *why) {
 	for (int attempt = 0; attempt < 120; ++attempt) {
 		int fd = ::socket(AF_INET, SOCK_STREAM, 0);
 		if (fd < 0) return -1;
@@ -274,33 +311,35 @@ int fetchUniqueId(const std::string &peer, int port, ncclUniqueId *id) {
 			return -1;
 		}
 		if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0) {
-			// Identify as a rank before reading. Rank 0 counts only peers that do
-			// this, so that a readiness probe cannot consume a rank's slot.
-			const uint32_t hello = htonl(kRankHello);
-			bool ok = sendAll(fd, &hello, sizeof(hello)) && recvAll(fd, id, sizeof(*id));
+			const uint32_t hello[2] = {htonl(kRankHello), htonl(static_cast<uint32_t>(myDevices))};
+			if (!sendAll(fd, hello, sizeof(hello))) {
+				::close(fd);
+				::usleep(500 * 1000);
+				continue;
+			}
+			timeval tv{};
+			tv.tv_sec = kReplyTimeoutSec;
+			::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+			uint32_t status = 0;
+			const bool gotStatus = recvAll(fd, &status, sizeof(status));
+			if (gotStatus && ntohl(status) == kReplyRefused) {
+				::close(fd);
+				*why = "rank 0 refused to form the clique: the ranks' local device counts differ (see rank 0's "
+				       "log for every count)";
+				return 1;
+			}
+			const bool ok = gotStatus && ntohl(status) == kReplyOk && recvAll(fd, id, sizeof(*id));
 			::close(fd);
 			if (ok) return 0;
-		} else {
-			::close(fd);
+			std::fprintf(stderr, "nccl_pair: checked in with %s:%d but got no bootstrap handle back\n",
+			             peer.c_str(), port);
+			return -1;
 		}
+		::close(fd);
 		::usleep(500 * 1000);
 	}
 	std::fprintf(stderr, "nccl_pair: could not fetch the bootstrap handle from %s:%d\n", peer.c_str(), port);
 	return -1;
-}
-
-// busBandwidth converts algorithm bandwidth to bus bandwidth for an all-reduce,
-// using nccl-tests' own factor.
-//
-// The factor is 2*(n-1)/n because a ring all-reduce moves each byte around the
-// ring twice — once reducing, once broadcasting — and each rank therefore sees
-// 2*(n-1)/n bytes of wire traffic per byte of buffer. AT n=2 THIS FACTOR IS
-// EXACTLY 1, so busBandwidthGBs and algBandwidthGBs are equal for a Pair and
-// they will not be equal for a larger Group. They are reported as two metrics
-// anyway because they are two different quantities that happen to coincide here,
-// and collapsing them would make a Pair's history incomparable with a Group's.
-double busBandwidth(double algbw, int nranks) {
-	return algbw * 2.0 * static_cast<double>(nranks - 1) / static_cast<double>(nranks);
 }
 
 struct Options {
@@ -311,11 +350,19 @@ struct Options {
 	int warmup = 5;
 	int iters = 20;
 	std::vector<size_t> sizes;
-	// localMultiGpu selects the SECOND path — see the file header. Every field
-	// above is meaningless under it: there is no rank, no peer, no bootstrap
-	// port, because there is only one process and it never talks to another.
+	// localMultiGpu selects Node scope: one process, ncclCommInitAll, no rank,
+	// no peer, no bootstrap port.
 	bool localMultiGpu = false;
 	burnin::Collective collective = burnin::Collective::AllReduce;
+	burnin::RunMode mode = burnin::RunMode::Sweep;
+	long durationSeconds = 0;
+	double snapshotSeconds = burnin::kDefaultSnapshotSeconds;
+	// localDevices is how many GPUs the wrapper counted from the driver
+	// (/proc/driver/nvidia/gpus). 0 means "not stated". When stated, the CUDA
+	// runtime must see exactly that many: a disagreement is a node whose driver
+	// and runtime differ about the hardware, and measuring a subset of it would
+	// certify devices that were never in the collective.
+	int localDevices = 0;
 };
 
 bool parseArgs(int argc, char **argv, Options *o) {
@@ -332,6 +379,9 @@ bool parseArgs(int argc, char **argv, Options *o) {
 		else if (a == "--port" && next(&v)) o->port = static_cast<int>(v);
 		else if (a == "--warmup" && next(&v)) o->warmup = static_cast<int>(v);
 		else if (a == "--iters" && next(&v)) o->iters = static_cast<int>(v);
+		else if (a == "--duration" && next(&v)) o->durationSeconds = static_cast<long>(v);
+		else if (a == "--snapshot-seconds" && next(&v)) o->snapshotSeconds = static_cast<double>(v);
+		else if (a == "--local-devices" && next(&v)) o->localDevices = static_cast<int>(v);
 		else if (a == "--peer" && i + 1 < argc) o->peer = argv[++i];
 		else if (a == "--local-multi-gpu") o->localMultiGpu = true;
 		else if (a == "--collective" && i + 1 < argc) {
@@ -339,8 +389,14 @@ bool parseArgs(int argc, char **argv, Options *o) {
 			if (!burnin::ParseCollective(raw, &o->collective)) {
 				std::fprintf(stderr,
 				             "nccl_pair: --collective %s is not one of allreduce, allgather, "
-				             "reducescatter, alltoall\n",
+				             "reducescatter, alltoall, sendrecv\n",
 				             raw.c_str());
+				return false;
+			}
+		} else if (a == "--mode" && i + 1 < argc) {
+			const std::string raw = argv[++i];
+			if (!burnin::ParseRunMode(raw, &o->mode)) {
+				std::fprintf(stderr, "nccl_pair: --mode %s is not sweep or soak\n", raw.c_str());
 				return false;
 			}
 		} else if (a == "--sizes" && i + 1 < argc) {
@@ -359,214 +415,63 @@ bool parseArgs(int argc, char **argv, Options *o) {
 		}
 	}
 	if (o->sizes.empty()) o->sizes = {8, 1u << 20, 1u << 23, 1u << 26, 1u << 28};
-	if (o->localMultiGpu) {
-		// rank/nranks/peer are unused under this path; the device count that
-		// takes their place is read from the runtime, not the command line,
-		// because it is a hardware fact rather than something a wrapper decides.
-		return true;
+	if (o->iters < 1 || o->warmup < 0) {
+		std::fprintf(stderr, "nccl_pair: --iters must be at least 1 and --warmup at least 0\n");
+		return false;
 	}
-	// Any rank in [0, nranks), and at least two of them: an all-reduce over one
-	// rank measures nothing. The upper bound is what stops a wrapper bug from
-	// launching a rank the communicator has no room for, which NCCL would report
-	// as a hang rather than as the argument error it is.
+	if (o->mode == burnin::RunMode::Soak && o->durationSeconds <= 0) {
+		std::fprintf(stderr, "nccl_pair: --mode soak needs a positive --duration; a soak of no length is not a soak\n");
+		return false;
+	}
+	if (o->localMultiGpu) return true;
+	// Any rank in [0, nranks), and at least two of them. The upper bound is what
+	// stops a wrapper bug from launching a rank the communicator has no room
+	// for, which NCCL would report as a hang rather than as the argument error
+	// it is.
 	return o->nranks >= 2 && o->rank >= 0 && o->rank < o->nranks;
 }
 
-int runBenchmark(const Options &o) {
+// ── the clique ───────────────────────────────────────────────────────────────
+
+struct Clique {
+	int perRank = 0;  // devices this process drives
+	int total = 0;    // global ranks in the clique
+	int base = 0;     // global rank of this process's device 0
+	std::vector<int> dev;
+	std::vector<ncclComm_t> comms;
+	std::vector<cudaStream_t> streams;
+	std::vector<float *> send, recv;
+	std::vector<int *> vote;
+	// Owners: every early return frees what was made.
+	std::vector<DeviceStream> streamOwners;
+	std::vector<DeviceBuffer<float>> sendOwners, recvOwners;
+	std::vector<DeviceBuffer<int>> voteOwners;
+
+	int global(int i) const { return base + i; }
+};
+
+// visibleDevices counts the devices this process will drive and refuses each
+// one this image has no NCCL kernels for, before any NCCL call: a part NCCL
+// cannot run fails deep inside the first collective, under transport logging.
+// See cuda_arch_gate.h.
+int visibleDevices(const Options &o, int *out) {
 	int devices = 0;
 	CUDA_CHECK(cudaGetDeviceCount(&devices));
 	if (devices < 1) {
 		std::fprintf(stderr, "nccl_pair: no CUDA device visible\n");
 		return kError;
 	}
-	CUDA_CHECK(cudaSetDevice(0));
-
-	cudaDeviceProp prop{};
-	CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
-	std::fprintf(stderr, "nccl_pair: rank %d of %d on %s (sm_%d%d)\n", o.rank, o.nranks, prop.name, prop.major, prop.minor);
-	// Before any NCCL call: a part NCCL has no kernels for fails deep inside the
-	// first collective, under transport logging. See cuda_arch_gate.h.
-	if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, prop.major, prop.minor, prop.name,
-	                                              "NCCL_GENCODE");
-	    !why.empty()) {
-		std::fprintf(stderr, "nccl_pair: %s\n", why.c_str());
+	if (o.localDevices > 0 && devices != o.localDevices) {
+		std::fprintf(stderr,
+		             "nccl_pair: the driver lists %d GPU(s) for this pod but the CUDA runtime sees %d; refusing to "
+		             "measure a different set of devices than the node was counted with\n",
+		             o.localDevices, devices);
 		return kError;
 	}
-
-	int major = 0, minor = 0, patch = 0;
-	ncclGetVersion(&major);
-	minor = (major / 100) % 100;
-	patch = major % 100;
-	std::fprintf(stderr, "nccl_pair: NCCL runtime version %d.%d.%d\n", major / 10000, minor, patch);
-
-	// ── bootstrap ────────────────────────────────────────────────────────────
-	ncclUniqueId id;
-	if (o.rank == 0) {
-		NCCL_CHECK(ncclGetUniqueId(&id));
-		if (serveUniqueId(o.port, o.nranks, id) != 0) {
-			std::fprintf(stderr, "nccl_pair: could not publish the bootstrap handle on port %d\n", o.port);
-			return kError;
-		}
-	} else {
-		if (fetchUniqueId(o.peer, o.port, &id) != 0) return kError;
-	}
-
-	// The largest buffer is allocated ONCE and reused for every size, so the
-	// measurement is of the collective and not of an allocator.
-	size_t maxBytes = 0;
-	for (size_t s : o.sizes) maxBytes = s > maxBytes ? s : maxBytes;
-	size_t maxCount = maxBytes / sizeof(float);
-	if (maxCount == 0) maxCount = 1;
-
-	// Owned by the handles below, so every CUDA_CHECK early return frees them;
-	// sendBuf/recvBuf/stream are non-owning views of the same handles.
-	DeviceBuffer<float> sendOwner, recvOwner;
-	CUDA_CHECK(sendOwner.alloc(maxCount));
-	CUDA_CHECK(recvOwner.alloc(maxCount));
-	float *sendBuf = sendOwner.get(), *recvBuf = recvOwner.get();
-
-	// Each rank contributes a rank- AND index-dependent integer pattern,
-	// (rank+1) * (1 + i%251), so a correct SUM all-reduce leaves
-	// (nranks*(nranks+1)/2) * (1 + i%251) in element i. An all-ones buffer could
-	// not tell misrouted or reordered data from correct data, since every
-	// element and every rank looked the same; here a dropped or duplicated rank
-	// contribution, or elements landing at the wrong index, each change the sum.
-	// All values and partial sums are small integers, exactly representable in
-	// float, so the comparison is exact whatever order NCCL reduces in.
-	std::vector<float> host(maxCount);
-	for (size_t i = 0; i < maxCount; ++i) {
-		host[i] = static_cast<float>((o.rank + 1) * static_cast<int>(1 + i % 251));
-	}
-	CUDA_CHECK(cudaMemcpy(sendBuf, host.data(), maxCount * sizeof(float), cudaMemcpyHostToDevice));
-
-	DeviceStream streamOwner;
-	CUDA_CHECK(streamOwner.create());
-	cudaStream_t stream = streamOwner.get();
-
-	ncclComm_t comm;
-	NCCL_CHECK(ncclCommInitRank(&comm, o.nranks, id, o.rank));
-
-	long long wrong = 0;
-
-	for (size_t bytes : o.sizes) {
-		size_t count = bytes / sizeof(float);
-		if (count == 0) count = 1;
-
-		for (int i = 0; i < o.warmup; ++i) {
-			NCCL_CHECK(ncclAllReduce(sendBuf, recvBuf, count, ncclFloat, ncclSum, comm, stream));
-		}
-		CUDA_CHECK(cudaStreamSynchronize(stream));
-
-		auto t0 = std::chrono::steady_clock::now();
-		for (int i = 0; i < o.iters; ++i) {
-			NCCL_CHECK(ncclAllReduce(sendBuf, recvBuf, count, ncclFloat, ncclSum, comm, stream));
-		}
-		CUDA_CHECK(cudaStreamSynchronize(stream));
-		auto t1 = std::chrono::steady_clock::now();
-
-		double seconds = std::chrono::duration<double>(t1 - t0).count() / static_cast<double>(o.iters);
-		double actualBytes = static_cast<double>(count * sizeof(float));
-		double algbw = actualBytes / seconds / 1e9; // GB/s, decimal, as nccl-tests reports
-		double busbw = busBandwidth(algbw, o.nranks);
-
-		// Correctness, checked at every size rather than once: a fault that only
-		// appears above a protocol switchover threshold (NCCL changes algorithm
-		// with message size) would be invisible to a single-size check.
-		std::vector<float> back(count);
-		CUDA_CHECK(cudaMemcpy(back.data(), recvBuf, count * sizeof(float), cudaMemcpyDeviceToHost));
-		const int rankSum = o.nranks * (o.nranks + 1) / 2;
-		for (size_t i = 0; i < count; ++i) {
-			const float expect = static_cast<float>(rankSum * static_cast<int>(1 + i % 251));
-			if (back[i] != expect) ++wrong;
-		}
-
-		std::printf("RESULT size_bytes=%zu time_us=%.3f algbw_gbs=%.4f busbw_gbs=%.4f\n",
-		            count * sizeof(float), seconds * 1e6, algbw, busbw);
-		std::fflush(stdout);
-	}
-
-	std::printf("RESULT_WRONG %lld\n", wrong);
-	std::fflush(stdout);
-
-	ncclCommDestroy(comm);
-	return kOK; // streamOwner, sendOwner and recvOwner release here
-}
-
-// launchGroup issues one collective across every device, batched as a SINGLE
-// NCCL group so the N per-device calls execute as one synchronized operation
-// rather than N independent ones. AllToAll has no native NCCL primitive — it
-// is composed from nranks*nranks point-to-point ncclSend/ncclRecv pairs inside
-// the same group, the pattern NCCL's own user guide gives for implementing an
-// all-to-all; every other collective is one native call per device.
-//
-// A device must be cudaSetDevice'd as current immediately before the NCCL call
-// that targets it, group or not — NCCL routes each call by the CURRENT device,
-// not by which comms[i] was passed.
-int launchGroup(burnin::Collective collective, int devices, const std::vector<int> &devList,
-                 std::vector<ncclComm_t> &comms, std::vector<cudaStream_t> &streams,
-                 std::vector<float *> &sendBufs, std::vector<float *> &recvBufs,
-                 const burnin::BufferPlan &plan) {
-	NCCL_CHECK(ncclGroupStart());
-	if (collective == burnin::Collective::AllToAll) {
-		for (int i = 0; i < devices; ++i) {
-			CUDA_CHECK(cudaSetDevice(devList[i]));
-			for (int j = 0; j < devices; ++j) {
-				NCCL_CHECK(ncclSend(sendBufs[i] + static_cast<size_t>(j) * plan.ChunkCount, plan.ChunkCount,
-				                     ncclFloat, j, comms[i], streams[i]));
-				NCCL_CHECK(ncclRecv(recvBufs[i] + static_cast<size_t>(j) * plan.ChunkCount, plan.ChunkCount,
-				                     ncclFloat, j, comms[i], streams[i]));
-			}
-		}
-	} else {
-		for (int i = 0; i < devices; ++i) {
-			CUDA_CHECK(cudaSetDevice(devList[i]));
-			switch (collective) {
-			case burnin::Collective::AllReduce:
-				NCCL_CHECK(
-				    ncclAllReduce(sendBufs[i], recvBufs[i], plan.SendCount, ncclFloat, ncclSum, comms[i], streams[i]));
-				break;
-			case burnin::Collective::AllGather:
-				NCCL_CHECK(ncclAllGather(sendBufs[i], recvBufs[i], plan.SendCount, ncclFloat, comms[i], streams[i]));
-				break;
-			case burnin::Collective::ReduceScatter:
-				NCCL_CHECK(ncclReduceScatter(sendBufs[i], recvBufs[i], plan.RecvCount, ncclFloat, ncclSum, comms[i],
-				                              streams[i]));
-				break;
-			case burnin::Collective::AllToAll:
-				break;  // handled above; unreachable here
-			}
-		}
-	}
-	NCCL_CHECK(ncclGroupEnd());
-	return kOK;
-}
-
-// runLocalMultiGpu is the SECOND path — see the file header. One process,
-// every visible device, one collective chosen by --collective, joined via
-// ncclCommInitAll rather than the bootstrap handshake runBenchmark uses.
-//
-// It ignores o.rank, o.nranks, o.peer and o.port entirely: there is one
-// process and it never talks to another, so none of those has a meaning here.
-int runLocalMultiGpu(const Options &o) {
-	int devices = 0;
-	CUDA_CHECK(cudaGetDeviceCount(&devices));
-	// The wrapper (main.go) already refuses fewer than two devices before ever
-	// invoking this binary — a POSITIVE check on the device count, never on
-	// BURNIN_ROLE/BURNIN_RANK being absent (see main.go's runNodeScope). Reaching
-	// here with devices<2 means the two disagree about the hardware, so refuse
-	// loudly rather than silently measure a "collective" with no second rank.
-	if (devices < 2) {
-		std::fprintf(stderr, "nccl_pair: --local-multi-gpu needs at least 2 visible devices, found %d\n", devices);
-		return kError;
-	}
-
-	std::vector<int> devList(devices);
-	for (int i = 0; i < devices; ++i) devList[i] = i;
-
 	for (int i = 0; i < devices; ++i) {
 		cudaDeviceProp prop{};
 		CUDA_CHECK(cudaGetDeviceProperties(&prop, i));
-		std::fprintf(stderr, "nccl_pair: device %d of %d: %s (sm_%d%d)\n", i, devices, prop.name, prop.major,
+		std::fprintf(stderr, "nccl_pair: local device %d of %d: %s (sm_%d%d)\n", i, devices, prop.name, prop.major,
 		             prop.minor);
 		if (const std::string why = cudaarch::refusal(cudaarch::kBuiltTargets, prop.major, prop.minor, prop.name,
 		                                              "NCCL_GENCODE");
@@ -575,197 +480,357 @@ int runLocalMultiGpu(const Options &o) {
 			return kError;
 		}
 	}
-	int nvVer = 0;
-	ncclGetVersion(&nvVer);
-	std::fprintf(stderr, "nccl_pair: NCCL runtime version %d.%d.%d; collective=%s\n", nvVer / 10000,
-	             (nvVer / 100) % 100, nvVer % 100, burnin::CollectiveName(o.collective));
+	int ver = 0;
+	ncclGetVersion(&ver);
+	std::fprintf(stderr, "nccl_pair: NCCL runtime version %d.%d.%d\n", ver / 10000, (ver / 100) % 100, ver % 100);
+	*out = devices;
+	return kOK;
+}
 
-	std::vector<ncclComm_t> comms(devices);
-	NCCL_CHECK(ncclCommInitAll(comms.data(), devices, devList.data()));
-
-	// The largest buffer is allocated ONCE per device and reused for every
-	// size, exactly as runBenchmark does — the measurement is of the
-	// collective, not of an allocator.
-	size_t maxTotal = 0;
-	for (size_t s : o.sizes) maxTotal = s > maxTotal ? s : maxTotal;
-	size_t maxCount = maxTotal / sizeof(float);
-	if (maxCount == 0) maxCount = 1;
-	const burnin::BufferPlan maxPlan = burnin::PlanBuffers(o.collective, maxCount, devices);
-
-	std::vector<cudaStream_t> streams(devices);
-	std::vector<float *> sendBufs(devices), recvBufs(devices);
-	// The owners; streams/sendBufs/recvBufs above are non-owning views, so the
-	// early returns below free what was made. Destroyed per device, with that
-	// device current, on the normal path.
-	std::vector<DeviceStream> streamOwners(devices);
-	std::vector<DeviceBuffer<float>> sendOwners(devices), recvOwners(devices);
-
-	for (int i = 0; i < devices; ++i) {
-		CUDA_CHECK(cudaSetDevice(devList[i]));
-		CUDA_CHECK(streamOwners[i].create());
-		streams[i] = streamOwners[i].get();
-		CUDA_CHECK(sendOwners[i].alloc(maxPlan.BufElements));
-		sendBufs[i] = sendOwners[i].get();
-		CUDA_CHECK(recvOwners[i].alloc(maxPlan.BufElements));
-		recvBufs[i] = recvOwners[i].get();
-
-		// Seeded ONCE, at the largest allocation, and never again — for
-		// AllReduce, ReduceScatter and AllGather ONLY. AllReduce and
-		// ReduceScatter sum a constant (1.0), and AllGather fills the WHOLE
-		// buffer with one value keyed on this device's index; neither pattern
-		// depends on where a chunk boundary falls, so the same seed is correct
-		// at every swept size. AllToAll is NOT seeded here — see the per-size
-		// loop below for why.
-		std::vector<float> host(maxPlan.BufElements);
-		switch (o.collective) {
-		case burnin::Collective::AllReduce:
-		case burnin::Collective::ReduceScatter:
-			std::fill(host.begin(), host.end(), 1.0f);
-			CUDA_CHECK(cudaMemcpy(sendBufs[i], host.data(), maxPlan.BufElements * sizeof(float), cudaMemcpyHostToDevice));
-			break;
-		case burnin::Collective::AllGather:
-			std::fill(host.begin(), host.end(), burnin::SeedForAllGather(i));
-			CUDA_CHECK(cudaMemcpy(sendBufs[i], host.data(), maxPlan.BufElements * sizeof(float), cudaMemcpyHostToDevice));
-			break;
-		case burnin::Collective::AllToAll:
-			break;  // seeded per size, below — see why there
-		}
-	}
-
-	long long wrong = 0;
-
-	for (size_t bytes : o.sizes) {
-		size_t totalCount = bytes / sizeof(float);
-		if (totalCount == 0) totalCount = 1;
-		const burnin::BufferPlan plan = burnin::PlanBuffers(o.collective, totalCount, devices);
-
-		// AllToAll's seed is keyed on CHUNK OFFSET (which peer a range of
-		// elements is destined for), and the chunk size varies with the swept
-		// message size — plan.ChunkCount here is smaller than maxPlan.ChunkCount
-		// at every size but the largest. Seeding once at the max layout and
-		// launching at a smaller layout would read each peer's data from the
-		// WRONG offset (every peer but the last would receive peer 0's chunk),
-		// which the correctness check would then report as a hardware
-		// miscompare that never happened — a fabricated Fail, permanent and
-		// never retried, on hardware that measured nothing wrong. So this is
-		// reseeded at THIS size's own chunk boundaries before every size.
-		if (o.collective == burnin::Collective::AllToAll) {
-			for (int i = 0; i < devices; ++i) {
-				// AllToAll's BufElements is SendCount == RecvCount == the full
-				// reconstructed total (ChunkCount * devices) — see PlanBuffers.
-				std::vector<float> host(plan.BufElements, 0.0f);
-				for (int j = 0; j < devices; ++j) {
-					const float v = burnin::SeedForAllToAll(i, j);
-					const size_t base = static_cast<size_t>(j) * plan.ChunkCount;
-					for (size_t k = 0; k < plan.ChunkCount && base + k < host.size(); ++k) host[base + k] = v;
-				}
-				CUDA_CHECK(cudaSetDevice(devList[i]));
-				CUDA_CHECK(cudaMemcpy(sendBufs[i], host.data(), host.size() * sizeof(float), cudaMemcpyHostToDevice));
-			}
-		}
-
-		for (int w = 0; w < o.warmup; ++w) {
-			int rc = launchGroup(o.collective, devices, devList, comms, streams, sendBufs, recvBufs, plan);
-			if (rc != kOK) return rc;
-		}
-		for (int i = 0; i < devices; ++i) {
-			CUDA_CHECK(cudaSetDevice(devList[i]));
-			CUDA_CHECK(cudaStreamSynchronize(streams[i]));
-		}
-
-		auto t0 = std::chrono::steady_clock::now();
-		for (int it = 0; it < o.iters; ++it) {
-			int rc = launchGroup(o.collective, devices, devList, comms, streams, sendBufs, recvBufs, plan);
-			if (rc != kOK) return rc;
-		}
-		for (int i = 0; i < devices; ++i) {
-			CUDA_CHECK(cudaSetDevice(devList[i]));
-			CUDA_CHECK(cudaStreamSynchronize(streams[i]));
-		}
-		auto t1 = std::chrono::steady_clock::now();
-
-		// The swept size IS the total collective payload — the same "count" the
-		// original path has always used, so a fleet reading busBandwidthGBs
-		// against a swept size reads it against the same numbers whichever path
-		// produced it. algbw is bytes moved per device per second, matching
-		// nccl-tests' own convention of reporting per-rank throughput.
-		double seconds = std::chrono::duration<double>(t1 - t0).count() / static_cast<double>(o.iters);
-		double actualBytes = static_cast<double>(totalCount * sizeof(float));
-		double algbw = actualBytes / seconds / 1e9;
-		double busbw = burnin::BusBandwidth(o.collective, algbw, devices);
-
-		// Correctness, checked at every size — the same reasoning runBenchmark
-		// already gives: a fault that only appears above a protocol switchover
-		// threshold would be invisible to a single-size check.
-		for (int i = 0; i < devices; ++i) {
-			// Every device is cudaSetDevice'd as current before the call that
-			// targets it, group or not — see launchGroup's own comment. The
-			// same rule applies here: cudaMemcpy is UVA-transparent across
-			// devices on this project's own toolchain, but this loop otherwise
-			// enters with whichever device the prior synchronize loop left
-			// current, and depending on that rather than stating it is the kind
-			// of implicit assumption this file elsewhere refuses to make.
-			CUDA_CHECK(cudaSetDevice(devList[i]));
-			std::vector<float> back(plan.RecvCount);
-			CUDA_CHECK(cudaMemcpy(back.data(), recvBufs[i], plan.RecvCount * sizeof(float), cudaMemcpyDeviceToHost));
-			switch (o.collective) {
-			case burnin::Collective::AllReduce:
-			case burnin::Collective::ReduceScatter: {
-				const float expect = static_cast<float>(devices);
-				for (float v : back) {
-					if (v != expect) ++wrong;
-				}
-				break;
-			}
-			case burnin::Collective::AllGather:
-				for (int seg = 0; seg < devices; ++seg) {
-					const float expect = burnin::ExpectedAllGatherSegment(seg);
-					const size_t base = static_cast<size_t>(seg) * plan.SendCount;
-					for (size_t k = 0; k < plan.SendCount && base + k < back.size(); ++k) {
-						if (back[base + k] != expect) ++wrong;
-					}
-				}
-				break;
-			case burnin::Collective::AllToAll:
-				for (int sender = 0; sender < devices; ++sender) {
-					const float expect = burnin::ExpectedAllToAllChunk(sender, i);
-					const size_t base = static_cast<size_t>(sender) * plan.ChunkCount;
-					for (size_t k = 0; k < plan.ChunkCount && base + k < back.size(); ++k) {
-						if (back[base + k] != expect) ++wrong;
-					}
-				}
-				break;
-			}
-		}
-
-		std::printf("RESULT size_bytes=%zu time_us=%.3f algbw_gbs=%.4f busbw_gbs=%.4f\n", totalCount * sizeof(float),
-		            seconds * 1e6, algbw, busbw);
-		std::fflush(stdout);
-	}
-
-	std::printf("RESULT_WRONG %lld\n", wrong);
-	std::fflush(stdout);
-
-	for (int i = 0; i < devices; ++i) {
-		CUDA_CHECK(cudaSetDevice(devList[i]));
-		ncclCommDestroy(comms[i]);
-		streamOwners[i].reset();
-		sendOwners[i].reset();
-		recvOwners[i].reset();
+// allocate gives every local device its stream, its two buffers sized for the
+// largest plan, and the one-int buffer the stop vote is reduced in.
+int allocate(Clique &c, size_t bufElements) {
+	c.streams.resize(c.perRank);
+	c.send.resize(c.perRank);
+	c.recv.resize(c.perRank);
+	c.vote.resize(c.perRank);
+	c.streamOwners.resize(c.perRank);
+	c.sendOwners.resize(c.perRank);
+	c.recvOwners.resize(c.perRank);
+	c.voteOwners.resize(c.perRank);
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(c.streamOwners[i].create());
+		c.streams[i] = c.streamOwners[i].get();
+		CUDA_CHECK(c.sendOwners[i].alloc(bufElements));
+		c.send[i] = c.sendOwners[i].get();
+		CUDA_CHECK(c.recvOwners[i].alloc(bufElements));
+		c.recv[i] = c.recvOwners[i].get();
+		CUDA_CHECK(c.voteOwners[i].alloc(1));
+		c.vote[i] = c.voteOwners[i].get();
 	}
 	return kOK;
 }
 
-} // namespace
+void release(Clique &c) {
+	for (int i = 0; i < c.perRank; ++i) {
+		(void)cudaSetDevice(c.dev[i]);
+		if (i < static_cast<int>(c.comms.size()) && c.comms[i] != nullptr) ncclCommDestroy(c.comms[i]);
+		c.streamOwners[i].reset();
+		c.sendOwners[i].reset();
+		c.recvOwners[i].reset();
+		c.voteOwners[i].reset();
+	}
+}
+
+// launch issues one collective on every local device, batched as ONE NCCL
+// group. A device must be cudaSetDevice'd as current immediately before the
+// NCCL call that targets it — NCCL routes each call by the current device.
+//
+// AllToAll has no native NCCL primitive; it is composed from a send and a
+// receive per peer inside the group, the pattern NCCL's user guide gives.
+// SendRecv is nccl-tests' ring: send to global rank g+1, receive from g-1.
+// Peers are GLOBAL ranks, so a device's peer may be on another node.
+int launch(Clique &c, burnin::Collective coll, const burnin::BufferPlan &plan) {
+	NCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		switch (coll) {
+		case burnin::Collective::AllReduce:
+			NCCL_CHECK(ncclAllReduce(c.send[i], c.recv[i], plan.SendCount, ncclFloat, ncclSum, c.comms[i], c.streams[i]));
+			break;
+		case burnin::Collective::AllGather:
+			NCCL_CHECK(ncclAllGather(c.send[i], c.recv[i], plan.SendCount, ncclFloat, c.comms[i], c.streams[i]));
+			break;
+		case burnin::Collective::ReduceScatter:
+			NCCL_CHECK(
+			    ncclReduceScatter(c.send[i], c.recv[i], plan.RecvCount, ncclFloat, ncclSum, c.comms[i], c.streams[i]));
+			break;
+		case burnin::Collective::AllToAll:
+			for (int p = 0; p < c.total; ++p) {
+				const size_t off = static_cast<size_t>(p) * plan.ChunkCount;
+				NCCL_CHECK(ncclSend(c.send[i] + off, plan.ChunkCount, ncclFloat, p, c.comms[i], c.streams[i]));
+				NCCL_CHECK(ncclRecv(c.recv[i] + off, plan.ChunkCount, ncclFloat, p, c.comms[i], c.streams[i]));
+			}
+			break;
+		case burnin::Collective::SendRecv: {
+			const int g = c.global(i);
+			NCCL_CHECK(ncclSend(c.send[i], plan.SendCount, ncclFloat, burnin::RingSendPeer(g, c.total), c.comms[i],
+			                    c.streams[i]));
+			NCCL_CHECK(ncclRecv(c.recv[i], plan.RecvCount, ncclFloat, burnin::RingRecvPeer(g, c.total), c.comms[i],
+			                    c.streams[i]));
+			break;
+		}
+		}
+	}
+	NCCL_CHECK(ncclGroupEnd());
+	return kOK;
+}
+
+int syncAll(Clique &c) {
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(cudaStreamSynchronize(c.streams[i]));
+	}
+	return kOK;
+}
+
+// seed writes each local device's send buffer with ITS global rank's pattern
+// for THIS plan (collective.h, FillSend). Reseeded for every swept size: the
+// AllToAll pattern depends on the plan's chunk boundaries.
+int seed(Clique &c, burnin::Collective coll, const burnin::BufferPlan &plan) {
+	std::vector<float> host(plan.SendCount);
+	for (int i = 0; i < c.perRank; ++i) {
+		burnin::FillSend(coll, c.global(i), c.total, plan, host.data());
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(cudaMemcpy(c.send[i], host.data(), host.size() * sizeof(float), cudaMemcpyHostToDevice));
+	}
+	return kOK;
+}
+
+// clearRecv zeroes every receive buffer, so a collective that silently writes
+// nothing cannot be judged on what an EARLIER launch left there. No pattern
+// value is zero, so an unwritten element always reads as a miscompare.
+int clearRecv(Clique &c, const burnin::BufferPlan &plan) {
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(cudaMemsetAsync(c.recv[i], 0, plan.RecvCount * sizeof(float), c.streams[i]));
+	}
+	return syncAll(c);
+}
+
+// check reads every local device's receive buffer back and counts what is not
+// what the collective must have produced. Every rank checks its own devices:
+// a miscompare on rank 5 is corruption on rank 5's node, and rank 0's clean
+// buffers say nothing about it.
+int check(Clique &c, burnin::Collective coll, const burnin::BufferPlan &plan, long long *wrong) {
+	std::vector<float> back(plan.RecvCount);
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(cudaMemcpy(back.data(), c.recv[i], back.size() * sizeof(float), cudaMemcpyDeviceToHost));
+		*wrong += burnin::CountWrong(coll, c.global(i), c.total, plan, back.data());
+	}
+	return kOK;
+}
+
+// agreeStop MAX-reduces every rank's StopVote over the clique itself, so every
+// rank leaves the soak on the same batch. See collective.h's StopVote.
+int agreeStop(Clique &c, int myVote, bool *stop) {
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		CUDA_CHECK(cudaMemcpy(c.vote[i], &myVote, sizeof(int), cudaMemcpyHostToDevice));
+	}
+	NCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < c.perRank; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		NCCL_CHECK(ncclAllReduce(c.vote[i], c.vote[i], 1, ncclInt32, ncclMax, c.comms[i], c.streams[i]));
+	}
+	NCCL_CHECK(ncclGroupEnd());
+	int rc = syncAll(c);
+	if (rc != kOK) return rc;
+	int agreed = 0;
+	CUDA_CHECK(cudaSetDevice(c.dev[0]));
+	CUDA_CHECK(cudaMemcpy(&agreed, c.vote[0], sizeof(int), cudaMemcpyDeviceToHost));
+	*stop = agreed != 0;
+	return kOK;
+}
+
+// movedBytes is what one collective of this plan moves, in nccl-tests'
+// convention (count * typesize, times nranks where nccl-tests' count is per
+// rank): the reduced or gathered total. It differs from the requested size only
+// when the size does not divide by the rank count.
+double movedBytes(const burnin::BufferPlan &plan) { return static_cast<double>(plan.BufElements * sizeof(float)); }
+
+// run is the whole measurement once the clique exists: the sweep, then (in
+// soak mode) the largest size until the duration is spent. Every line it prints
+// is described in the file header.
+int run(Clique &c, const Options &o) {
+	const burnin::Collective coll = o.collective;
+	if ((coll == burnin::Collective::AllReduce || coll == burnin::Collective::ReduceScatter) &&
+	    !burnin::ReductionIsExact(c.total)) {
+		std::fprintf(stderr, "nccl_pair: a %d-rank %s exceeds float32's exact-integer range for this runner's data "
+		                     "pattern, so a correct result could not be told from a wrong one\n",
+		             c.total, burnin::CollectiveName(coll));
+		return kError;
+	}
+	std::printf("RESULT_CLIQUE ranks=%d local=%d collective=%s mode=%s\n", c.total, c.perRank,
+	            burnin::CollectiveName(coll), burnin::RunModeName(o.mode));
+	std::fflush(stdout);
+
+	size_t maxCount = 1;
+	for (size_t s : o.sizes) maxCount = std::max(maxCount, s / sizeof(float));
+	const burnin::BufferPlan maxPlan = burnin::PlanBuffers(coll, maxCount, c.total);
+	if (int rc = allocate(c, std::max(maxPlan.BufElements, maxPlan.SendCount)); rc != kOK) return rc;
+
+	const auto started = std::chrono::steady_clock::now();
+	auto elapsed = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
+	long long wrong = 0;
+
+	for (size_t bytes : o.sizes) {
+		size_t count = bytes / sizeof(float);
+		if (count == 0) count = 1;
+		const burnin::BufferPlan plan = burnin::PlanBuffers(coll, count, c.total);
+		int rc = seed(c, coll, plan);
+		for (int w = 0; rc == kOK && w < o.warmup; ++w) rc = launch(c, coll, plan);
+		if (rc == kOK) rc = syncAll(c);
+		// Cleared AFTER the warm-up, so the timed launches alone must fill it.
+		if (rc == kOK) rc = clearRecv(c, plan);
+		if (rc != kOK) return rc;
+
+		const auto t0 = std::chrono::steady_clock::now();
+		for (int it = 0; it < o.iters; ++it) {
+			if ((rc = launch(c, coll, plan)) != kOK) return rc;
+		}
+		if ((rc = syncAll(c)) != kOK) return rc;
+		const double seconds =
+		    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / static_cast<double>(o.iters);
+
+		// Correctness at every size: a fault that appears only above a protocol
+		// switchover threshold (NCCL changes algorithm with message size) would be
+		// invisible to a single-size check.
+		if ((rc = check(c, coll, plan, &wrong)) != kOK) return rc;
+
+		const double algbw = movedBytes(plan) / seconds / 1e9;  // GB/s, decimal, as nccl-tests reports
+		const double busbw = burnin::BusBandwidth(coll, algbw, c.total);
+		std::printf("RESULT size_bytes=%zu time_us=%.3f algbw_gbs=%.4f busbw_gbs=%.4f\n", count * sizeof(float),
+		            seconds * 1e6, algbw, busbw);
+		std::fflush(stdout);
+	}
+
+	if (o.mode == burnin::RunMode::Soak) {
+		const burnin::BufferPlan plan = maxPlan;
+		if (int rc = seed(c, coll, plan); rc != kOK) return rc;
+		burnin::SoakStats soak;
+		burnin::SnapshotClock clock(o.snapshotSeconds);
+		long seq = 0;
+		bool stop = false;
+		while (!stop) {
+			int rc = clearRecv(c, plan);
+			if (rc != kOK) return rc;
+			const auto t0 = std::chrono::steady_clock::now();
+			for (int b = 0; b < burnin::kSoakBatch; ++b) {
+				if ((rc = launch(c, coll, plan)) != kOK) return rc;
+			}
+			if ((rc = syncAll(c)) != kOK) return rc;
+			const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() /
+			                       static_cast<double>(burnin::kSoakBatch);
+			if (seconds > 0) {
+				const double algbw = movedBytes(plan) / seconds / 1e9;
+				soak.observe(algbw, burnin::BusBandwidth(coll, algbw, c.total));
+			}
+			// Every batch's data is checked, not only the last: a fault that comes
+			// and goes in a long soak is the one worth finding.
+			if ((rc = check(c, coll, plan, &wrong)) != kOK) return rc;
+			const double now = elapsed();
+			if (clock.Due(now)) {
+				std::printf("SNAPSHOT seq=%ld elapsed_s=%.2f batches=%lld wrong=%lld min_busbw_gbs=%.4f "
+				            "min_algbw_gbs=%.4f last_busbw_gbs=%.4f\n",
+				            ++seq, now, soak.batches, wrong, soak.minBusBw, soak.minAlgBw, soak.lastBusBw);
+				std::fflush(stdout);
+			}
+			if ((rc = agreeStop(c, burnin::StopVote(now, o.durationSeconds), &stop)) != kOK) return rc;
+		}
+		if (soak.any) {
+			std::printf("RESULT_SOAK batches=%lld min_busbw_gbs=%.4f min_algbw_gbs=%.4f elapsed_s=%.2f\n",
+			            soak.batches, soak.minBusBw, soak.minAlgBw, elapsed());
+		}
+		std::fprintf(stderr, "nccl_pair: soak: %lld batch(es) of %d at %zu bytes, worst busbw=%.4f GB/s\n",
+		             soak.batches, burnin::kSoakBatch, maxCount * sizeof(float), soak.minBusBw);
+	}
+
+	std::printf("RESULT_WRONG %lld\n", wrong);
+	std::fflush(stdout);
+	return kOK;
+}
+
+// runMultiNode: Pair and Group scope. This process is rank o.rank of o.nranks;
+// every device it sees joins the clique as a global rank of its own.
+int runMultiNode(const Options &o) {
+	int devices = 0;
+	if (int rc = visibleDevices(o, &devices); rc != kOK) return rc;
+	std::fprintf(stderr, "nccl_pair: rank %d of %d driving %d device(s)\n", o.rank, o.nranks, devices);
+
+	// ── bootstrap ────────────────────────────────────────────────────────────
+	ncclUniqueId id;
+	std::string refused;
+	if (o.rank == 0) {
+		NCCL_CHECK(ncclGetUniqueId(&id));
+		const int rc = serveUniqueId(o.port, o.nranks, devices, id, &refused);
+		if (rc == 1) {
+			std::fprintf(stderr, "nccl_pair: %s\n", refused.c_str());
+			return kError;
+		}
+		if (rc != 0) {
+			std::fprintf(stderr, "nccl_pair: could not publish the bootstrap handle on port %d\n", o.port);
+			return kError;
+		}
+	} else {
+		const int rc = fetchUniqueId(o.peer, o.port, devices, &id, &refused);
+		if (rc == 1) std::fprintf(stderr, "nccl_pair: %s\n", refused.c_str());
+		if (rc != 0) return kError;
+	}
+
+	Clique c;
+	c.perRank = devices;
+	c.total = burnin::TotalRanks(o.nranks, devices);
+	c.base = burnin::GlobalRank(o.rank, 0, devices);
+	for (int i = 0; i < devices; ++i) c.dev.push_back(i);
+	c.comms.assign(devices, nullptr);
+
+	// Several devices in one process join the clique inside ONE group, each with
+	// its own global rank; outside a group the first init would block waiting
+	// for the others.
+	NCCL_CHECK(ncclGroupStart());
+	for (int i = 0; i < devices; ++i) {
+		CUDA_CHECK(cudaSetDevice(c.dev[i]));
+		NCCL_CHECK(ncclCommInitRank(&c.comms[i], c.total, id, c.global(i)));
+	}
+	NCCL_CHECK(ncclGroupEnd());
+	std::fprintf(stderr, "nccl_pair: joined a clique of %d rank(s): %d node(s) x %d device(s)\n", c.total, o.nranks,
+	             devices);
+
+	const int rc = run(c, o);
+	release(c);
+	return rc;
+}
+
+// runLocalMultiGpu: Node scope. One process, every visible device, joined via
+// ncclCommInitAll. The wrapper (main.go) refuses fewer than two devices before
+// invoking this binary — a POSITIVE check on the device count, never on
+// BURNIN_ROLE/BURNIN_RANK being absent — so fewer here means the two disagree
+// about the hardware, and it is refused loudly.
+int runLocalMultiGpu(const Options &o) {
+	int devices = 0;
+	if (int rc = visibleDevices(o, &devices); rc != kOK) return rc;
+	if (devices < 2) {
+		std::fprintf(stderr, "nccl_pair: --local-multi-gpu needs at least 2 visible devices, found %d\n", devices);
+		return kError;
+	}
+	Clique c;
+	c.perRank = devices;
+	c.total = devices;
+	c.base = 0;
+	for (int i = 0; i < devices; ++i) c.dev.push_back(i);
+	c.comms.assign(devices, nullptr);
+	NCCL_CHECK(ncclCommInitAll(c.comms.data(), devices, c.dev.data()));
+
+	const int rc = run(c, o);
+	release(c);
+	return rc;
+}
+
+}  // namespace
 
 int main(int argc, char **argv) {
 	Options o;
 	if (!parseArgs(argc, argv, &o)) {
 		std::fprintf(stderr,
 		             "usage: nccl_pair --rank <0..nranks-1> --nranks <N, at least 2> [--peer <ipv4>] [--port N]\n"
-		             "                 [--warmup N] [--iters N] [--sizes b1,b2,...]\n"
-		             "   or: nccl_pair --local-multi-gpu [--collective allreduce|allgather|reducescatter|alltoall]\n"
-		             "                 [--warmup N] [--iters N] [--sizes b1,b2,...]\n");
+		             "                 [common options]\n"
+		             "   or: nccl_pair --local-multi-gpu [common options]\n"
+		             "common: [--collective allreduce|allgather|reducescatter|alltoall|sendrecv]\n"
+		             "        [--mode sweep|soak] [--duration S] [--snapshot-seconds S] [--local-devices N]\n"
+		             "        [--warmup N] [--iters N] [--sizes b1,b2,...]\n");
 		return kError;
 	}
 	if (o.localMultiGpu) return runLocalMultiGpu(o);
@@ -773,5 +838,5 @@ int main(int argc, char **argv) {
 		std::fprintf(stderr, "nccl_pair: rank %d needs --peer (the address rank 0 answers on)\n", o.rank);
 		return kError;
 	}
-	return runBenchmark(o);
+	return runMultiNode(o);
 }

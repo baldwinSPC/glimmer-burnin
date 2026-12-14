@@ -141,14 +141,17 @@ Known gaps, left unknown on purpose (each entry's `Notes` says why):
 - Per-GPU power for B200, B300, GB200 and GB300: the primary sources give only
   system or rack power, or an architecture-wide maximum.
 - Host PCIe for B200 and GB200, and NVLink support for the RTX PRO 6000
-  Workstation and Server Editions: no primary source consulted states it.
+  Workstation Edition: no primary source consulted states it. (The Server
+  Edition's product brief states NVLink is not supported.)
 - Link count for H100 PCIe: the product brief gives lanes and total bandwidth,
   not links.
 - GB10 memory size: 128 GB and 64 GB configurations share one device ID.
-- Default power limits, except H100 PCIe: datasheets give only the maximum.
-- Max SM and memory clocks, for every part: no entry yet has a value known to
-  be what the driver reports. clockprobe reports its catalog ratios as `n/a`
-  until one is filled in, ideally as a `measured` fact from a real run.
+- Default power limits, except H100 PCIe and the RTX PRO 6000 Server Edition:
+  datasheets give only the maximum.
+- Max SM and memory clocks, for every part except the RTX PRO 6000 Server
+  Edition, whose product brief's boost and memory clocks (2430 and 12481 MHz)
+  are exactly what the driver reported on four cards. clockprobe reports its
+  catalog ratios as `n/a` for a part until one is filled in.
 
 ## Adding or changing an entry
 

@@ -131,6 +131,47 @@ runner-images matrix, which builds it natively on an amd64 host the moment
 this directory is touched by a PR — the same way every other runner here is
 verified.
 
+## Expected values for the first hardware run (#474)
+
+From Intel's published specifications, so the first capture can be checked
+against something other than itself. None of these is a gate.
+
+| Part | PCI ID (`8086:`) | Memory | Bandwidth | Power | Host link |
+|---|---|---|---|---|---|
+| Data Center GPU Max 1550 | `0bd5` | 128 GB HBM2e | 3276.8 GB/s | TDP 600 W | PCIe Gen 5 x16 |
+| Data Center GPU Max 1100 | `0bda` | 48 GB HBM2e | 1228.8 GB/s (see below) | TDP 300 W | PCIe Gen 5 x16 |
+| Data Center GPU Flex 170 | `56c0` | 16 GB GDDR6 | 576 GB/s | TBP 150 W | PCIe 4.0 x16 |
+| Data Center GPU Flex 140 | `56c1` | 12 GB GDDR6 | 336 GB/s | TBP 75 W | PCIe 4.0 x8 |
+
+Sources: the intel.com specification pages
+(`https://www.intel.com/content/www/us/en/products/sku/<n>/.../specifications.html`,
+SKUs 232873, 232876, 230019 and 230020), and the kernel's
+`include/drm/intel/pciids.h` (`INTEL_PVC_IDS` holds `0bd5` and `0bda`,
+`INTEL_ATS_M150_IDS` `56c0` and `56c2`, `INTEL_ATS_M75_IDS` `56c1`). A Max 1100
+datasheet is quoted elsewhere at 1.6 TB/s; that figure could not be confirmed
+from the PDF, so the lower ark figure is the one to compare against. Intel
+publishes the Max 1550's Xe Link rate (53 Gbps) but no link count, so Xe Link
+bandwidth has no expected value yet.
+
+`xpu-smi --singletest` IDs, from the XPU Manager user guide
+(`doc/smi_user_guide.md` in github.com/intel/xpumanager): 1 Computation,
+2 Memory Error, 3 Memory Bandwidth, 4 Media Codec, 5 PCIe Bandwidth, 6 Power,
+7 Computation functional, 8 Media Codec functional, 9 Xe Link Throughput. The
+guide gives no per-level test list, so what levels 1-3 run comes from the
+capture.
+
+**The runtime linking assumption is probably wrong in a cluster.** Intel's GPU
+device plugin (`cmd/gpu_plugin/README.md` in intel/intel-device-plugins-for-kubernetes)
+exposes only the `/dev/dri` nodes and expects the user-mode driver to be in
+the image ("UMDs within containers match KMDs used on the nodes"); unlike the
+NVIDIA Container Toolkit, nothing injects `libze_intel_gpu.so.1`. The Level
+Zero loader finds that library on `LD_LIBRARY_PATH` and then a fixed list of
+system library directories (`source/loader/linux/driver_discovery_lin.cpp` in
+oneapi-src/level-zero). So the first run should expect `xpu-smi` to find no
+driver, and the likely fix is to install the GPU user-mode driver in the image.
+That stays a hardware question: which driver version matches the node's kernel
+driver is exactly what the run has to show.
+
 ## Still unverified
 
 Everything past "it builds":

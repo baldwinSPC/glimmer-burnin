@@ -978,6 +978,12 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
 	}),
+	// The same source as gemm-sweep built with Sm100 kernels (#651); the
+	// family gate's refusal of the other family is precision_test.cc's.
+	"gemm-sweep-sm10x": gpuRow(map[caseID][]string{
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
+	}),
 	"gemm-sweep-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"gemm-sweep-rocm/gfx_precision_test.cc"},

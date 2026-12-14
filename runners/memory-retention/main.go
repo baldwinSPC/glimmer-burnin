@@ -158,6 +158,12 @@ func execute(stdout, stderr io.Writer, getenv getenvFunc, root string) (int, str
 	if lockErr != nil {
 		fmt.Fprintf(stderr, "memory-retention: mlock failed, continuing best-effort: %v\n", lockErr)
 	}
+	// A page that goes bad during the hold must reach the verify pass as a
+	// synchronous fault, not kill the runner mid-hold (mcekill_linux.go).
+	if err := optOutOfEarlyMCEKill(); err != nil {
+		fmt.Fprintf(stderr, "memory-retention: could not opt out of early machine-check kill, continuing: %v; "+
+			"where vm.memory_failure_early_kill is 1, a page poisoned mid-hold ends the run without a verdict (Error)\n", err)
+	}
 
 	stop, cleanup := newStopSignal(cfg.durationSeconds)
 	defer cleanup()

@@ -295,6 +295,87 @@ inline ArchCover archCovers(const std::string& builtArch, int computeCapability)
   return ArchCover::Unknown;
 }
 
+// ── which KERNEL family this source implements (#651) ────────────────────────
+//
+// gemm_sweep.cu is one source built into two images. Its fp4 and fp8 cells are
+// CUTLASS 3.x collective kernels, and those are a different INSTRUCTION PATH per
+// family, not a different gencode of one kernel:
+//
+//   | image            | BURNIN_GEMM_KERNEL_FAMILY | fp4 / fp8 kernel           | parts      |
+//   |------------------|---------------------------|----------------------------|------------|
+//   | gemm-sweep       | 12 (the default)          | arch::Sm120, mma.sync      | CC 12.0/.1 |
+//   | gemm-sweep-sm10x | 10                        | arch::Sm100, tcgen05 + TMEM| CC 10.0/.3 |
+//
+// The bf16, tf32 and fp64 cells are CUTLASS 2.x Sm80 kernels whose instructions
+// exist on both families, so they have no family: whether THIS binary can run
+// them on a part is only the cubin question archCovers answers.
+//
+// The family gate runs BEFORE archCovers for the same reason compute-smoke's
+// kernelCovers does: a CC 10.x part fails both against the SM12x image, and only
+// this one is actionable. archCovers alone would tell the operator to rebuild
+// with CUDA_ARCH=sm_100a, which compiles the Sm120 kernel for a part that cannot
+// run it — a loop with no exit.
+enum class FamilyCover {
+  Covers,
+  WrongFamily,  // positively established: this source's kernel is for another family
+  NoFamily,     // the cell is not family-specific (bf16, tf32, fp64)
+};
+
+// familySpecific names the cells whose kernel is chosen per family.
+inline bool familySpecific(Precision p) { return p == Precision::FP4 || p == Precision::FP8; }
+
+// kernelFamilyCovers answers "does this source's kernel for p implement the
+// part's tensor-core path". familyMajor is the compute-capability major the
+// binary's fp4/fp8 kernels were compiled for (BURNIN_GEMM_KERNEL_FAMILY).
+// Called only after scopeOf answered Run, so computeCapability is positive.
+inline FamilyCover kernelFamilyCovers(Precision p, int familyMajor, int computeCapability) {
+  if (!familySpecific(p)) return FamilyCover::NoFamily;
+  return computeCapability / 10 == familyMajor ? FamilyCover::Covers : FamilyCover::WrongFamily;
+}
+
+// imageForFamily names the gemm-sweep image whose fp4/fp8 kernels implement a
+// compute-capability major, or "" where neither does (Hopper's fp8 would be an
+// Sm90 warpgroup kernel, which no gemm-sweep image carries).
+inline std::string imageForFamily(int major) {
+  if (major == 10) return "gemm-sweep-sm10x";
+  if (major == 12) return "gemm-sweep";
+  return "";
+}
+
+// imageHint is the clause a refusal ends with, naming the image that covers the
+// part when one exists. It only ever adds words to a message that is already an
+// Error; no verdict depends on it.
+inline std::string imageHint(int computeCapability) {
+  const std::string img = imageForFamily(computeCapability / 10);
+  if (img.empty()) return "";
+  return std::string(". For compute capability ") + std::to_string(computeCapability / 10) +
+         ".x that is the " + img + " image";
+}
+
+// wrongFamilyMessage names the precision, the kernel this image carries, what
+// the part reports, and which image (if any) implements the part's path — and
+// says plainly that no CUDA_ARCH fixes it, because the tempting rebuild is the
+// loop described above.
+inline std::string wrongFamilyMessage(Precision p, int familyMajor, int computeCapability) {
+  const int devMajor = computeCapability / 10;
+  std::string msg = std::string("GEMM_SWEEP_ERROR: this image's ") + precisionName(p) +
+                    " kernel is cutlass::arch::Sm" + std::to_string(familyMajor) +
+                    "0, for compute capability " + std::to_string(familyMajor) +
+                    ".x, and the device reports " + std::to_string(devMajor) + "." +
+                    std::to_string(computeCapability % 10) +
+                    " — a different tensor-core instruction path, not a different gencode, so "
+                    "rebuilding this image with another CUDA_ARCH would not help. Nothing was "
+                    "measured and the part is UNJUDGED";
+  const std::string img = imageForFamily(devMajor);
+  if (!img.empty()) {
+    msg += "; run the " + img + " image on it";
+  } else {
+    msg += std::string("; no gemm-sweep image implements ") + precisionName(p) +
+           " for this family yet";
+  }
+  return msg;
+}
+
 // mismatchMessage names the image, the part, and the fix — because the reader
 // of a stored Error months later has none of that context, and the runtime's
 // own "no kernel image" (or worse, a device-side assert) names neither.
@@ -304,7 +385,8 @@ inline std::string mismatchMessage(const std::string& builtArch, int computeCapa
          std::to_string(computeCapability / 10) + "." + std::to_string(computeCapability % 10) +
          " — this binary has no kernel for that part, so nothing was measured and the part is "
          "UNJUDGED. Pin the gemm-sweep tag built for this part (or rebuild with the matching "
-         "CUDA_ARCH); this is a statement about which image was pinned, never about the hardware";
+         "CUDA_ARCH); this is a statement about which image was pinned, never about the hardware" +
+         imageHint(computeCapability);
 }
 
 // problemScale says how many times the verified base problem is replicated along

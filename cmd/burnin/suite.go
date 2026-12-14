@@ -293,6 +293,15 @@ func (s *suite) buildPlan(profileName, node string, retries int32, rz *localrun.
 					"the machine cannot be driven from that machine — run it through the operator",
 				t.Name, api.KindNodeCycle)
 		}
+		// DRA claims (#675) are allocated by a Kubernetes DRA driver; a bare
+		// host has none, so running the test without them would measure
+		// whatever --gpus hands the container instead of what was claimed.
+		if plan.HasResourceClaims(t.Spec) {
+			return localrun.Plan{}, nil, fmt.Errorf(
+				"test %q lists resource claims (spec.resourceClaims / spec.resources.claims), which `burnin run` "+
+					"cannot honour: they are allocated by a Kubernetes DRA driver and a bare host has none — "+
+					"run it through the operator, or drop the claims and use --gpus", t.Name)
+		}
 		if t.Spec.Kind == api.KindRedfishOOB {
 			return localrun.Plan{}, nil, fmt.Errorf(
 				"test %q is kind %s, which `burnin run` does not support yet: its BMC credential comes from a "+

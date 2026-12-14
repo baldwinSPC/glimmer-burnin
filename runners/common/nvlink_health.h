@@ -10,7 +10,7 @@
 // Free of CUDA. The three NVML entry points arrive as function pointers in Api
 // (resolved with dlsym from the driver's libnvidia-ml.so.1 by the runner; see
 // nvml_dynamic.h for why nothing is linked), so nvlink_health_test.cc drives
-// every branch with fakes. It replaces p2p-link-soak's nvlink_counters.h, which
+// every branch with fakes. It replaced p2p-link-soak's nvlink_counters.h, which
 // summed five counters over 18 links and so read n/a on every Blackwell part.
 //
 // THE NVML ABI USED, with its published values. Source: the NVML API reference
@@ -333,6 +333,20 @@ inline Snapshot Take(void *dev, const Api &api) {
   return s;
 }
 
+// ActiveLinks counts one device's NVLinks that are up in a snapshot: the
+// per-device input to p2p_soak.h's p2p_active_links_min. Value is that count,
+// zero included (links that exist but none is up); Absent when no link index
+// answered (a PCIe part); Unknown when the links could not be read.
+inline Reading ActiveLinks(const Snapshot &s) {
+  Reading r;
+  r.got = s.got;
+  if (s.got != Got::Value) return r;
+  for (const auto &l : s.links) {
+    if (l.active) r.v++;
+  }
+  return r;
+}
+
 // SchemeOf says which counter scheme a link reports: Nvl5 when any of its
 // Nvl5 Error counters was read (or failed to be: a field the driver knows and
 // could not answer is still that scheme), Legacy when any DL_* counter was,
@@ -387,7 +401,7 @@ struct Totals {
 // mid-window drops its counts out of the second sum and undercounts the window
 // silently. Compare differences each link on its own. No active link (every
 // NVLink down, or none) is Absent: there is no traffic to count, and
-// nvlinkActiveLinksMin is what says so.
+// p2pActiveLinksMin (ActiveLinks) is what says so.
 inline Totals Cumulative(const Snapshot &s) {
   Totals t;
   if (s.got != Got::Value) {
@@ -559,7 +573,9 @@ inline Window Compare(const Snapshot &before, const Snapshot &after) {
 // device positively has nothing, and Unknown otherwise: a node figure that
 // silently skipped a device would undercount the board.
 struct Node {
-  Reading linksDown, linksSlowed, activeLinksMin, minSpeedMBps, symbolErrors, effectiveErrors;
+  // The active-link floor is not here: it is p2p_soak.h's p2p_active_links_min,
+  // fed per device by ActiveLinks, so the count is reported once.
+  Reading linksDown, linksSlowed, minSpeedMBps, symbolErrors, effectiveErrors;
 };
 
 inline Node Fold(const std::vector<Window> &ws) {
@@ -572,22 +588,15 @@ inline Node Fold(const std::vector<Window> &ws) {
   }
   if (anyUnknown) return n;
   if (allAbsent) {
-    n.linksDown.got = n.linksSlowed.got = n.activeLinksMin.got = n.minSpeedMBps.got = n.symbolErrors.got =
-        n.effectiveErrors.got = Got::Absent;
+    n.linksDown.got = n.linksSlowed.got = n.minSpeedMBps.got = n.symbolErrors.got = n.effectiveErrors.got =
+        Got::Absent;
     return n;
   }
-  // A device with no NVLink beside ones with NVLinks is a mixed board; its
-  // absence is not "zero links", so the active-link floor cannot be stated.
-  bool mixed = false;
   Sum down, slowed, symbol, effective;
   bool speedAny = false, speedFailed = false;
-  unsigned long long speedMin = 0, activeMin = 0;
-  bool first = true;
+  unsigned long long speedMin = 0;
   for (const auto &w : ws) {
-    if (w.got == Got::Absent) {
-      mixed = true;
-      continue;
-    }
+    if (w.got == Got::Absent) continue;
     Reading r;
     r.got = Got::Value;
     r.v = static_cast<unsigned long long>(w.down);
@@ -596,10 +605,6 @@ inline Node Fold(const std::vector<Window> &ws) {
     slowed.add(r);
     symbol.add(w.symbolErrors);
     effective.add(w.effectiveErrors);
-    const unsigned long long active =
-        static_cast<unsigned long long>(w.activeBefore < w.activeAfter ? w.activeBefore : w.activeAfter);
-    if (first || active < activeMin) activeMin = active;
-    first = false;
     if (w.minSpeedMBps.got == Got::Unknown) speedFailed = true;
     if (w.minSpeedMBps.got == Got::Value && (!speedAny || w.minSpeedMBps.v < speedMin)) {
       speedMin = w.minSpeedMBps.v;
@@ -610,10 +615,6 @@ inline Node Fold(const std::vector<Window> &ws) {
   n.linksSlowed = slowed.result();
   n.symbolErrors = symbol.result();
   n.effectiveErrors = effective.result();
-  if (!mixed) {
-    n.activeLinksMin.got = Got::Value;
-    n.activeLinksMin.v = activeMin;
-  }
   if (!speedFailed) {
     n.minSpeedMBps.got = speedAny ? Got::Value : Got::Absent;
     n.minSpeedMBps.v = speedMin;
@@ -701,7 +702,6 @@ inline void PrintNode(std::FILE *out, const Node &n) {
   } rows[] = {
       {"nvlink_links_down", &n.linksDown},
       {"nvlink_links_slowed", &n.linksSlowed},
-      {"nvlink_active_links_min", &n.activeLinksMin},
       {"nvlink_link_speed_min_mbs", &n.minSpeedMBps},
       {"nvlink_symbol_errors", &n.symbolErrors},
       {"nvlink_effective_errors", &n.effectiveErrors},

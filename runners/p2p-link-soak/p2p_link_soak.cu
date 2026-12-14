@@ -191,6 +191,7 @@ class CudaBackend : public p2psoak::Backend {
       const nvlinkhealth::Totals t = nvlinkhealth::Cumulative(s);
       out.linkErrors = counter(t.errors, true);
       out.uncorrected = counter(t.uncorrected, true);
+      out.activeLinks = counter(nvlinkhealth::ActiveLinks(s), false);
       return out;
     }
     x.last = s;
@@ -201,6 +202,9 @@ class CudaBackend : public p2psoak::Backend {
     // counter: Absent, and an uncorrectable fault surfaces as Xid 74, which the
     // kernel-log watch judges. On NVLink 5 it is the failed-recovery count.
     out.uncorrected = counter(w.uncorrected, false);
+    // The links up at the end of the soak: p2p_soak.h folds these into
+    // p2p_active_links_min (not a delta, so never a baseline of zero).
+    out.activeLinks = counter(nvlinkhealth::ActiveLinks(s), false);
     return out;
   }
 
@@ -327,8 +331,6 @@ int main() {
     nvlinkhealth::PrintNode(stdout, nvlinkhealth::Fold(links));
     for (int d = 0; d < n && d < static_cast<int>(links.size()); ++d) {
       if (links[d].got != nvlinkhealth::Got::Value) continue;
-      const int active = links[d].activeBefore < links[d].activeAfter ? links[d].activeBefore : links[d].activeAfter;
-      reps[d].values["nvlink_active_links"] = active;
       reps[d].values["nvlink_links_down"] = links[d].down;
       reps[d].values["nvlink_links_slowed"] = links[d].slowed;
     }

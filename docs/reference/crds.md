@@ -691,6 +691,7 @@ Validation rules:
 | `thresholds` | `[]`[Threshold](#contractthreshold) |  | Thresholds are pass/fail gates evaluated against parsed metrics (e.g. busBandwidthGBs&gt;=20, eccErrors==0, throttleEvents==0). A test with no thresholds passes on a clean (exit 0) run. |
 | `fleetGates` | `[]`[FleetGate](#contractfleetgate) |  | FleetGates judge each node against its peers of the same hardware model in the same run, by robust z-score, when the run ends (#699; the rule is pkg/verdict.EvaluateFleet's). An outlier or a missing value fails that node's result; a group too small to judge is recorded as not evaluated, never as a pass. Only Node-scope tests may carry them. A variant cell inherits its parent's. |
 | `resources` | `corev1.ResourceRequirements` |  | Resources requested per test pod (e.g. nvidia.com/gpu, rdma/rdma_shared_device_a). |
+| `resourceClaims` | `[]corev1.PodResourceClaim` |  | ResourceClaims are the Dynamic Resource Allocation claims each test pod makes, copied verbatim into the pod's spec.resourceClaims (the core/v1 PodResourceClaim shape: name plus exactly one of resourceClaimName or resourceClaimTemplateName). The runner container uses a claim only when spec.resources.claims names it, as on any pod, and every claim listed here must be named there: an allocated device no container can see is refused at run start.<br><br>This is how a test reaches devices a DRA driver allocates rather than a device plugin, such as NVIDIA's gpu.nvidia.com GPUs or the IMEX channel of a ComputeDomain (name the ResourceClaimTemplate the ComputeDomain's spec.channel.resourceClaimTemplate.name creates). The operator reads each claim's requests when it builds a pod and passes the device counts to the runner as BURNIN_RESOURCE_CLAIMS, which is what a multi-device runner budgets against when there is no nvidia.com/gpu limit. A test that lists claims is refused at run start on a cluster that does not serve resource.k8s.io/v1, and a request with adminAccess is refused always; a test that lists none never touches that API.<br><br>resourceClaimName names ONE ResourceClaim, which is allocated to one node, so it is refused at Pair and Group scope and for a Node-scope test with more than one target. Use resourceClaimTemplateName there.<br><br>**MaxItems:** `8` · **XValidation:rule:** `"self.all(c, has(c.resourceClaimName) != has(c.resourceClaimTemplateName))",message="each resourceClaims entry sets exactly one of resourceClaimName and resourceClaimTemplateName"` |
 | `hostNetwork` | `bool` |  | HostNetwork runs the test pod on the host network (needed for direct host RDMA in some fabrics). Defaults false. |
 | `pairSchedule` | [PairSchedule](#v1alpha1pairschedule) |  | PairSchedule expands a Pair-scope test over N target nodes instead of exactly two. Unset means the test is one pair over exactly two targets, as before. Only valid at Pair scope; refused at run start anywhere else.<br><br>Each pair the pattern produces is an ordinary Pair unit — two pods, one rendezvous, ONE TestResult naming both nodes, the same verdict rule — planned as "&lt;test&gt;-pair-&lt;k&gt;". The pairs are grouped into WAVES in which no node appears twice (an edge colouring of the pattern's graph), and a wave only starts when the previous one has settled, so a node is never under two link tests at once. Within a wave, spec.maxConcurrentNodes still decides how many pairs run concurrently: each pair costs two slots.<br><br>See docs/pair-matrix.md for the per-node fold, which says which ENDPOINT a set of failing links points at without ever turning a link verdict into a node verdict. |
 | `redfish` | [RedfishSpec](#v1alpha1redfishspec) |  | Redfish is the out-of-band endpoint a redfish-oob test reads. Required for that kind and refused on every other kind, so a credential is never handed to an image that did not ask for one. |
@@ -730,6 +731,19 @@ CheckpointDelivery pairs a checkpoint with the envelope sequence it was assigned
 |---|---|---|---|
 | `checkpoint` | `int64` | yes | Checkpoint is the checkpoint's own number, the envelope's checkpointSequence. |
 | `sequence` | `int64` | yes | Sequence is the envelope sequence assigned to it. |
+
+### v1alpha1.ClaimAllocation
+
+ClaimAllocation is one device a DRA driver allocated to one of a test's pods: the four fields of resource.k8s.io/v1's DeviceRequestAllocationResult that identify it, plus where it was. See https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/resource-claim-v1/
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `node` | `string` | yes | Node is the node the pod holding the claim ran on. |
+| `claim` | `string` | yes | Claim is the pod's name for the claim (spec.resourceClaims[].name). |
+| `request` | `string` | yes | Request is the request within the claim this device satisfied. |
+| `driver` | `string` | yes | Driver is the DRA driver that allocated it (gpu.nvidia.com, compute-domain.nvidia.com, ...). |
+| `pool` | `string` | yes | Pool is the driver's resource pool, usually the node name. |
+| `device` | `string` | yes | Device is the device's name within the pool (gpu-0, channel-0, ...). |
 
 ### contract.Comparison
 
@@ -1534,6 +1548,7 @@ TestResult is the outcome of one test within a run, aggregated over its attempts
 | `cycle` | [CycleProgress](#v1alpha1cycleprogress) |  | Cycle is a node-cycle test's progress through its loop. The loop spans reboots of the node and so many reconciles; this is where it survives them. Nil for every other kind. |
 | `thermalCycle` | [ThermalCycleProgress](#v1alpha1thermalcycleprogress) |  | ThermalCycle is a thermal cycling soak's progress (spec.soak.thermalCycle). |
 | `runnerImages` | `[]string` |  | RunnerImages are the runner images this test actually executed: the kubelet's imageID for every runner container that started, across every attempt and every pod of the unit (both ends of a Pair, every rank of a Group), sorted and de-duplicated.<br><br>---<br><br>Read from pod status, not from the spec, because the spec names a tag and a tag can move: what a signed verdict must name is the digest that ran. Absent where no runner container ever started. |
+| `claimAllocations` | `[]`[ClaimAllocation](#v1alpha1claimallocation) |  | ClaimAllocations are the devices Dynamic Resource Allocation gave this test's pods through spec.resourceClaims, read from each claim's status.allocation while the pod ran: one entry per allocated device per node, de-duplicated across attempts. For a ComputeDomain channel claim the entry with driver compute-domain.nvidia.com names the IMEX channel (device channel-0 is IMEX channel 0). Evidence, never part of a verdict. Absent for a test with no claims, and for a claim already deleted when the operator first saw its pod running.<br><br>**MaxItems:** `256` |
 | `attempts` | `[]`[TestAttempt](#v1alpha1testattempt) |  | Attempts is the per-execution history, in order. |
 
 ### v1alpha1.TestScope

@@ -1,11 +1,16 @@
 # `nccl` runner — a collective, over a link or within one box
 
 Runner image for the `nccl` [`TestKind`](../../api/v1alpha1/burnintest_types.go).
-At **Pair** and **Group** scope it is an NCCL `AllReduce` between nodes, one rank
-each, over the fabric. At **Node** scope — a box with two or more GPUs — it is
-one process, every device the pod was allocated, joined via `ncclCommInitAll`
-into a collective that never leaves the node: no bootstrap handle to exchange,
-because there is no second pod.
+At **Pair** and **Group** scope it is an NCCL collective between nodes, one
+process per node and **every GPU of every node a rank of its own** (#677): an
+eighteen-tray GB300 NVL72 group is a 72-rank collective. At **Node** scope — a
+box with two or more GPUs — it is one process, every device the pod was
+allocated, joined via `ncclCommInitAll` into a collective that never leaves the
+node: no bootstrap handle to exchange, because there is no second pod. At every
+scope the collective is selectable (`allreduce`, `allgather`, `reducescatter`,
+`alltoall`, `sendrecv`), the data is a per-rank per-index pattern checked on
+every device, and `BURNIN_NCCL_MODE=soak` runs it for `BURNIN_DURATION_SECONDS`
+with a progress snapshot every 15 s.
 
 [`ib-write-bw`](../ib-write-bw) measures the wire. This measures what a
 **collective** achieves over it (or over NVLink/PCIe P2P/shared memory, at Node
@@ -20,8 +25,8 @@ is no fabric between two GPUs in one box for a Pair test to measure.
 
 ## Group scope (N ranks)
 
-One rank per target node. Rank 0 mints the `ncclUniqueId` and serves it to the
-other N-1 over TCP; every rank then joins the same communicator. The operator
+One process per target node. Rank 0 mints the `ncclUniqueId` and serves it to the
+other N-1 over TCP; every process then joins the same clique. The operator
 supplies the whole rendezvous:
 
 | Variable | Meaning |
@@ -35,22 +40,71 @@ supplies the whole rendezvous:
 there. That is deliberate on both sides: a runner keying off `server`/`client`
 must fail loudly rather than treat rank 4 of eleven as a client.
 
-**Only rank 0 reports numbers.** The others exit 0 having taken part. The
-operator merges a group's metrics with rank 0 winning any shared key, and
-`pkg/runner` is last-occurrence-wins — so N ranks printing the same keys would
-record whichever pod happened to be harvested last, which is a number nobody
-chose.
+### Every device a rank (#677)
 
-`busBandwidthGBs` and `algBandwidthGBs` **diverge** above two ranks. The factor
-is `2(n-1)/n`, which is exactly 1 at n=2 and 1.33 at n=3 — so a Pair run's two
-figures coincide and a Group run's do not. That is arithmetic, not a fault.
+Each process drives **every GPU it can see**: one communicator per device, each
+device a global rank (process `r`'s device `i` is global rank `r*perRank+i`),
+all joined with `ncclCommInitRank` inside one `ncclGroupStart`/`ncclGroupEnd`.
+Before this, every process ran `cudaSetDevice(0)`, so an 18-tray NVL72 group
+exercised 18 of its 72 GPUs. The wrapper passes the driver's GPU count
+(`/proc/driver/nvidia/gpus`) as `--local-devices`; a CUDA runtime that sees a
+different number is an Error, not a smaller collective. Every process reports
+its device count in its bootstrap hello (`NCC2`, the same handshake
+`runners/nccl-rocm` speaks), and rank 0 refuses a ragged clique — every rank
+exits 3 naming every count — rather than measuring around a node allocated
+differently from its peers.
 
-> **NOT VERIFIED ON HARDWARE.** Every line of the N-rank path compiles and its
-> argument construction, contract parsing and host resolution are unit-tested,
-> but **no 3-rank collective has ever run through it** — this fleet has two GPU
-> nodes. The acceptance is a real ≥3-node run whose reported bus bandwidth is
-> checked by hand against the algorithm bandwidth and the rank count, once. See
-> issue #118.
+**Rank 0 reports the collective; every rank reports itself.** Bandwidth
+(`busbw`, `algbw`, `latency_us`, the curve, `minBusBandwidthGBs`) is printed by
+rank 0 alone: those keys combine as `Collective`, and N ranks printing them
+would record whichever pod was harvested last. Every rank — rank 0, the Pair
+server and every Group worker included — prints its **own** readings:
+`wrong_count` (combined by Sum), `device_count`, `elapsed_s` (Max) and, in a
+soak, `iterations_completed`. The operator keeps each node's readings beside the
+merge (#121), so a worker's clean data is on the record as its own.
+
+`busBandwidthGBs` and `algBandwidthGBs` **diverge** above two global ranks. The
+factor is computed over **global** ranks, processes times devices — see the
+table below — so a Pair of 8-GPU nodes is a 16-rank all-reduce whose two
+figures differ by 2·15/16. That is arithmetic, not a fault.
+
+| Collective | Bus-bandwidth factor | Source |
+|---|---|---|
+| `allreduce` | `2(n-1)/n` | [nccl-tests doc/PERFORMANCE.md](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md) |
+| `allgather` | `(n-1)/n` | same |
+| `reducescatter` | `(n-1)/n` | same |
+| `alltoall` | `(n-1)/n` | same |
+| `sendrecv` (ring: send to g+1, receive from g-1) | `1` | [nccl-tests src/sendrecv.cu](https://github.com/NVIDIA/nccl-tests/blob/master/src/sendrecv.cu), `SendRecvGetBw`: `double factor = 1;` |
+
+**What an NVLink busbw can reach.** NVIDIA's NVLink figures per GPU are
+**bidirectional totals**: H100/H200 900 GB/s (18 fourth-generation links at
+25 GB/s each way, [Hopper architecture in depth](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)),
+B200, B300 and GB300 1,800 GB/s (18 fifth-generation links,
+"1.8 TB/s bidirectional (18 links x 100 GB/s)",
+[Inside NVIDIA Blackwell Ultra](https://developer.nvidia.com/blog/inside-nvidia-blackwell-ultra-the-chip-powering-the-ai-factory-era);
+[NVLink page](https://www.nvidia.com/en-us/data-center/nvlink/), GB300 NVL72
+130 TB/s aggregate). nccl-tests says busbw is to be compared with "the
+hardware peak bandwidth" of the bottleneck (PERFORMANCE.md) but does not say
+which direction; a collective's traffic crosses each link in one direction per
+step, so the comparable link figure is the **per-direction** one, half the
+datasheet number: 450 GB/s on Hopper, 900 GB/s on Blackwell. That halving is
+derived from the per-link figures above, not published as a busbw ceiling, and
+NVLink SHARP (NVLS) in-switch reduction can lift an all-reduce's busbw above it.
+Either way a `busBandwidthGBs` floor written against the 900 or 1,800 GB/s
+datasheet figure is unreachable. The per-GPU figures are in `pkg/hwcatalog`
+(`AggregateLinkGBps`). This runner still ships no floor — what a healthy part
+reaches is measured on it, not derived.
+
+> **NOT VERIFIED ON HARDWARE.** `nccl_pair.cu` is built for the host against
+> stand-in CUDA and NCCL headers and run by `runners/hostharness_ncclpair_test.go`
+> — Node scope, a Pair and three-process Groups over loopback, a ragged clique,
+> a probe on the bootstrap port, a soak — and the patterns are checked against
+> reference collectives in `collective/collective_test.cc`. The stand-in moves
+> no data, so none of that is a measurement, and **no multi-GPU-per-rank or
+> 3-node collective has run on real NCCL**. The acceptance is a real run on
+> three or more multi-GPU nodes (a full rack for 72 ranks), its bus bandwidth
+> checked by hand against the algorithm bandwidth and the global rank count.
+> See issues #118 and #677.
 
 ## Output contract
 
@@ -68,9 +122,17 @@ Besides wrong data, it is a Fail before anything launches when the node is known
 | `busbw` | `busBandwidthGBs` | **peak** bus bandwidth across the sweep |
 | `algbw` | `algBandwidthGBs` | algorithm bandwidth **at the same message size** as the peak |
 | `latency_us` | `latencyUs` | per-collective time at the **smallest** message size |
-| `wrong_count` | `miscompares` | elements whose all-reduce result was wrong, summed over the sweep |
+| `wrong_count` | `miscompares` | elements this rank's devices received wrong, summed over the sweep and every soak batch |
+| `ranks` | `ranks` | global ranks in the collective (processes × devices per process) |
+| `device_count` | `deviceCount` | devices this process drove |
+| `elapsed_s` | `elapsedS` | seconds the harness ran |
+| `minBusBandwidthGBs` | `minBusBandwidthGBs` | soak only: the worst batch's bus bandwidth |
+| `iterations_completed` | `iterationsCompleted` | soak only: batches completed |
 
-Metrics are printed **before** the decision line.
+Metrics are printed **before** the decision line. During a soak each progress
+snapshot prints `heartbeatSeq`, `elapsed_s`, `iterations_completed`,
+`wrong_count` and (on the reporting end) `minBusBandwidthGBs` so far; the final
+report overwrites them.
 
 ## Exactly one value per metric name — and why that matters here
 
@@ -242,8 +304,9 @@ this is its Node-scope mirror.
   mode enumerates every visible device, joins them with `ncclCommInitAll`, and
   runs the collective named by the `collective` variant axis
   (`BURNIN_VARIANT_COLLECTIVE`) — `allreduce` by default, or `allgather`,
-  `reducescatter`, `alltoall`. An unrecognised value is refused as a config
-  error rather than silently measured as `allreduce`.
+  `reducescatter`, `alltoall`, `sendrecv`. An unrecognised value is refused as a
+  config error rather than silently measured as `allreduce`. The same axis
+  applies at Pair and Group scope.
 
 **`busBandwidthGBs`/`algBandwidthGBs` keep their names at Node scope**, for
 every collective, deliberately — see the field's own doc comment in
@@ -263,17 +326,17 @@ accident. `AllGather`/`ReduceScatter`/`AllToAll` scale by `(n-1)/n` rather than
 | `nccl_transport` | `ncclTransport` | best-effort: `nvlink`\|`p2p`\|`shm`\|`rdma`\|`tcp`\|`net`, read from `NCCL_DEBUG=INFO`'s own log text (strings cited from NCCL source in `results.go`). A `via P2P/...` line counts as `nvlink` only when NCCL's graph dump types the intra-node path NVL/NVB/XGMI, else `p2p`; `NET/Socket` is `tcp`, `NET/IB*` or `/GDRDMA` is `rdma`. Logged at Node, Pair and Group scope (rank 1 reports at Pair, rank 0 at Group). **Absent, never wrong**, if NCCL's wording ever moves |
 | `nccl_transport_matches` | `ncclTransportMatches` | `1`/`0`, emitted only when the profile sets `BURNIN_NCCL_EXPECT_TRANSPORT` (`nvlink`, `rdma`, `tcp`, `p2p`, `shm`, or `fabric`/`net` meaning any NIC path) AND the transport was readable. Gate with `Equal 1`; absent fails the gate closed. An unrecognised expectation is an Error |
 
-**`BURNIN_DURATION_SECONDS` does not bound this sweep — a fixed 5-size list
-runs regardless of the requested duration**, the same way it always has for
-this file's Pair/Group paths (there, `BURNIN_DURATION_SECONDS` bounds only the
-rendezvous wait, never the sweep). `runners/nccl-rocm`'s Node-scope path
-differs: its file's cross-node sweep has always been duration-bounded and
-geometric, so its Node-scope path inherited that shape instead. Neither vendor
-invented this difference for Node scope — each followed its own file's
-pre-existing convention — but it means a profile setting `durationSeconds` on
-`nccl` gets a fixed sweep on NVIDIA and a wall-clock-bounded one on AMD. See
-`runners/nccl-rocm/README.md`'s Node-scope section for the AMD side of this
-note.
+**Run length, at every scope.** `BURNIN_NCCL_MODE=sweep` (the default) is the
+fixed message-size sweep, which ignores `BURNIN_DURATION_SECONDS`.
+`BURNIN_NCCL_MODE=soak` — the same variable and vocabulary `runners/nccl-rocm`
+reads — runs the sweep and then the largest size in batches of ten until
+`BURNIN_DURATION_SECONDS` has elapsed: every batch's receive buffers are zeroed
+first and read back after, the worst batch is `minBusBandwidthGBs`, and the stop
+is MAX-reduced over the clique so every rank stops on the same batch. A
+`SNAPSHOT` line every `BURNIN_NCCL_SNAPSHOT_SECONDS` (default 15) is streamed
+through the wrapper as a progress snapshot. The harness bound is the duration
+plus 20 minutes. An unknown mode, or `soak` with no positive duration, is an
+Error.
 
 **PCIe-only nodes (no NVLink, no RDMA).** Node scope is already the intra-node
 all-reduce for this case; what such a node needs is to pin the path and assert it,
@@ -481,7 +544,10 @@ quantity the scheduler can bin-pack against; there is no "all" value.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BURNIN_DURATION_SECONDS` | 60 | bounds the rendezvous wait (min 2 min) |
+| `BURNIN_DURATION_SECONDS` | 60 | the soak's length; bounds the rendezvous wait (min 2 min) |
+| `BURNIN_NCCL_MODE` | `sweep` | `sweep`, or `soak` for a duration-driven run |
+| `BURNIN_NCCL_SNAPSHOT_SECONDS` | 15 | soak progress snapshot interval |
+| `BURNIN_VARIANT_COLLECTIVE` | `allreduce` | `allreduce`, `allgather`, `reducescatter`, `alltoall`, `sendrecv` |
 | `BURNIN_HEALTH_PORT` | 18530 | control/readiness port |
 | `BURNIN_BOOTSTRAP_PORT` | 18535 | where rank 0 publishes the `ncclUniqueId` |
 | `BURNIN_NCCL_ITERS` | 20 | timed iterations per size |
@@ -494,10 +560,18 @@ when a collective is slow; the harness's stderr is echoed into the pod log.
 
 ## Correctness is checked, at every size
 
-Every rank contributes `1.0`, so a correct `SUM` all-reduce leaves `nranks` in
-every element. That makes the check a real one rather than a tautology: a
-collective that silently dropped a rank's contribution leaves `1.0` and is
-caught, and one that corrupted data produces neither value.
+Every global rank writes a pattern keyed on **its own rank and the element
+index**, and every rank checks every element it receives against what the
+sender(s) must have written there (`collective/collective.h`). Reductions send
+`(1 + g mod 16) × (1 + k mod 251)`, so a dropped or duplicated contribution
+changes the sum and a misplaced element changes its index factor; every value
+and partial sum is an integer below 2^24, exact in float32 whatever order NCCL
+reduces in (a clique too large for that, about 7,800 ranks, is refused).
+`allgather`, `alltoall` and `sendrecv` send a mixed 24-bit tag of (sender,
+destination, index), so a chunk from the wrong sender, for the wrong peer or at
+the wrong offset is caught. No value is zero, and receive buffers are zeroed
+before the timed launches, so a collective that wrote nothing fails every
+element.
 
 It runs at **every** message size, not once, because NCCL changes algorithm and
 protocol with message size and a fault that only appears above a switchover

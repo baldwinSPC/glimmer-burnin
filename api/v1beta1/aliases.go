@@ -110,6 +110,7 @@ type (
 	RedfishCABundle           = v1alpha1.RedfishCABundle
 	BaselineRule              = v1alpha1.BaselineRule
 	CycleProgress             = v1alpha1.CycleProgress
+	ClaimAllocation           = v1alpha1.ClaimAllocation
 	PCIObservation            = v1alpha1.PCIObservation
 	CycleMethod               = v1alpha1.CycleMethod
 	BurnInFacilityCeilingSpec = v1alpha1.BurnInFacilityCeilingSpec

@@ -30,6 +30,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	corev1 "k8s.io/api/core/v1"
+	resourcev1 "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -154,7 +155,13 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 	// Secret informer, which needs list+watch RBAC on every secret — a
 	// needlessly broad grant. Bypass the cache so a plain namespaced get
 	// suffices.
-	uncached := []client.Object{&corev1.Secret{}}
+	//
+	// The DRA claims a test lists (#675) are read the same way, for the same
+	// reason and one more: most clusters running this operator use no DRA, and
+	// an informer started for them would want list+watch on every claim in the
+	// cluster. A plain get is all dra.go needs, and it is made only for a test
+	// that lists claims.
+	uncached := []client.Object{&corev1.Secret{}, &resourcev1.ResourceClaim{}, &resourcev1.ResourceClaimTemplate{}}
 	var cacheOpts cache.Options
 	if ownedOnly {
 		uncached = append(uncached, &corev1.ConfigMap{})

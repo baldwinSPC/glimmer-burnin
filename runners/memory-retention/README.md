@@ -77,6 +77,17 @@ channel where the kernel log or EDAC did; otherwise an **Error** that says no
 machine check corroborated it, or that the kernel log could not be read. A
 flip found before the fault is a Fail regardless.
 
+**A page that goes bad during the hold.** Nothing touches the region while
+it is held, so a page poisoned then (for example found by a patrol scrub)
+raises nothing until the verify pass reads it, and is then judged as above.
+That relies on the kernel's *late* kill policy. A site that sets
+`vm.memory_failure_early_kill=1` would otherwise have the kernel send an
+asynchronous SIGBUS (`BUS_MCEERR_AO`) the moment the error is found, which
+the Go runtime cannot catch and which would end the run with no verdict. The
+runner therefore sets `PR_MCE_KILL_LATE` on every one of its threads
+(`prctl(2)`, `mcekill_linux.go`) before the first fill, so the policy is the
+same whatever the node's sysctl says.
+
 ### Skip (exit 2) / Error (exit 3)
 
 - **Skip**: the node's own usable memory, with no cgroup limit in force, is
