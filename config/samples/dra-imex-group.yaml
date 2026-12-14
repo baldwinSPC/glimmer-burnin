@@ -1,0 +1,93 @@
+# An NCCL collective ACROSS the compute trays of one NVLink domain (GB200 /
+# GB300 NVL72), with the GPUs and the IMEX channel allocated through NVIDIA's
+# DRA driver (#675). NOT RUN ON HARDWARE: every value below is from published
+# documentation, and the pass criteria are the ones that need no measured
+# number.
+#
+# Cross-tray NVLink (Multi-Node NVLink, MNNVL) needs an IMEX channel in every
+# rank's container: "MNNVL requires a fully configured and operational IMEX
+# domain for all the nodes that form the NVLink domain"
+# (https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html,
+# NCCL_MNNVL_ENABLE). On Kubernetes the channel comes from a ComputeDomain
+# (resource.nvidia.com/v1beta1, kubernetes-sigs/dra-driver-nvidia-gpu), whose
+# controller creates the ResourceClaimTemplate named in
+# spec.channel.resourceClaimTemplate.name. The operator REFERENCES it and does
+# not create it, so apply it first, in the run's namespace:
+#
+#   apiVersion: resource.nvidia.com/v1beta1
+#   kind: ComputeDomain
+#   metadata: {name: burnin-nvl72, namespace: <the run's namespace>}
+#   spec:
+#     channel:
+#       resourceClaimTemplate: {name: burnin-nvl72-channel}
+#
+# and the four GPUs of a tray (GB300 NVL72: 72 GPUs, 36 Grace CPUs, 18 compute
+# trays, so 4 per tray; https://www.nvidia.com/en-us/data-center/gb300-nvl72/):
+#
+#   apiVersion: resource.k8s.io/v1
+#   kind: ResourceClaimTemplate
+#   metadata: {name: tray-gpus, namespace: <the run's namespace>}
+#   spec:
+#     spec:
+#       devices:
+#         requests:
+#           - name: gpus
+#             exactly: {deviceClassName: gpu.nvidia.com, allocationMode: ExactCount, count: 4}
+#
+# (gpu.nvidia.com is the DeviceClass the driver's chart installs; field names
+# are resource.k8s.io/v1's, GA in Kubernetes 1.34:
+# https://kubernetes.io/blog/2025/09/01/kubernetes-v1-34-dra-updates/.)
+#
+# Each rank's pod gets its own claim from each template. The operator passes
+# the GPU count to the runner as BURNIN_RESOURCE_CLAIMS
+# ("compute-domain-default-channel.nvidia.com=1,gpu.nvidia.com=4"), which is
+# the budget a multi-device runner counts against when there is no
+# nvidia.com/gpu limit, and records the devices allocated (the IMEX channel
+# among them, driver compute-domain.nvidia.com, device channel-0) in the
+# result's claimAllocations.
+#
+# NCCL_MNNVL_ENABLE=1 makes NCCL FAIL rather than fall back to the network
+# when MNNVL cannot be used (value 2 would fall back silently), and MNNVL needs
+# NCCL_CUMEM_ENABLE (same page). ncclTransportMatches Equal 1 against
+# BURNIN_NCCL_EXPECT_TRANSPORT=nvlink then proves the channels went over
+# NVLink ("via P2P/MNNVL" in NCCL's log; runners/nccl/README.md).
+#
+# NO BANDWIDTH FLOOR IS SHIPPED. Add a busBandwidthGBs gate from a measured run
+# on the rack. The run needs spec.maxConcurrentNodes at least the number of
+# trays, and every tray labelled with one burnin.glimmer.ai/scale-up-domain.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: dra-imex-group
+spec:
+  failFast: false
+  tests:
+    - testRef: nccl-mnnvl
+  sinks: []
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: nccl-mnnvl
+spec:
+  kind: nccl
+  scope: Group
+  scaleUpDomain: Same
+  durationSeconds: 600
+  resources:
+    claims:
+      - name: gpus
+      - name: imex
+  resourceClaims:
+    - name: gpus
+      resourceClaimTemplateName: tray-gpus
+    - name: imex
+      resourceClaimTemplateName: burnin-nvl72-channel
+  runner:
+    env:
+      - {name: NCCL_MNNVL_ENABLE, value: "1"}
+      - {name: NCCL_CUMEM_ENABLE, value: "1"}
+      - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: nvlink}
+  thresholds:
+    - {metric: miscompares, comparison: Equal, value: "0"}
+    - {metric: ncclTransportMatches, comparison: Equal, value: "1"}

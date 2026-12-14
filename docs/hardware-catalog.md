@@ -139,24 +139,29 @@ compatibility, not their native target.
 Known gaps, left unknown on purpose (each entry's `Notes` says why):
 
 - Per-GPU power for B300, GB200 and GB300: the primary sources give only
-  system or rack power, or an architecture-wide maximum. B200's 1,000 W is from
-  the HGX B200 datasheet and the DGX B200 user guide; the Blackwell Ultra blog's
-  "up to 1,200W" for "Blackwell" names no SKU, and the lower, product-specific
-  figure is recorded.
+  system or rack power, or an architecture-wide maximum.
+- B200 power is PSU-dependent. The HGX B200 datasheet says "configurable up to
+  1000 W" per GPU, and the DGX B200 user guide says 1,000 W per GPU with five
+  PSUs and 800 W with three or four. `MaxPowerW` records 800 W, the figure every
+  supported configuration provides. The Blackwell Ultra blog's "up to 1,200W"
+  for "Blackwell" names no SKU and is not used.
 - Host PCIe for B200 and GB200: the sources disagree (the Blackwell architecture
   is Gen 6; the DGX B200 host is Gen5 CPUs and Gen5 switches), so it is read from
-  the device. NVLink support for the RTX PRO 6000 Workstation and Server
-  Editions: no primary source consulted states it.
+  the device. NVLink support for the RTX PRO 6000 Workstation Edition: no
+  primary source consulted states it. (The Server Edition's product brief states
+  NVLink is not supported.)
 - Max SM clock for GB10: the GB10 whitepaper gives a 2.4 GHz GPU boost clock,
   but the driver reports 3003 MHz (`nvidia-smi clocks.max.sm`, measured on two
   DGX Sparks), so the datasheet figure is not the one this field means.
 - Link count for H100 PCIe: the product brief gives lanes and total bandwidth,
   not links.
 - GB10 memory size: 128 GB and 64 GB configurations share one device ID.
-- Default power limits, except H100 PCIe: datasheets give only the maximum.
-- Max SM and memory clocks, for every part: no entry yet has a value known to
-  be what the driver reports. clockprobe reports its catalog ratios as `n/a`
-  until one is filled in, ideally as a `measured` fact from a real run.
+- Default power limits, except H100 PCIe and the RTX PRO 6000 Server Edition:
+  datasheets give only the maximum.
+- Max SM and memory clocks, for every part except the RTX PRO 6000 Server
+  Edition, whose product brief's boost and memory clocks (2430 and 12481 MHz)
+  are exactly what the driver reported on four cards. clockprobe reports its
+  catalog ratios as `n/a` for a part until one is filled in.
 
 ## Adding or changing an entry
 

@@ -133,7 +133,7 @@ var Parts = []Part{
 	{Name: "rtx-pro-6000-ws", Model: "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
 		VendorID: VendorNVIDIA, DeviceID: 0x2bb1, Arch: "sm_120", GPUs: 1, Class: "0x030000", ECC: true},
 	{Name: "rtx-pro-6000-server", Model: "NVIDIA RTX PRO 6000 Blackwell Server Edition",
-		VendorID: VendorNVIDIA, DeviceID: 0x2bb5, Arch: "sm_120", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 4},
+		VendorID: VendorNVIDIA, DeviceID: 0x2bb5, Arch: "sm_120", GPUs: 4, Class: "0x030200", ECC: true, IBPorts: 4},
 	{Name: "h100-pcie", Model: "NVIDIA H100 PCIe",
 		VendorID: VendorNVIDIA, DeviceID: 0x2331, Arch: "sm_90", GPUs: 8, Class: "0x030200", ECC: true, IBPorts: 4},
 	{Name: "h100-sxm", Model: "NVIDIA H100 80GB HBM3",

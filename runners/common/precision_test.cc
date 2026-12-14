@@ -221,6 +221,63 @@ static void testMismatchMessageIsActionable() {
   check(msg.find("UNJUDGED") != std::string::npos, "the message says nothing was measured");
   check(msg.find("never about the hardware") != std::string::npos,
         "the message says this is not a hardware verdict");
+
+  // A datacentre Blackwell handed the SM12x image is told which image covers it.
+  const std::string b200 = burnin::mismatchMessage("sm_120a", 100);
+  check(b200.find("gemm-sweep-sm10x") != std::string::npos,
+        "a CC 10.0 mismatch names the gemm-sweep-sm10x image");
+  const std::string gb10 = burnin::mismatchMessage("sm_100f", 121);
+  check(gb10.find("that is the gemm-sweep image") != std::string::npos,
+        "a CC 12.1 mismatch on the SM10x image names the gemm-sweep image");
+  const std::string h100 = burnin::mismatchMessage("sm_120a", 90);
+  check(h100.find("gemm-sweep-sm10x") == std::string::npos && h100.find("that is the") == std::string::npos,
+        "a Hopper mismatch names no image, because neither covers it");
+}
+
+// The kernel-family gate (#651): only fp4 and fp8 have a family; the family is
+// the compute-capability MAJOR; and B200 (10.0) and B300 (10.3) are both the
+// SM10x family, the same way GB10 (12.1) and RTX PRO 6000 (12.0) are both SM12x.
+static void testKernelFamily() {
+  using burnin::FamilyCover;
+  for (Precision p : burnin::everyPrecision()) {
+    const bool specific = p == Precision::FP4 || p == Precision::FP8;
+    check(burnin::familySpecific(p) == specific,
+          std::string("familySpecific(") + burnin::precisionName(p) + ")");
+    for (int cc : {90, 100, 103, 120, 121}) {
+      const FamilyCover got10 = burnin::kernelFamilyCovers(p, 10, cc);
+      const FamilyCover got12 = burnin::kernelFamilyCovers(p, 12, cc);
+      if (!specific) {
+        check(got10 == FamilyCover::NoFamily && got12 == FamilyCover::NoFamily,
+              std::string(burnin::precisionName(p)) + " has no kernel family");
+        continue;
+      }
+      check(got10 == (cc / 10 == 10 ? FamilyCover::Covers : FamilyCover::WrongFamily),
+            std::string("SM10x ") + burnin::precisionName(p) + " on cc " + std::to_string(cc));
+      check(got12 == (cc / 10 == 12 ? FamilyCover::Covers : FamilyCover::WrongFamily),
+            std::string("SM12x ") + burnin::precisionName(p) + " on cc " + std::to_string(cc));
+    }
+  }
+}
+
+// The wrong-family refusal is an Error that names the image covering the part,
+// and suggests NO CUDA_ARCH: the rebuild it would invite compiles the wrong
+// kernel for the part (issue #10's loop).
+static void testWrongFamilyMessage() {
+  const std::string b300 = burnin::wrongFamilyMessage(Precision::FP4, 12, 103);
+  check(b300.rfind("GEMM_SWEEP_ERROR:", 0) == 0, "wrong family is an error and says so");
+  check(b300.find("Sm120") != std::string::npos, "names the kernel this image carries");
+  check(b300.find("10.3") != std::string::npos, "names what the part reports");
+  check(b300.find("run the gemm-sweep-sm10x image") != std::string::npos, "names the covering image");
+  check(b300.find("UNJUDGED") != std::string::npos, "says nothing was measured");
+  check(b300.find("CUDA_ARCH=") == std::string::npos, "suggests no CUDA_ARCH value");
+
+  const std::string gb10 = burnin::wrongFamilyMessage(Precision::FP8, 10, 121);
+  check(gb10.find("Sm100") != std::string::npos && gb10.find("run the gemm-sweep image") != std::string::npos,
+        "the SM10x image on a GB10 names the gemm-sweep image");
+
+  const std::string h100 = burnin::wrongFamilyMessage(Precision::FP8, 12, 90);
+  check(h100.find("no gemm-sweep image implements fp8") != std::string::npos,
+        "Hopper fp8 says no image implements it, rather than naming one that does not");
 }
 
 // The window verdict: the one place exit 0 and exit 1 are told apart.
@@ -340,6 +397,8 @@ int main() {
   testArchCoversTheBinaryCompatTrap();
   testArchCoversNeverGuesses();
   testMismatchMessageIsActionable();
+  testKernelFamily();
+  testWrongFamilyMessage();
   testJudgeWindow();
   testExitCodesMatchTheRunnerContract();
   testNamesAreDistinct();

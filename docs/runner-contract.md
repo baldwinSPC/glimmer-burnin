@@ -421,10 +421,12 @@ with four remapped rows as having twelve after a three-segment soak.
 | `BURNIN_RUN_NODE_COUNT` | how many nodes the run selected for this test: the whole target list in a cluster, at every scope. On bare metal, this host alone (1), two at Pair scope with a peer, `BURNIN_NRANKS` at Group scope. Explanatory only: a runner may use it to say *why* it skipped ("only one node in scope for a collective; nothing to pair with"), no verdict may depend on it, and its absence means "unknown", never "one". Reserved: a profile cannot set it |
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
+| `BURNIN_RESOURCE_CLAIMS` | what the pod's Dynamic Resource Allocation claims (`spec.resourceClaims`) request, per DeviceClass: `class=count,…` sorted by class (`compute-domain-default-channel.nvidia.com=1,gpu.nvidia.com=4`). A count is a whole number, `all` (allocationMode All: every matching device on the node) or `?` (not established: alternatives that differ, or a shared-capacity request). Absent when the pod has no claims. A multi-device runner adds its own vendor's accelerator classes to the budget from `BURNIN_RESOURCE_LIMITS`; `?` or an unknown class of its vendor is exit 3. See `runners/common/device_fold.h` |
 | `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper. See [docs/dev/multi-device.md](dev/multi-device.md) |
 
 Some kinds get variables of their own on top of these (for example
 `BURNIN_NODE_AGENT_SOCKET` and `BURNIN_ACCELERATOR_MODES` for `host-health`,
+`BURNIN_FAULT_WATCH` for the run-scoped fault watch's `host-health` pod,
 the `BURNIN_REDFISH_*` and `BURNIN_CYCLE_*` sets); they are documented with the
 kind.
 
@@ -671,8 +673,10 @@ so the evidence looks present, and only the digest reveals otherwise.
 
 ## 8. Duration, and declaring a kind burst-only
 
-**Read `BURNIN_DURATION_SECONDS`.** Every runner in this repository does, with
-one deliberate exception.
+**Read `BURNIN_DURATION_SECONDS`.** Every runner in this repository does, except
+the burst-only kinds: `compute-smoke`, and `fingerprint-probe` and `node-cycle`,
+which have no window to fill (one reads sysfs once; the other's length is a
+cycle count).
 
 `compute-smoke`'s GEMM finishes in milliseconds however long it is asked for,
 while a shipped sample requested 120 s — so "node acceptance" burned nothing in

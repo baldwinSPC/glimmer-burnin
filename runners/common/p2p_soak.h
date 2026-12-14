@@ -111,12 +111,19 @@ struct Counter {
 
 // ErrorSnapshot is one device's link counters at one instant. linkErrors is
 // every link-level error event the vendor counts (NVLink: replay, recovery,
-// CRC flit, CRC data, ECC data, over every active link; XGMI: ce + ue);
+// CRC flit, CRC data, ECC data, or on Blackwell the NVLink 5 error fields, over
+// every active link; XGMI: ce + ue);
 // uncorrected is the subset that was not corrected (XGMI ue; NVML has no such
 // NVLink counter and says so with Absent).
+//
+// activeLinks is how many scale-up links the device has up, read once at the
+// end of the soak (not a delta). It defaults to Absent: a backend that does not
+// read a link count (the ROCm one; XGMI link state is not read here) declares
+// so, and only the NVIDIA backend fills it (nvlink_counters.h ActiveLinks).
 struct ErrorSnapshot {
   Counter linkErrors;
   Counter uncorrected;
+  Counter activeLinks{CounterState::Absent, 0};
 };
 
 // delta is the change between two reads. Absent needs both ends Absent; a
@@ -259,6 +266,7 @@ struct Result {
   std::vector<Link> links;
   std::vector<Counter> linkErrors;   // per device, delta over the soak
   std::vector<Counter> uncorrected;  // per device, delta over the soak
+  std::vector<Counter> activeLinks;  // per device, at the end of the soak
   bool measured = false;             // the soak loop ran; metrics are meaningful
 };
 
@@ -394,10 +402,12 @@ inline Result run(Backend &b, int n, const Config &cfg, const std::function<doub
 
   r.linkErrors.resize(n);
   r.uncorrected.resize(n);
+  r.activeLinks.resize(n);
   for (int d = 0; d < n; ++d) {
     const ErrorSnapshot after = b.errors(d);
     r.linkErrors[d] = delta(before[d].linkErrors, after.linkErrors);
     r.uncorrected[d] = delta(before[d].uncorrected, after.uncorrected);
+    r.activeLinks[d] = after.activeLinks;
   }
 
   unsigned long long bad = 0;
@@ -429,6 +439,7 @@ const std::vector<devices::FoldRule> kDeviceFold = {
     {"p2p_miscompares", devices::Fold::Sum},
     {"p2p_link_errors", devices::Fold::Sum},
     {"p2p_link_uncorrected_errors", devices::Fold::Sum},
+    {"p2p_active_links_min", devices::Fold::Min},
 };
 
 // fillDeviceValues writes each device's contribution into reps (one per
@@ -455,6 +466,8 @@ inline void fillDeviceValues(const Result &r, std::vector<devices::DeviceReport>
       v["p2p_link_errors"] = static_cast<double>(r.linkErrors[d].value);
     if (d < static_cast<int>(r.uncorrected.size()) && r.uncorrected[d].state == CounterState::Value)
       v["p2p_link_uncorrected_errors"] = static_cast<double>(r.uncorrected[d].value);
+    if (d < static_cast<int>(r.activeLinks.size()) && r.activeLinks[d].state == CounterState::Value)
+      v["p2p_active_links_min"] = static_cast<double>(r.activeLinks[d].value);
   }
 }
 
@@ -551,6 +564,24 @@ inline void printMetrics(std::FILE *out, const Result &r, std::vector<devices::D
         std::fprintf(stderr, "# %s not reported: at least one device's counter could not be read\n", c.key);
         break;
     }
+  }
+
+  // The fewest scale-up links any device had up: a GPU that lost a link still
+  // reaches its peers (through the remaining links or the switch), so neither
+  // the bandwidth floor nor the error counters need move; only the count does.
+  switch (counterAcross(r.activeLinks)) {
+    case CounterState::Value: {
+      unsigned long long lo = r.activeLinks.front().value;
+      for (const auto &x : r.activeLinks) lo = std::min(lo, x.value);
+      std::fprintf(out, "p2p_active_links_min=%llu\n", lo);
+      break;
+    }
+    case CounterState::Absent:
+      std::fprintf(out, "p2p_active_links_min=n/a\n");
+      break;
+    case CounterState::Unknown:
+      std::fprintf(stderr, "# p2p_active_links_min not reported: at least one device's link state could not be read\n");
+      break;
   }
 }
 

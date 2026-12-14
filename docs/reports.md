@@ -143,7 +143,7 @@ Two more facts must appear on every format because they change what a phase
 | JUnit XML | `junit` | `junit.xml` | `application/xml` | CI: a provisioning gate, a nightly dashboard |
 | HTML | `html` (default) | `burn-in-report.html` | `text/html; charset=utf-8` | A person accepting a delivery, or assembling a warranty claim |
 | Markdown | `markdown` | `burnin-report.md` | `text/markdown; charset=utf-8` | An issue comment, a CI post, a terminal over SSH |
-| NVVS-schema JSON | `nvvs-json` | `diag-<node>.json` per node, plus `diag-unassigned.json` when needed | `application/json` | Vendor-shaped ingest, and an engineer who already reads `dcgmi diag -j` |
+| NVVS-schema JSON | `nvvs-json` | `diag-<node>.json` per node, plus `diag.json` for results attributed to no node, when needed | `application/json` | Vendor-shaped ingest, and an engineer who already reads `dcgmi diag -j` |
 | OCP diag JSONL | `ocp` | `ocp-diag.jsonl` | `application/x-ndjson` | Hardware-vendor and DCIM ingest of the Open Compute Project Test and Validation output spec (v2.0) |
 | OTLP/JSON metrics | `otlp-json` | `otlp-metrics.json` | `application/json` | An OpenTelemetry collector (`POST /v1/metrics` body) |
 
@@ -375,7 +375,7 @@ shape. Three sources decide the set, and each was a silent loss on its own:
 2. nodes the caller supplied inventory for — a node that was targeted and produced
    nothing is exactly the case a reader most needs to see, and omitting it made the
    report read as a fleet that was fully measured;
-3. `diag-unassigned.json`, whenever a result cannot be attributed to a named node.
+3. an unassigned document, `diag.json`, whenever a result cannot be attributed to a named node.
    Those used to be dropped once a real node existed to enumerate instead. It is
    emitted only when something lands in it, so a healthy run does not grow an empty
    file nobody can explain.

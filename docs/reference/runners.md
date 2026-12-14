@@ -23,6 +23,7 @@ One section per runner directory. Every runner speaks the same contract — an e
 | [fingerprint-probe](#fingerprint-probe) | `fingerprint-probe` | — | Reads what the hardware reports about itself from host sysfs (PCI IDs, links, firmware), catching lost or driverless accelerators that device-plugin labels miss |
 | [gemm-sweep](#gemm-sweep) | `gemm-sweep` | nvidia | Runs one GEMM per execution at the `precision` variant (fp4, fp8, bf16, tf32, fp64), checking every iteration against a host reference to catch silicon computing wrong answers |
 | [gemm-sweep-rocm](#gemm-sweep-rocm) | `gemm-sweep` | amd | AMD port of gemm-sweep: one GEMM per `precision` variant on the part's own MFMA, WMMA or SIMT path, checked against a host reference to catch wrong arithmetic |
+| [gemm-sweep-sm10x](#gemm-sweep-sm10x) | `gemm-sweep-sm10x` | — | The SM10x (B200, B300, GB200, GB300) build of gemm-sweep: the same one-GEMM-per-precision sweep with Sm100 tcgen05 fp4 and fp8 kernels, checking every iteration against a host reference |
 | [gpu-burn](#gpu-burn) | `gpu-burn` | nvidia | Holds a sustained FP32 SGEMM load and bitwise-compares every result with the first, catching parts that silently return wrong answers under load |
 | [gpu-burn-rocm](#gpu-burn-rocm) | `gpu-burn` | amd | AMD port of gpu-burn: sustained SGEMM with bitwise self-comparison plus amdgpu RAS ECC deltas, catching silent data corruption under load, notably on parts without ECC |
 | [gpudirect-rdma](#gpudirect-rdma) | `gpudirect-rdma` | nvidia | Measures RDMA write bandwidth into accelerator memory (`ib_write_bw --use_cuda`) across a node pair, catching GPUDirect RDMA paths that are misconfigured or broken |
@@ -35,7 +36,7 @@ One section per runner directory. Every runner speaks the same contract — an e
 | [memory-bw-rocm](#memory-bw-rocm) | `memory-bw` | amd | Measures AMD host-device and device-local copy bandwidth, an all-pairs peer copy matrix and a sustained STREAM triad per device via HIP, catching slow memory paths, weak links and data corruption. |
 | [memory-retention](#memory-retention) | `memory-retention` | — | Writes 0xFF then 0x00 into host memory, holds it untouched, then verifies it, catching DRAM bit-fade that continuous-access stress testing refreshes away. |
 | [memory-stress](#memory-stress) | `memory-stress` | any | Runs stressapptest over most of host memory, per NUMA node where possible, with EDAC sampling, catching DIMM and memory-controller faults under heavy access. |
-| [nccl](#nccl) | `nccl` | nvidia | Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption. |
+| [nccl](#nccl) | `nccl` | nvidia | Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption. |
 | [nccl-rocm](#nccl-rocm) | `nccl` | amd | Runs an RCCL all-reduce across two nodes or a group over a requested socket or RDMA transport, or a chosen collective across a node's GPUs, measuring bus bandwidth and checking correctness. |
 | [node-cycle](#node-cycle) | `node-cycle` | — | Performs one disruptive action per pod (BMC power cycle, systemd reboot, or repeated link flap) to catch parts that fail to re-enumerate or retrain afterwards. |
 | [p2p-link-soak](#p2p-link-soak) | `p2p-link-soak` | — | Round-robins verified `cudaMemcpyPeerAsync` traffic over every directed GPU pair of the node for the whole window, to catch NVLink or PCIe peer links that corrupt data in flight or fault under sustained load |
@@ -107,6 +108,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `CLOCKPROBE_EXPECT_POWER_LIMIT_W` | `spec.runner.env` |
 | `CLOCKPROBE_MIN_SPEC_PCT` | `spec.runner.env` |
@@ -182,6 +184,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_PROC_ROOT` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 | `CLOCKPROBE_EXPECT_POWER_LIMIT_W` | `spec.runner.env` |
@@ -255,11 +258,12 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
 
-Registered names its source can print: [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`gpuName`](metrics.md#gpuname), [`k`](metrics.md#k), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`m`](metrics.md#m), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`n`](metrics.md#n), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`throughputTflops`](metrics.md#throughputtflops), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
+Registered names its source can print: [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`forcedComputeCap`](metrics.md#forcedcomputecap), [`gpuName`](metrics.md#gpuname), [`k`](metrics.md#k), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`m`](metrics.md#m), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`n`](metrics.md#n), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`throughputTflops`](metrics.md#throughputtflops), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 The kind's parser renames these keys (`pkg/runner`):
 
@@ -316,6 +320,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 |---|---|
 | `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 
@@ -378,11 +383,12 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
 
-Registered names its source can print: [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`gpuName`](metrics.md#gpuname), [`k`](metrics.md#k), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`m`](metrics.md#m), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`n`](metrics.md#n), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
+Registered names its source can print: [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`forcedComputeCap`](metrics.md#forcedcomputecap), [`gpuName`](metrics.md#gpuname), [`k`](metrics.md#k), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`m`](metrics.md#m), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`n`](metrics.md#n), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 ## cpu-bench
 
@@ -870,6 +876,7 @@ Runs one GEMM per execution at the `precision` variant (fp4, fp8, bf16, tf32, fp
 
 - `BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`
 - `cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable
+- An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 10.x needs gemm-sweep-sm10x), or `fp8` on Hopper, which no image implements
 - The image has no kernel for the part's architecture, or was built without SM120 tensor-core MMA support
 - `BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices
 - `BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number
@@ -886,12 +893,13 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_VARIANT_PRECISION` | the operator, from the test's variant axes |
 
 ### Metrics
 
-Registered names its source can print: [`achievedTflops`](metrics.md#achievedtflops), [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`enforcedPowerLimitW`](metrics.md#enforcedpowerlimitw), [`gemmPrecision`](metrics.md#gemmprecision), [`gemmShape`](metrics.md#gemmshape), [`gemmThroughputSpreadPct`](metrics.md#gemmthroughputspreadpct), [`gpuName`](metrics.md#gpuname), [`gpuTempC`](metrics.md#gputempc), [`iterationsCompleted`](metrics.md#iterationscompleted), [`kernelDutyPct`](metrics.md#kerneldutypct), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`maxRelativeError`](metrics.md#maxrelativeerror), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`powerCapSamples`](metrics.md#powercapsamples), [`powerDrawW`](metrics.md#powerdraww), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`sampleWindowS`](metrics.md#samplewindows), [`samplesTaken`](metrics.md#samplestaken), [`smClockMHz`](metrics.md#smclockmhz), [`throttleEvents`](metrics.md#throttleevents), [`throttleReasons`](metrics.md#throttlereasons), [`throttleReasonsMask`](metrics.md#throttlereasonsmask), [`throttledSamples`](metrics.md#throttledsamples), [`totalKernelMs`](metrics.md#totalkernelms), [`wallTflops`](metrics.md#walltflops), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
+Registered names its source can print: [`achievedTflops`](metrics.md#achievedtflops), [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`enforcedPowerLimitW`](metrics.md#enforcedpowerlimitw), [`forcedComputeCap`](metrics.md#forcedcomputecap), [`gemmPrecision`](metrics.md#gemmprecision), [`gemmShape`](metrics.md#gemmshape), [`gemmThroughputSpreadPct`](metrics.md#gemmthroughputspreadpct), [`gpuName`](metrics.md#gpuname), [`gpuTempC`](metrics.md#gputempc), [`iterationsCompleted`](metrics.md#iterationscompleted), [`kernelDutyPct`](metrics.md#kerneldutypct), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`maxRelativeError`](metrics.md#maxrelativeerror), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`powerCapSamples`](metrics.md#powercapsamples), [`powerDrawW`](metrics.md#powerdraww), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`sampleWindowS`](metrics.md#samplewindows), [`samplesTaken`](metrics.md#samplestaken), [`smClockMHz`](metrics.md#smclockmhz), [`throttleEvents`](metrics.md#throttleevents), [`throttleReasons`](metrics.md#throttlereasons), [`throttleReasonsMask`](metrics.md#throttlereasonsmask), [`throttledSamples`](metrics.md#throttledsamples), [`totalKernelMs`](metrics.md#totalkernelms), [`wallTflops`](metrics.md#walltflops), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 The kind's parser renames these keys (`pkg/runner`):
 
@@ -952,6 +960,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 | `BURNIN_VARIANT_PRECISION` | the operator, from the test's variant axes |
@@ -969,6 +978,62 @@ The kind's parser renames these keys (`pkg/runner`):
 | `window_seconds` | [`sampleWindowS`](metrics.md#samplewindows) |
 | `xid_count` | [`xidEvents`](metrics.md#xidevents) |
 | `xid_fatal_count` | [`xidFatalEvents`](metrics.md#xidfatalevents) |
+
+## gemm-sweep-sm10x
+
+The SM10x (B200, B300, GB200, GB300) build of gemm-sweep: the same one-GEMM-per-precision sweep with Sm100 tcgen05 fp4 and fp8 kernels, checking every iteration against a host reference. [README](../../runners/gemm-sweep-sm10x/README.md)
+
+| | |
+|---|---|
+| Kind | `gemm-sweep-sm10x` |
+| Image | published as `ghcr.io/<owner>/glimmer-burnin-gemm-sweep-sm10x`; no default image yet, so a profile must set `spec.runner.image` |
+| Duration | runs for `BURNIN_DURATION_SECONDS` |
+| Confinement | not declared |
+
+### Verdicts it decides itself
+
+**Fail (exit 1)** when:
+
+- Device output contains NaN or Inf in any iteration
+- Device output is all zeros while the host reference is not
+- `max_relative_error` exceeds tolerance against the double-precision host reference (1e-6, or 1% for `fp4`)
+- Fewer devices are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped at the pod's allocation) says the node carries (`ExpectedHardwareAbsent`)
+- Uncorrected ECC errors rise on a device under test during the window
+- The kernel-log watch records a fatal Xid on a device under test during the window
+
+**Skip (exit 2)** when:
+
+- Every device's compute capability is below the minimum for the requested precision, e.g. `fp4` on Hopper
+- No accelerator is visible to the container and none was allocated or expected
+
+**Error (exit 3)** when:
+
+- `BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`
+- `cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable
+- An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 12.x needs gemm-sweep), or `fp8` on Hopper, which no image implements
+- The image has no kernel for the part's architecture, or was built without SM100/SM103 tensor-core MMA support
+- `BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices
+- `BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number
+- A CUDA or CUTLASS error stops the measurement
+- The host reference GEMM comes out all zeros, leaving no yardstick
+
+### Environment
+
+Variables its source names. The operator sets the reserved ones; the rest are tuning a profile may set through `spec.runner.env` (the runner's README says what each does).
+
+| Variable | Set by |
+|---|---|
+| `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
+| `BURNIN_DURATION_SECONDS` | the operator (reserved) |
+| `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
+| `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
+| `BURNIN_VARIANT_PRECISION` | the operator, from the test's variant axes |
+
+### Metrics
+
+Registered names its source can print: [`achievedTflops`](metrics.md#achievedtflops), [`builtCudaArch`](metrics.md#builtcudaarch), [`computeCap`](metrics.md#computecap), [`configWarnings`](metrics.md#configwarnings), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`eccCorrected`](metrics.md#ecccorrected), [`eccCorrectedDram`](metrics.md#ecccorrecteddram), [`eccCorrectedLifetime`](metrics.md#ecccorrectedlifetime), [`eccCorrectedSram`](metrics.md#ecccorrectedsram), [`eccErrors`](metrics.md#eccerrors), [`eccUncorrected`](metrics.md#eccuncorrected), [`eccUncorrectedDram`](metrics.md#eccuncorrecteddram), [`eccUncorrectedLifetime`](metrics.md#eccuncorrectedlifetime), [`eccUncorrectedSram`](metrics.md#eccuncorrectedsram), [`enforcedPowerLimitW`](metrics.md#enforcedpowerlimitw), [`forcedComputeCap`](metrics.md#forcedcomputecap), [`gemmPrecision`](metrics.md#gemmprecision), [`gemmShape`](metrics.md#gemmshape), [`gemmThroughputSpreadPct`](metrics.md#gemmthroughputspreadpct), [`gpuName`](metrics.md#gpuname), [`gpuTempC`](metrics.md#gputempc), [`kernelDutyPct`](metrics.md#kerneldutypct), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`lastXidCode`](metrics.md#lastxidcode), [`maxAbsError`](metrics.md#maxabserror), [`maxAbsRef`](metrics.md#maxabsref), [`maxRelativeError`](metrics.md#maxrelativeerror), [`nonfiniteCount`](metrics.md#nonfinitecount), [`pciBusId`](metrics.md#pcibusid), [`pcieLinkGenDeficit`](metrics.md#pcielinkgendeficit), [`pcieLinkWidthDeficit`](metrics.md#pcielinkwidthdeficit), [`powerCapSamples`](metrics.md#powercapsamples), [`powerDrawW`](metrics.md#powerdraww), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`remappedRows`](metrics.md#remappedrows), [`remappedRowsFailure`](metrics.md#remappedrowsfailure), [`remappedRowsPending`](metrics.md#remappedrowspending), [`samplesTaken`](metrics.md#samplestaken), [`throttleEvents`](metrics.md#throttleevents), [`throttleReasons`](metrics.md#throttlereasons), [`throttleReasonsMask`](metrics.md#throttlereasonsmask), [`throttledSamples`](metrics.md#throttledsamples), [`totalKernelMs`](metrics.md#totalkernelms), [`wallTflops`](metrics.md#walltflops), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 ## gpu-burn
 
@@ -1027,6 +1092,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_SECONDS` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_STEPS` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | `spec.runner.env` |
@@ -1107,6 +1173,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_SECONDS` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_STEPS` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
 | `BURNIN_SOAK_MEMORY_FRACTION` | `spec.runner.env` |
@@ -1253,6 +1320,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DEVICE_CONCURRENCY` | `spec.runner.env` |
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `CUFILE_FORCE_COMPAT_MODE` | `spec.runner.env` |
 | `GDS_INJECT_FAULTS` | `spec.runner.env` |
@@ -1407,6 +1475,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_HPL_MXP_SOLVER` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
@@ -1603,6 +1672,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_MEMORY_BW_BUFFER_MIB` | `spec.runner.env` |
 | `BURNIN_MEMORY_BW_DISABLE_AFFINITY` | `spec.runner.env` |
 | `BURNIN_MEMORY_BW_SAMPLES` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
@@ -1676,6 +1746,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 | `MEMORY_BW_BUFFER_MIB` | `spec.runner.env` |
@@ -1841,7 +1912,7 @@ The kind's parser renames these keys (`pkg/runner`):
 
 ## nccl
 
-Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption. [README](../../runners/nccl/README.md)
+Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption. [README](../../runners/nccl/README.md)
 
 | | |
 |---|---|
@@ -1857,7 +1928,7 @@ Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one 
 
 - Fewer GPUs are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach (`ExpectedHardwareAbsent`)
 - The collective returns incorrect elements (`wrong_count` &gt; 0) in this rank's own buffers
-- The collective completes but its peak bus bandwidth (`busbw`) is zero or less
+- The collective completes but its peak bus bandwidth (`busbw`), or a soak batch's, is zero or less
 
 **Skip (exit 2)** when:
 
@@ -1871,6 +1942,9 @@ Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one 
 - Rank variables are inconsistent: bad `BURNIN_RANK`/`BURNIN_NRANKS`, empty `BURNIN_ROOT_HOST`, unknown `BURNIN_ROLE`, or client without `BURNIN_PEER_HOST`
 - `RLIMIT_MEMLOCK` cannot be read or is too low for cross-node NCCL buffer registration
 - `BURNIN_VARIANT_COLLECTIVE`, the message-size sweep, or the configured ports are invalid
+- `BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`
+- The ranks drive different numbers of GPUs, or the CUDA runtime sees a different GPU count than the driver lists
+- The harness exits non-zero after printing results without a miscompare, or a soak reports no batch
 - The rendezvous fails: port bind, peer never arrives or aborts, or the bootstrap handle is not published or resolved
 - The image has no code for a device's compute capability (`NCCL_GENCODE`), refused before any NCCL call
 - The harness fails before printing results, including transport-buffer registration failures
@@ -1890,8 +1964,10 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_HEALTH_PORT` | `spec.runner.env` |
 | `BURNIN_NCCL_EXPECT_TRANSPORT` | `spec.runner.env` |
 | `BURNIN_NCCL_ITERS` | `spec.runner.env` |
+| `BURNIN_NCCL_MODE` | `spec.runner.env` |
 | `BURNIN_NCCL_PAIR_BIN` | `spec.runner.env` |
 | `BURNIN_NCCL_SIZES` | `spec.runner.env` |
+| `BURNIN_NCCL_SNAPSHOT_SECONDS` | `spec.runner.env` |
 | `BURNIN_NCCL_WARMUP_ITERS` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_PEER_HOST` | the operator (reserved) |
@@ -1909,7 +1985,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 
 ### Metrics
 
-Registered names its source can print: [`algBandwidthGBs`](metrics.md#algbandwidthgbs), [`busBandwidthAt<size>GBs`](metrics.md#busbandwidthatsizegbs), [`busBandwidthGBs`](metrics.md#busbandwidthgbs), [`busBandwidthKneeBytes`](metrics.md#busbandwidthkneebytes), [`busBandwidthPlateauGBs`](metrics.md#busbandwidthplateaugbs), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`latencyAt<size>Us`](metrics.md#latencyatsizeus), [`latencyUs`](metrics.md#latencyus), [`miscompares`](metrics.md#miscompares), [`ncclTransport`](metrics.md#nccltransport), [`ncclTransportMatches`](metrics.md#nccltransportmatches), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`ranks`](metrics.md#ranks), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
+Registered names its source can print: [`algBandwidthGBs`](metrics.md#algbandwidthgbs), [`busBandwidthAt<size>GBs`](metrics.md#busbandwidthatsizegbs), [`busBandwidthGBs`](metrics.md#busbandwidthgbs), [`busBandwidthKneeBytes`](metrics.md#busbandwidthkneebytes), [`busBandwidthPlateauGBs`](metrics.md#busbandwidthplateaugbs), [`deviceCount`](metrics.md#devicecount), [`elapsedS`](metrics.md#elapseds), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`iterationsCompleted`](metrics.md#iterationscompleted), [`latencyAt<size>Us`](metrics.md#latencyatsizeus), [`latencyUs`](metrics.md#latencyus), [`minBusBandwidthGBs`](metrics.md#minbusbandwidthgbs), [`miscompares`](metrics.md#miscompares), [`ncclTransport`](metrics.md#nccltransport), [`ncclTransportMatches`](metrics.md#nccltransportmatches), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`ranks`](metrics.md#ranks), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
 
 The kind's parser renames these keys (`pkg/runner`):
 
@@ -1976,6 +2052,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
@@ -2108,11 +2185,12 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_P2P_BUFFER_MB` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
 
-Registered names its source can print: [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesVisible`](metrics.md#devicesvisible), [`elapsedS`](metrics.md#elapseds), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`p2pBufferBytes`](metrics.md#p2pbufferbytes), [`p2pCycles`](metrics.md#p2pcycles), [`p2pLinkBandwidthSpreadPct`](metrics.md#p2plinkbandwidthspreadpct), [`p2pLinkCount`](metrics.md#p2plinkcount), [`p2pLinkErrors`](metrics.md#p2plinkerrors), [`p2pLinkMinBandwidthGBs`](metrics.md#p2plinkminbandwidthgbs), [`p2pLinkUncorrectedErrors`](metrics.md#p2plinkuncorrectederrors), [`p2pLinkWindowSpreadPct`](metrics.md#p2plinkwindowspreadpct), [`p2pMiscompares`](metrics.md#p2pmiscompares), [`p2pWindowS`](metrics.md#p2pwindows), [`p2pWindows`](metrics.md#p2pwindows-1), [`p2pWorstLink`](metrics.md#p2pworstlink), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
+Registered names its source can print: [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesVisible`](metrics.md#devicesvisible), [`elapsedS`](metrics.md#elapseds), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`p2pActiveLinksMin`](metrics.md#p2pactivelinksmin), [`p2pBufferBytes`](metrics.md#p2pbufferbytes), [`p2pCycles`](metrics.md#p2pcycles), [`p2pLinkBandwidthSpreadPct`](metrics.md#p2plinkbandwidthspreadpct), [`p2pLinkCount`](metrics.md#p2plinkcount), [`p2pLinkErrors`](metrics.md#p2plinkerrors), [`p2pLinkMinBandwidthGBs`](metrics.md#p2plinkminbandwidthgbs), [`p2pLinkUncorrectedErrors`](metrics.md#p2plinkuncorrectederrors), [`p2pLinkWindowSpreadPct`](metrics.md#p2plinkwindowspreadpct), [`p2pMiscompares`](metrics.md#p2pmiscompares), [`p2pWindowS`](metrics.md#p2pwindows), [`p2pWindows`](metrics.md#p2pwindows-1), [`p2pWorstLink`](metrics.md#p2pworstlink), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 The kind's parser renames these keys (`pkg/runner`):
 
@@ -2171,12 +2249,13 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_P2P_BUFFER_MB` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 
 ### Metrics
 
-Registered names its source can print: [`amdBadPagesWindow`](metrics.md#amdbadpageswindow), [`amdRasAthubCeWindow`](metrics.md#amdrasathubcewindow), [`amdRasAthubDeWindow`](metrics.md#amdrasathubdewindow), [`amdRasAthubUeWindow`](metrics.md#amdrasathubuewindow), [`amdRasDfCeWindow`](metrics.md#amdrasdfcewindow), [`amdRasDfDeWindow`](metrics.md#amdrasdfdewindow), [`amdRasDfUeWindow`](metrics.md#amdrasdfuewindow), [`amdRasFuseCeWindow`](metrics.md#amdrasfusecewindow), [`amdRasFuseDeWindow`](metrics.md#amdrasfusedewindow), [`amdRasFuseUeWindow`](metrics.md#amdrasfuseuewindow), [`amdRasGfxCeWindow`](metrics.md#amdrasgfxcewindow), [`amdRasGfxDeWindow`](metrics.md#amdrasgfxdewindow), [`amdRasGfxUeWindow`](metrics.md#amdrasgfxuewindow), [`amdRasHdpCeWindow`](metrics.md#amdrashdpcewindow), [`amdRasHdpDeWindow`](metrics.md#amdrashdpdewindow), [`amdRasHdpUeWindow`](metrics.md#amdrashdpuewindow), [`amdRasIhCeWindow`](metrics.md#amdrasihcewindow), [`amdRasIhDeWindow`](metrics.md#amdrasihdewindow), [`amdRasIhUeWindow`](metrics.md#amdrasihuewindow), [`amdRasJpegCeWindow`](metrics.md#amdrasjpegcewindow), [`amdRasJpegDeWindow`](metrics.md#amdrasjpegdewindow), [`amdRasJpegUeWindow`](metrics.md#amdrasjpeguewindow), [`amdRasMcaCeWindow`](metrics.md#amdrasmcacewindow), [`amdRasMcaDeWindow`](metrics.md#amdrasmcadewindow), [`amdRasMcaUeWindow`](metrics.md#amdrasmcauewindow), [`amdRasMmhubCeWindow`](metrics.md#amdrasmmhubcewindow), [`amdRasMmhubDeWindow`](metrics.md#amdrasmmhubdewindow), [`amdRasMmhubUeWindow`](metrics.md#amdrasmmhubuewindow), [`amdRasMp0CeWindow`](metrics.md#amdrasmp0cewindow), [`amdRasMp0DeWindow`](metrics.md#amdrasmp0dewindow), [`amdRasMp0UeWindow`](metrics.md#amdrasmp0uewindow), [`amdRasMp1CeWindow`](metrics.md#amdrasmp1cewindow), [`amdRasMp1DeWindow`](metrics.md#amdrasmp1dewindow), [`amdRasMp1UeWindow`](metrics.md#amdrasmp1uewindow), [`amdRasMpioCeWindow`](metrics.md#amdrasmpiocewindow), [`amdRasMpioDeWindow`](metrics.md#amdrasmpiodewindow), [`amdRasMpioUeWindow`](metrics.md#amdrasmpiouewindow), [`amdRasPcieBifCeWindow`](metrics.md#amdraspciebifcewindow), [`amdRasPcieBifDeWindow`](metrics.md#amdraspciebifdewindow), [`amdRasPcieBifUeWindow`](metrics.md#amdraspciebifuewindow), [`amdRasSdmaCeWindow`](metrics.md#amdrassdmacewindow), [`amdRasSdmaDeWindow`](metrics.md#amdrassdmadewindow), [`amdRasSdmaUeWindow`](metrics.md#amdrassdmauewindow), [`amdRasSemCeWindow`](metrics.md#amdrassemcewindow), [`amdRasSemDeWindow`](metrics.md#amdrassemdewindow), [`amdRasSemUeWindow`](metrics.md#amdrassemuewindow), [`amdRasSmnCeWindow`](metrics.md#amdrassmncewindow), [`amdRasSmnDeWindow`](metrics.md#amdrassmndewindow), [`amdRasSmnUeWindow`](metrics.md#amdrassmnuewindow), [`amdRasUmcCeWindow`](metrics.md#amdrasumccewindow), [`amdRasUmcDeWindow`](metrics.md#amdrasumcdewindow), [`amdRasUmcUeWindow`](metrics.md#amdrasumcuewindow), [`amdRasVcnCeWindow`](metrics.md#amdrasvcncewindow), [`amdRasVcnDeWindow`](metrics.md#amdrasvcndewindow), [`amdRasVcnUeWindow`](metrics.md#amdrasvcnuewindow), [`amdRasWorstCard`](metrics.md#amdrasworstcard), [`amdRasXgmiWaflCeWindow`](metrics.md#amdrasxgmiwaflcewindow), [`amdRasXgmiWaflDeWindow`](metrics.md#amdrasxgmiwafldewindow), [`amdRasXgmiWaflUeWindow`](metrics.md#amdrasxgmiwafluewindow), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesVisible`](metrics.md#devicesvisible), [`elapsedS`](metrics.md#elapseds), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`p2pBufferBytes`](metrics.md#p2pbufferbytes), [`p2pCycles`](metrics.md#p2pcycles), [`p2pLinkBandwidthSpreadPct`](metrics.md#p2plinkbandwidthspreadpct), [`p2pLinkCount`](metrics.md#p2plinkcount), [`p2pLinkErrors`](metrics.md#p2plinkerrors), [`p2pLinkMinBandwidthGBs`](metrics.md#p2plinkminbandwidthgbs), [`p2pLinkUncorrectedErrors`](metrics.md#p2plinkuncorrectederrors), [`p2pLinkWindowSpreadPct`](metrics.md#p2plinkwindowspreadpct), [`p2pMiscompares`](metrics.md#p2pmiscompares), [`p2pWindowS`](metrics.md#p2pwindows), [`p2pWindows`](metrics.md#p2pwindows-1), [`p2pWorstLink`](metrics.md#p2pworstlink), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
+Registered names its source can print: [`amdBadPagesWindow`](metrics.md#amdbadpageswindow), [`amdRasAthubCeWindow`](metrics.md#amdrasathubcewindow), [`amdRasAthubDeWindow`](metrics.md#amdrasathubdewindow), [`amdRasAthubUeWindow`](metrics.md#amdrasathubuewindow), [`amdRasDfCeWindow`](metrics.md#amdrasdfcewindow), [`amdRasDfDeWindow`](metrics.md#amdrasdfdewindow), [`amdRasDfUeWindow`](metrics.md#amdrasdfuewindow), [`amdRasFuseCeWindow`](metrics.md#amdrasfusecewindow), [`amdRasFuseDeWindow`](metrics.md#amdrasfusedewindow), [`amdRasFuseUeWindow`](metrics.md#amdrasfuseuewindow), [`amdRasGfxCeWindow`](metrics.md#amdrasgfxcewindow), [`amdRasGfxDeWindow`](metrics.md#amdrasgfxdewindow), [`amdRasGfxUeWindow`](metrics.md#amdrasgfxuewindow), [`amdRasHdpCeWindow`](metrics.md#amdrashdpcewindow), [`amdRasHdpDeWindow`](metrics.md#amdrashdpdewindow), [`amdRasHdpUeWindow`](metrics.md#amdrashdpuewindow), [`amdRasIhCeWindow`](metrics.md#amdrasihcewindow), [`amdRasIhDeWindow`](metrics.md#amdrasihdewindow), [`amdRasIhUeWindow`](metrics.md#amdrasihuewindow), [`amdRasJpegCeWindow`](metrics.md#amdrasjpegcewindow), [`amdRasJpegDeWindow`](metrics.md#amdrasjpegdewindow), [`amdRasJpegUeWindow`](metrics.md#amdrasjpeguewindow), [`amdRasMcaCeWindow`](metrics.md#amdrasmcacewindow), [`amdRasMcaDeWindow`](metrics.md#amdrasmcadewindow), [`amdRasMcaUeWindow`](metrics.md#amdrasmcauewindow), [`amdRasMmhubCeWindow`](metrics.md#amdrasmmhubcewindow), [`amdRasMmhubDeWindow`](metrics.md#amdrasmmhubdewindow), [`amdRasMmhubUeWindow`](metrics.md#amdrasmmhubuewindow), [`amdRasMp0CeWindow`](metrics.md#amdrasmp0cewindow), [`amdRasMp0DeWindow`](metrics.md#amdrasmp0dewindow), [`amdRasMp0UeWindow`](metrics.md#amdrasmp0uewindow), [`amdRasMp1CeWindow`](metrics.md#amdrasmp1cewindow), [`amdRasMp1DeWindow`](metrics.md#amdrasmp1dewindow), [`amdRasMp1UeWindow`](metrics.md#amdrasmp1uewindow), [`amdRasMpioCeWindow`](metrics.md#amdrasmpiocewindow), [`amdRasMpioDeWindow`](metrics.md#amdrasmpiodewindow), [`amdRasMpioUeWindow`](metrics.md#amdrasmpiouewindow), [`amdRasPcieBifCeWindow`](metrics.md#amdraspciebifcewindow), [`amdRasPcieBifDeWindow`](metrics.md#amdraspciebifdewindow), [`amdRasPcieBifUeWindow`](metrics.md#amdraspciebifuewindow), [`amdRasSdmaCeWindow`](metrics.md#amdrassdmacewindow), [`amdRasSdmaDeWindow`](metrics.md#amdrassdmadewindow), [`amdRasSdmaUeWindow`](metrics.md#amdrassdmauewindow), [`amdRasSemCeWindow`](metrics.md#amdrassemcewindow), [`amdRasSemDeWindow`](metrics.md#amdrassemdewindow), [`amdRasSemUeWindow`](metrics.md#amdrassemuewindow), [`amdRasSmnCeWindow`](metrics.md#amdrassmncewindow), [`amdRasSmnDeWindow`](metrics.md#amdrassmndewindow), [`amdRasSmnUeWindow`](metrics.md#amdrassmnuewindow), [`amdRasUmcCeWindow`](metrics.md#amdrasumccewindow), [`amdRasUmcDeWindow`](metrics.md#amdrasumcdewindow), [`amdRasUmcUeWindow`](metrics.md#amdrasumcuewindow), [`amdRasVcnCeWindow`](metrics.md#amdrasvcncewindow), [`amdRasVcnDeWindow`](metrics.md#amdrasvcndewindow), [`amdRasVcnUeWindow`](metrics.md#amdrasvcnuewindow), [`amdRasWorstCard`](metrics.md#amdrasworstcard), [`amdRasXgmiWaflCeWindow`](metrics.md#amdrasxgmiwaflcewindow), [`amdRasXgmiWaflDeWindow`](metrics.md#amdrasxgmiwafldewindow), [`amdRasXgmiWaflUeWindow`](metrics.md#amdrasxgmiwafluewindow), [`deviceConcurrency`](metrics.md#deviceconcurrency), [`deviceCount`](metrics.md#devicecount), [`deviceHomogeneous`](metrics.md#devicehomogeneous), [`deviceParts`](metrics.md#deviceparts), [`deviceWindowS`](metrics.md#devicewindows), [`devicesVisible`](metrics.md#devicesvisible), [`elapsedS`](metrics.md#elapseds), [`kernelFatalDevices`](metrics.md#kernelfataldevices), [`kernelFatalErrors`](metrics.md#kernelfatalerrors), [`kmsgEventDetail`](metrics.md#kmsgeventdetail), [`kmsgLastSeq`](metrics.md#kmsglastseq), [`p2pActiveLinksMin`](metrics.md#p2pactivelinksmin), [`p2pBufferBytes`](metrics.md#p2pbufferbytes), [`p2pCycles`](metrics.md#p2pcycles), [`p2pLinkBandwidthSpreadPct`](metrics.md#p2plinkbandwidthspreadpct), [`p2pLinkCount`](metrics.md#p2plinkcount), [`p2pLinkErrors`](metrics.md#p2plinkerrors), [`p2pLinkMinBandwidthGBs`](metrics.md#p2plinkminbandwidthgbs), [`p2pLinkUncorrectedErrors`](metrics.md#p2plinkuncorrectederrors), [`p2pLinkWindowSpreadPct`](metrics.md#p2plinkwindowspreadpct), [`p2pMiscompares`](metrics.md#p2pmiscompares), [`p2pWindowS`](metrics.md#p2pwindows), [`p2pWindows`](metrics.md#p2pwindows-1), [`p2pWorstLink`](metrics.md#p2pworstlink), [`referenceChecked`](metrics.md#referencechecked), [`referenceDigest`](metrics.md#referencedigest), [`referenceDrift`](metrics.md#referencedrift), [`referenceSeed`](metrics.md#referenceseed), [`worstDeviceIndex`](metrics.md#worstdeviceindex), [`worstDevicePciBusId`](metrics.md#worstdevicepcibusid), [`xidEvents`](metrics.md#xidevents), [`xidFatalEvents`](metrics.md#xidfatalevents), [`xidFatalOtherDevices`](metrics.md#xidfatalotherdevices), [`xidLogDropped`](metrics.md#xidlogdropped), [`xidSource`](metrics.md#xidsource), [`xidSourceDetail`](metrics.md#xidsourcedetail), [`xidWindowsWatched`](metrics.md#xidwindowswatched).
 
 The kind's parser renames these keys (`pkg/runner`):
 
@@ -2241,6 +2320,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PCIE_DOWNGRADE_SAMPLES` | `spec.runner.env` |
 | `BURNIN_PCIE_SAMPLE_S` | `spec.runner.env` |
 | `BURNIN_PCIE_WARMUP_S` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_SEGMENT_SEED` | `spec.runner.env` |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
@@ -2317,6 +2397,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PCIE_DOWNGRADE_SAMPLES` | `spec.runner.env` |
 | `BURNIN_PCIE_SAMPLE_S` | `spec.runner.env` |
 | `BURNIN_PCIE_WARMUP_S` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_SEGMENT_SEED` | `spec.runner.env` |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
@@ -2408,6 +2489,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_POWER_SWING_ON_SECONDS` | `spec.runner.env` |
 | `BURNIN_POWER_SWING_RAMP_WINDOW_S` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
@@ -2509,6 +2591,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_POWER_SWING_ON_SECONDS` | `spec.runner.env` |
 | `BURNIN_POWER_SWING_RAMP_WINDOW_S` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
@@ -2766,6 +2849,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_SECONDS` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_STEPS` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
 | `BURNIN_SOAK_INJECT_MISCOMPARES` | `spec.runner.env` |
@@ -2848,6 +2932,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_SECONDS` | `spec.runner.env` |
 | `BURNIN_LOAD_RAMP_STEPS` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SOAK_HANG_FLOOR_S` | `spec.runner.env` |
 | `BURNIN_SOAK_MEMORY_FRACTION` | `spec.runner.env` |
@@ -2923,6 +3008,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_VRAM_FRACTION` | `spec.runner.env` |
 | `BURNIN_VRAM_INJECT_FAULTS` | `spec.runner.env` |
@@ -2991,6 +3077,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 | `BURNIN_VRAM_FRACTION` | `spec.runner.env` |

@@ -67,6 +67,13 @@ on:
           - fabric-bw
           - fingerprint-probe
           - gemm-sweep
+          # The SM10x sibling of gemm-sweep (B200/B300/GB200/GB300, #651): the
+          # same source built with Sm100 fp4/fp8 kernels. Both platforms. Its
+          # Dockerfile refuses any cuda_arch that is not an sm_100/sm_103
+          # target; leave cuda_arch=default. UNVERIFIED on hardware: do not
+          # run this workflow_dispatch until every cell has passed on a B200
+          # AND a B300/GB300.
+          - gemm-sweep-sm10x
           - hpl-mxp
           - redfish-oob
           - node-cycle

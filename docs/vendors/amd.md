@@ -18,8 +18,11 @@ These pins predate the runner change that reports an Error when a positive
 GPU allocation yields zero visible devices. That change needs a new runner
 image release. Qualification on gfx1100, gfx942 and multi-GPU machines is still open. AMD
 `compute-smoke` exercises a different instruction path from NVIDIA FP4 smoke.
-`gemm-sweep` and `power-swing` have AMD runners in tree (`runners/gemm-sweep-rocm`,
-`runners/power-swing-rocm`), unverified on hardware and unpublished.
+`gemm-sweep`, `power-swing`, `vram-pattern`, `p2p-link-soak`, `pcie-link-soak`
+and `hpl-mxp` have AMD runners in tree (`runners/gemm-sweep-rocm`,
+`runners/power-swing-rocm`, `runners/vram-pattern-rocm`,
+`runners/p2p-link-soak-rocm`, `runners/pcie-link-soak-rocm`,
+`runners/hpl-mxp-rocm`), with no published default image.
 The RCCL implementation for `nccl` is in `runners/nccl-rocm` and requires a
 site-supplied image. AMD has no built-in `dcgm-diag` or GPU `host-health` image.
 Host memory, storage and fabric tests can also be used on AMD nodes.

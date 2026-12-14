@@ -418,6 +418,100 @@ spec:
                   unless this is true, because a site's own image may legitimately report
                   by exit code only.
                 type: boolean
+              resourceClaims:
+                description: |-
+                  ResourceClaims are the Dynamic Resource Allocation claims each test pod
+                  makes, copied verbatim into the pod's spec.resourceClaims (the core/v1
+                  PodResourceClaim shape: name plus exactly one of resourceClaimName or
+                  resourceClaimTemplateName). The runner container uses a claim only when
+                  spec.resources.claims names it, as on any pod, and every claim listed
+                  here must be named there: an allocated device no container can see is
+                  refused at run start.
+
+                  This is how a test reaches devices a DRA driver allocates rather than a
+                  device plugin, such as NVIDIA's gpu.nvidia.com GPUs or the IMEX channel
+                  of a ComputeDomain (name the ResourceClaimTemplate the ComputeDomain's
+                  spec.channel.resourceClaimTemplate.name creates). The operator reads each
+                  claim's requests when it builds a pod and passes the device counts to
+                  the runner as BURNIN_RESOURCE_CLAIMS, which is what a multi-device
+                  runner budgets against when there is no nvidia.com/gpu limit. A test
+                  that lists claims is refused at run start on a cluster that does not
+                  serve resource.k8s.io/v1, and a request with adminAccess is refused
+                  always; a test that lists none never touches that API.
+
+                  resourceClaimName names ONE ResourceClaim, which is allocated to one
+                  node, so it is refused at Pair and Group scope and for a Node-scope test
+                  with more than one target. Use resourceClaimTemplateName there.
+                items:
+                  description: |-
+                    PodResourceClaim references exactly one ResourceClaim, either directly
+                    or by naming a ResourceClaimTemplate which is then turned into a ResourceClaim
+                    for the pod.
+
+                    It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
+                    Containers that need access to the ResourceClaim reference it with this name.
+
+                    When the DRAWorkloadResourceClaims feature gate is enabled and this Pod
+                    belongs to a PodGroup, a PodResourceClaim is matched to a
+                    PodGroupResourceClaim if all of their fields are equal (Name,
+                    ResourceClaimName, and ResourceClaimTemplateName). A matched claim references
+                    a single ResourceClaim shared across all Pods in the PodGroup, reserved for
+                    the PodGroup in ResourceClaimStatus.ReservedFor rather than for individual
+                    Pods.
+                  properties:
+                    name:
+                      description: |-
+                        Name uniquely identifies this resource claim inside the pod.
+                        This must be a DNS_LABEL.
+                      type: string
+                    resourceClaimName:
+                      description: |-
+                        ResourceClaimName is the name of a ResourceClaim object in the same
+                        namespace as this pod.
+
+                        Exactly one of ResourceClaimName and ResourceClaimTemplateName must
+                        be set.
+                      type: string
+                    resourceClaimTemplateName:
+                      description: |-
+                        ResourceClaimTemplateName is the name of a ResourceClaimTemplate
+                        object in the same namespace as this pod.
+
+                        The template will be used to create a new ResourceClaim, which will
+                        be bound to this pod. When this pod is deleted, the ResourceClaim
+                        will also be deleted. The pod name and resource name, along with a
+                        generated component, will be used to form a unique name for the
+                        ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.
+
+                        When the DRAWorkloadResourceClaims feature gate is enabled and the pod
+                        belongs to a PodGroup that defines a PodGroupResourceClaim with the same
+                        Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the
+                        ResourceClaim generated for the PodGroup. All pods in the group that
+                        define an equivalent PodResourceClaim matching the
+                        PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same
+                        generated ResourceClaim. ResourceClaims generated for a PodGroup are
+                        owned by the PodGroup and their lifecycles are tied to the PodGroup
+                        instead of any individual pod.
+
+                        This field is immutable and no changes will be made to the
+                        corresponding ResourceClaim by the control plane after creating the
+                        ResourceClaim.
+
+                        Exactly one of ResourceClaimName and ResourceClaimTemplateName must
+                        be set.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: each resourceClaims entry sets exactly one of resourceClaimName
+                    and resourceClaimTemplateName
+                  rule: self.all(c, has(c.resourceClaimName) != has(c.resourceClaimTemplateName))
               resources:
                 description: Resources requested per test pod (e.g. nvidia.com/gpu,
                   rdma/rdma_shared_device_a).
@@ -2123,6 +2217,100 @@ spec:
                   unless this is true, because a site's own image may legitimately report
                   by exit code only.
                 type: boolean
+              resourceClaims:
+                description: |-
+                  ResourceClaims are the Dynamic Resource Allocation claims each test pod
+                  makes, copied verbatim into the pod's spec.resourceClaims (the core/v1
+                  PodResourceClaim shape: name plus exactly one of resourceClaimName or
+                  resourceClaimTemplateName). The runner container uses a claim only when
+                  spec.resources.claims names it, as on any pod, and every claim listed
+                  here must be named there: an allocated device no container can see is
+                  refused at run start.
+
+                  This is how a test reaches devices a DRA driver allocates rather than a
+                  device plugin, such as NVIDIA's gpu.nvidia.com GPUs or the IMEX channel
+                  of a ComputeDomain (name the ResourceClaimTemplate the ComputeDomain's
+                  spec.channel.resourceClaimTemplate.name creates). The operator reads each
+                  claim's requests when it builds a pod and passes the device counts to
+                  the runner as BURNIN_RESOURCE_CLAIMS, which is what a multi-device
+                  runner budgets against when there is no nvidia.com/gpu limit. A test
+                  that lists claims is refused at run start on a cluster that does not
+                  serve resource.k8s.io/v1, and a request with adminAccess is refused
+                  always; a test that lists none never touches that API.
+
+                  resourceClaimName names ONE ResourceClaim, which is allocated to one
+                  node, so it is refused at Pair and Group scope and for a Node-scope test
+                  with more than one target. Use resourceClaimTemplateName there.
+                items:
+                  description: |-
+                    PodResourceClaim references exactly one ResourceClaim, either directly
+                    or by naming a ResourceClaimTemplate which is then turned into a ResourceClaim
+                    for the pod.
+
+                    It adds a name to it that uniquely identifies the ResourceClaim inside the Pod.
+                    Containers that need access to the ResourceClaim reference it with this name.
+
+                    When the DRAWorkloadResourceClaims feature gate is enabled and this Pod
+                    belongs to a PodGroup, a PodResourceClaim is matched to a
+                    PodGroupResourceClaim if all of their fields are equal (Name,
+                    ResourceClaimName, and ResourceClaimTemplateName). A matched claim references
+                    a single ResourceClaim shared across all Pods in the PodGroup, reserved for
+                    the PodGroup in ResourceClaimStatus.ReservedFor rather than for individual
+                    Pods.
+                  properties:
+                    name:
+                      description: |-
+                        Name uniquely identifies this resource claim inside the pod.
+                        This must be a DNS_LABEL.
+                      type: string
+                    resourceClaimName:
+                      description: |-
+                        ResourceClaimName is the name of a ResourceClaim object in the same
+                        namespace as this pod.
+
+                        Exactly one of ResourceClaimName and ResourceClaimTemplateName must
+                        be set.
+                      type: string
+                    resourceClaimTemplateName:
+                      description: |-
+                        ResourceClaimTemplateName is the name of a ResourceClaimTemplate
+                        object in the same namespace as this pod.
+
+                        The template will be used to create a new ResourceClaim, which will
+                        be bound to this pod. When this pod is deleted, the ResourceClaim
+                        will also be deleted. The pod name and resource name, along with a
+                        generated component, will be used to form a unique name for the
+                        ResourceClaim, which will be recorded in pod.status.resourceClaimStatuses.
+
+                        When the DRAWorkloadResourceClaims feature gate is enabled and the pod
+                        belongs to a PodGroup that defines a PodGroupResourceClaim with the same
+                        Name and ResourceClaimTemplateName, this PodResourceClaim resolves to the
+                        ResourceClaim generated for the PodGroup. All pods in the group that
+                        define an equivalent PodResourceClaim matching the
+                        PodGroupResourceClaim's Name and ResourceClaimTemplateName share the same
+                        generated ResourceClaim. ResourceClaims generated for a PodGroup are
+                        owned by the PodGroup and their lifecycles are tied to the PodGroup
+                        instead of any individual pod.
+
+                        This field is immutable and no changes will be made to the
+                        corresponding ResourceClaim by the control plane after creating the
+                        ResourceClaim.
+
+                        Exactly one of ResourceClaimName and ResourceClaimTemplateName must
+                        be set.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+                x-kubernetes-validations:
+                - message: each resourceClaims entry sets exactly one of resourceClaimName
+                    and resourceClaimTemplateName
+                  rule: self.all(c, has(c.resourceClaimName) != has(c.resourceClaimTemplateName))
               resources:
                 description: Resources requested per test pod (e.g. nvidia.com/gpu,
                   rdma/rdma_shared_device_a).

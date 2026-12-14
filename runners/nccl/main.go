@@ -170,7 +170,7 @@ func run() int {
 		if skip, reason := nodeScopeDecision(gpus); skip {
 			return fin(exitSkip, "%s", singleNodeLead(envInt("BURNIN_RUN_NODE_COUNT", 0))+reason)
 		}
-		return runNodeScope(gpus)
+		return runNodeScope(gpus, duration)
 	}
 	// THE MEMLOCK GATE, checked before the rendezvous on purpose: a node that
 	// cannot register NCCL's buffers must not hold its peer's node hostage while
@@ -213,6 +213,10 @@ func run() int {
 		return fin(exitError, "BURNIN_ROLE=%s is the deciding side but BURNIN_PEER_HOST is empty — there is no peer to dial", role)
 	}
 
+	choice, choiceErr := resolveRunChoice(duration, gpus)
+	if choiceErr != nil {
+		return fin(exitError, "%v", choiceErr)
+	}
 	cfg := plan{
 		memlock:       soft,
 		healthPort:    envInt("BURNIN_HEALTH_PORT", defaultHealthPort),
@@ -220,6 +224,7 @@ func run() int {
 		warmup:        envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
+		run:           choice,
 	}
 	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
 	if sizesErr != nil {
@@ -261,6 +266,8 @@ type plan struct {
 	iters         int
 	sizes         string
 	peerWait      time.Duration
+	// run is the collective, the mode and the device count (#677).
+	run runChoice
 }
 
 // expectedAcceleratorCheck turns "fewer accelerators than the node is known to
@@ -331,7 +338,7 @@ func singleNodeLead(runNodes int) string {
 // decision, exactly as parseArgs re-validates everything main.go already
 // checked rather than trusting its own caller.
 var ncclCollectives = map[string]bool{
-	"allreduce": true, "allgather": true, "reducescatter": true, "alltoall": true,
+	"allreduce": true, "allgather": true, "reducescatter": true, "alltoall": true, "sendrecv": true,
 }
 
 const defaultCollective = "allreduce"
@@ -347,19 +354,110 @@ func resolveCollective() (string, error) {
 	}
 	if !ncclCollectives[raw] {
 		return "", fmt.Errorf("BURNIN_VARIANT_COLLECTIVE=%q is not one of allreduce, allgather, reducescatter, "+
-			"alltoall — refusing rather than measuring a different collective than the profile asked for", raw)
+			"alltoall, sendrecv — refusing rather than measuring a different collective than the profile asked for", raw)
 	}
 	return raw, nil
+}
+
+// ── run length (#677) ────────────────────────────────────────────────────────
+//
+// BURNIN_NCCL_MODE picks how long the collective runs, the same variable and
+// vocabulary runners/nccl-rocm reads:
+//
+//	sweep (default)  the message-size sweep at --warmup/--iters per size, as
+//	                 before; finishes in seconds and ignores the duration.
+//	soak             the sweep, then the largest size in batches until
+//	                 BURNIN_DURATION_SECONDS has elapsed, every batch's data
+//	                 checked, the worst batch reported as minBusBandwidthGBs.
+//	                 A progress snapshot is printed every
+//	                 BURNIN_NCCL_SNAPSHOT_SECONDS (default 15).
+//
+// An unrecognised mode is refused, never read as the default: a typo that ran
+// a five-second sweep in place of an eight-hour soak would report a burn-in
+// that did not happen.
+const (
+	modeSweep              = "sweep"
+	modeSoak               = "soak"
+	defaultSnapshotSeconds = 15
+)
+
+func resolveMode(duration int) (string, error) {
+	raw := strings.TrimSpace(os.Getenv("BURNIN_NCCL_MODE"))
+	switch raw {
+	case "", modeSweep:
+		return modeSweep, nil
+	case modeSoak:
+		if duration <= 0 {
+			return "", fmt.Errorf("BURNIN_NCCL_MODE=soak needs a positive BURNIN_DURATION_SECONDS; a soak of no " +
+				"length is not a soak")
+		}
+		return modeSoak, nil
+	default:
+		return "", fmt.Errorf("BURNIN_NCCL_MODE=%q is not sweep or soak — refusing rather than running a different "+
+			"length of test than the profile asked for", raw)
+	}
+}
+
+// harnessTimeout bounds one harness run. A sweep keeps the bound it always had;
+// a soak gets its duration plus the same twenty minutes for the bootstrap,
+// the sweep that precedes it, and the batch in flight when the duration ends.
+func harnessTimeout(mode string, duration int) time.Duration {
+	const grace = 20 * time.Minute
+	if mode == modeSoak {
+		return time.Duration(duration)*time.Second + grace
+	}
+	return grace
+}
+
+// runChoice is what every scope hands the harness beyond its rendezvous: which
+// collective, how long, and how many devices the driver counted on this node.
+type runChoice struct {
+	collective      string
+	mode            string
+	duration        int
+	snapshotSeconds int
+	localDevices    int
+}
+
+// resolveRunChoice reads the collective, the mode and the snapshot interval,
+// refusing any that is malformed before a rendezvous holds a peer hostage.
+func resolveRunChoice(duration, gpus int) (runChoice, error) {
+	collective, err := resolveCollective()
+	if err != nil {
+		return runChoice{}, err
+	}
+	mode, err := resolveMode(duration)
+	if err != nil {
+		return runChoice{}, err
+	}
+	return runChoice{
+		collective:      collective,
+		mode:            mode,
+		duration:        duration,
+		snapshotSeconds: envInt("BURNIN_NCCL_SNAPSHOT_SECONDS", defaultSnapshotSeconds),
+		localDevices:    gpus,
+	}, nil
+}
+
+// args is the part of the harness command line every scope shares.
+func (r runChoice) args() []string {
+	a := []string{"--collective", r.collective, "--mode", r.mode}
+	if r.mode == modeSoak {
+		a = append(a, "--duration", strconv.Itoa(r.duration), "--snapshot-seconds", strconv.Itoa(r.snapshotSeconds))
+	}
+	if r.localDevices > 0 {
+		a = append(a, "--local-devices", strconv.Itoa(r.localDevices))
+	}
+	return a
 }
 
 // nodeScopeArgs builds the harness invocation for the intra-node path — pulled
 // out for the same reason harnessArgs is, so the shape of the command line is
 // checked without invoking a process (TestNodeScopeArgs).
-func nodeScopeArgs(collective string, warmup, iters int, sizes string) []string {
-	a := []string{ncclPair, "--local-multi-gpu", "--collective", collective,
-		"--warmup", strconv.Itoa(warmup),
-		"--iters", strconv.Itoa(iters),
-	}
+func nodeScopeArgs(choice runChoice, warmup, iters int, sizes string) []string {
+	a := []string{ncclPair, "--local-multi-gpu"}
+	a = append(a, choice.args()...)
+	a = append(a, "--warmup", strconv.Itoa(warmup), "--iters", strconv.Itoa(iters))
 	if sizes != "" {
 		a = append(a, "--sizes", sizes)
 	}
@@ -369,11 +467,12 @@ func nodeScopeArgs(collective string, warmup, iters int, sizes string) []string 
 // runNodeScope drives the intra-node collective. There is no rendezvous here
 // at all — no peer to wait for, no bootstrap port to publish a handle on —
 // because there is only one process and it never talks to another pod.
-func runNodeScope(gpus int) int {
-	collective, err := resolveCollective()
+func runNodeScope(gpus, duration int) int {
+	choice, err := resolveRunChoice(duration, gpus)
 	if err != nil {
 		return fin(exitError, "%s", err.Error())
 	}
+	collective := choice.collective
 
 	// BEST-EFFORT ONLY, and never fatal here — the one place this runner's
 	// memlock handling differs from the cross-node path. An intra-node
@@ -395,17 +494,18 @@ func runNodeScope(gpus int) int {
 	if err != nil {
 		return fin(exitError, "%v", err)
 	}
-	args := nodeScopeArgs(collective, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
+	args := nodeScopeArgs(choice, envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
 		envInt("BURNIN_NCCL_ITERS", defaultTimedIters), sizes)
 
 	// NCCL_DEBUG=INFO feeds ncclTransport (see classifyTransport); the Pair and
 	// Group paths request it too, via ncclEnv.
 	env := []string{"NCCL_DEBUG=INFO", "NCCL_DEBUG_SUBSYS=INIT,GRAPH"}
 
-	logf("NCCL %s; Node scope, collective=%s, gpus=%d", ncclVersion, collective, gpus)
+	logf("NCCL %s; Node scope, collective=%s, mode=%s, gpus=%d", ncclVersion, collective, choice.mode, gpus)
 
-	out, runErr := runHarness(args, env, 20*time.Minute)
-	echo(out)
+	started := time.Now()
+	out, runErr := runHarness(args, env, harnessTimeout(choice.mode, duration), newSnapshotter(true).line)
+	elapsed := time.Since(started)
 	if runErr != nil && !strings.Contains(out, "RESULT ") {
 		if looksLikeMemlockExhaustion(out) {
 			if mlErr != nil {
@@ -426,14 +526,12 @@ func runNodeScope(gpus int) int {
 	if err != nil {
 		return fin(exitError, "reading the harness output: %v", err)
 	}
+	if code, done := harnessExitedBadly(s, runErr, elapsed, "the intra-node harness"); done {
+		return code
+	}
 
-	// ranks is how many devices actually joined THIS collective — main.go
-	// already knows it without asking the harness, because it is the same
-	// count that decided whether to run at all.
-	metric("ranks", strconv.Itoa(gpus))
 	transportEvidence(out)
-
-	return reportCollective(s, gpus, fmt.Sprintf("%d devices on this node", gpus), collective)
+	return reportCollective(s, gpus, fmt.Sprintf("%d devices on this node", gpus), choice, elapsed)
 }
 
 // ── server (rank 0) ──────────────────────────────────────────────────────────
@@ -479,8 +577,11 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	logf("starting %s", strings.Join(args, " "))
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), env...)
-	var buf strings.Builder
-	cmd.Stdout, cmd.Stderr = &buf, &buf
+	// Streamed, not collected: a soak runs for hours, and its progress lines are
+	// echoed and turned into snapshots as they arrive (see snapshotter).
+	buf := &lineWriter{onLine: newSnapshotter(false).line}
+	cmd.Stdout, cmd.Stderr = buf, buf
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitError, "starting the rank-0 harness: %v", err)
@@ -493,7 +594,7 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	if err := waitForListener(cfg.bootstrapPort, 90*time.Second); err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
-		echo(buf.String())
+		buf.flush()
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitError, "the rank-0 harness never published its bootstrap handle: %v", err)
 	}
@@ -505,7 +606,8 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	}
 
 	waitErr := cmd.Wait()
-	echo(buf.String())
+	buf.flush()
+	elapsed := time.Since(started)
 	if waitErr != nil {
 		logf("the rank-0 harness exited with %v", waitErr)
 	}
@@ -520,7 +622,15 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	// Rank 0 judges its OWN buffers: the client cannot see a miscompare on this
 	// node, so a verdict that ignored it would certify corrupt data.
 	if code, msg := serverVerdict(buf.String(), waitErr, peerIP); code != exitPass {
+		if s, err := parseSweep(buf.String()); err == nil {
+			rankReadings(s, elapsed)
+		}
 		return fin(code, "%s", msg)
+	}
+	// This end's own readings (#121): the Pair merge lets the client win a
+	// shared key, and keeps each end's readings apart beside it.
+	if s, err := parseSweep(buf.String()); err == nil {
+		rankReadings(s, elapsed)
 	}
 	if fabricWhy != "" {
 		return fin(exitError, "%s (the %s end)", fabricWhy, pairRoleServer)
@@ -545,8 +655,8 @@ func serverVerdict(out string, waitErr error, peerIP net.IP) (int, string) {
 		return exitError, fmt.Sprintf("reading the rank-0 harness output: %v", err)
 	}
 	if s.WrongReported && s.Wrong > 0 {
-		return exitFail, fmt.Sprintf("rank 0: the all-reduce returned %d incorrect element(s) on THIS "+
-			"node across the sweep — the collective completed and the data is wrong", s.Wrong)
+		return exitFail, fmt.Sprintf("rank 0: the %s returned %d incorrect element(s) on THIS "+
+			"node's devices — the collective completed and the data is wrong", s.collectiveName(), s.Wrong)
 	}
 	if waitErr != nil {
 		return exitError, fmt.Sprintf("the rank-0 harness exited with %v after printing results", waitErr)
@@ -590,8 +700,9 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	args := harnessArgs(1, peerIP.String(), cfg)
 
 	fw := StartFabricWatch(FabricSysfsRoot(), fabricActivePorts(ports), FabricSystemEthtool())
-	out, runErr := runHarness(args, env, 20*time.Minute)
-	echo(out)
+	started := time.Now()
+	out, runErr := runHarness(args, env, harnessTimeout(cfg.run.mode, cfg.run.duration), newSnapshotter(true).line)
+	elapsed := time.Since(started)
 	if runErr != nil && !strings.Contains(out, "RESULT ") {
 		_ = ch.send(message{Kind: kindAbort, Reason: runErr.Error()})
 		if looksLikeMemlockExhaustion(out) {
@@ -610,6 +721,9 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 		return fin(exitError, "reading the harness output: %v", err)
 	}
 	_ = ch.send(message{Kind: kindDone, Phase: phaseCollective})
+	if code, done := harnessExitedBadly(s, runErr, elapsed, "the rank-1 harness"); done {
+		return code
+	}
 
 	// The client reports the pair's metrics (the server's measurement is not
 	// the verdict), so the transport is read from its log. NET channels are
@@ -618,32 +732,34 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	if why := fabricVerdict(fw, s); why != "" {
 		return fin(exitError, "%s", why)
 	}
-	return reportCollective(s, 2, peerIP.String(), defaultCollective)
+	return reportCollective(s, 2, peerIP.String(), cfg.run, elapsed)
 }
 
 // reportCollective turns a parsed sweep into metrics and a verdict.
 //
 // It is SHARED across every scope that can report a collective — Pair, Group
-// and now Node — and that is the point: the paths differ in how the ranks
-// find each other and in nothing else about what a collective means. Separate
+// and Node — and that is the point: the paths differ in how the ranks find
+// each other and in nothing else about what a collective means. Separate
 // copies would be separate chances for the metric set, the miscompare rule or
-// the scaling-factor cross-check to drift, and a fleet's stored bandwidth
-// would then depend on which scope or which collective produced it — exactly
-// the "one brain, two dispatchers" failure this project keeps guarding
-// against, now with a third dispatcher and four collectives instead of one.
+// the scaling-factor cross-check to drift.
 //
-// nranks is a parameter rather than a constant because it is the ONLY thing
-// AllReduce's arithmetic depends on: bus bandwidth is algorithm bandwidth
-// scaled by 2*(n-1)/n, which is exactly 1 at two ranks and is not at three.
-// collective is a second parameter for the same reason: the scale factor
-// AllGather, ReduceScatter and AllToAll need is (n-1)/n, not 2*(n-1)/n — see
-// busBandwidthFactorForCollective. Every scope but Node passes
-// defaultCollective ("allreduce"), which is the only collective they measure.
-func reportCollective(s sweep, nranks int, peers string, collective string) int {
+// processes is how many processes (Pair 2, Group N) or, at Node scope, devices
+// the wrapper launched the collective over. The scaling factor is computed over
+// the GLOBAL rank count the harness reports (RESULT_CLIQUE ranks=), which is
+// processes x devices per process since every device is a rank (#677); a
+// harness too old to report it falls back to processes.
+func reportCollective(s sweep, processes int, peers string, choice runChoice, elapsed time.Duration) int {
 	peak, okPeak := s.Peak()
 	small, okSmall := s.Smallest()
 	if !okPeak {
 		return fin(exitError, "the harness produced no usable measurement")
+	}
+	ranks := processes
+	if s.Ranks > 0 {
+		ranks = s.Ranks
+	}
+	if s.Collective != "" && s.Collective != choice.collective {
+		return fin(exitError, "the harness measured %s where the profile asked for %s", s.Collective, choice.collective)
 	}
 
 	// The whole sweep goes to the log as evidence; only one value per metric is
@@ -654,14 +770,18 @@ func reportCollective(s sweep, nranks int, peers string, collective string) int 
 	// Re-derive the harness's own arithmetic from the other side. If these ever
 	// disagree, one of the two files changed its formula or its units and the
 	// fleet's stored bandwidth silently rescaled; better to say so in the log
-	// than to let the number drift. It is worth MORE at Group and Node scope
-	// than at Pair: the AllReduce factor is exactly 1 at two ranks, so a broken
-	// factor is invisible there and shows up the moment a third rank joins.
-	factor := busBandwidthFactorForCollective(collective, nranks)
+	// than to let the number drift. The AllReduce factor is exactly 1 at two
+	// ranks, so a broken factor is invisible at Pair scope with one GPU per node
+	// and shows up the moment a third rank joins.
+	factor := busBandwidthFactorForCollective(choice.collective, ranks)
 	if want := peak.AlgGBs * factor; math.Abs(want-peak.BusGBs) > 0.01*math.Max(1, want) {
 		logf("WARNING: the harness reported busBandwidth %.4f GB/s where alg %.4f x %.2f = %.4f — "+
-			"nccl_pair.cu and results.go disagree about the %s scaling factor",
-			peak.BusGBs, peak.AlgGBs, factor, want, collective)
+			"nccl_pair.cu and results.go disagree about the %s scaling factor at %d ranks",
+			peak.BusGBs, peak.AlgGBs, factor, want, choice.collective, ranks)
+	}
+	if choice.mode == modeSoak && !s.SoakReported {
+		rankReadings(s, elapsed)
+		return fin(exitError, "BURNIN_NCCL_MODE=soak but the harness reported no soak batch; the soak did not run")
 	}
 
 	// ── metrics, before the decision ──────────────────────────────────────────
@@ -670,28 +790,68 @@ func reportCollective(s sweep, nranks int, peers string, collective string) int 
 	if okSmall {
 		metric("latency_us", strconv.FormatFloat(small.TimeUs, 'f', 2, 64))
 	}
-	if s.WrongReported {
-		metric("wrong_count", strconv.FormatInt(s.Wrong, 10))
+	// ranks is how many global ranks joined THIS collective: an 18-tray NVL72
+	// group reads 72, and one that silently drove device 0 per tray would read 18.
+	metric("ranks", strconv.Itoa(ranks))
+	if s.SoakReported {
+		metric("minBusBandwidthGBs", strconv.FormatFloat(s.SoakMinBusGBs, 'f', 2, 64))
 	}
+	rankReadings(s, elapsed)
 	// The curve itself, one name per swept size, and its shape. See results.go.
 	for _, kv := range sweepMetrics(s) {
 		metric(kv[0], kv[1])
 	}
-	// A miscompare count that was never produced is NOT emitted as 0: the run
-	// did not establish it, and "never emit a 0 you did not measure" is the rule.
-	// It is not "n/a" either — that sentinel is for hardware which cannot produce
-	// a measurement, and this hardware plainly can.
 
 	if s.WrongReported && s.Wrong > 0 {
-		return fin(exitFail, "the %s returned %d incorrect element(s) across the sweep — "+
-			"the collective completed but the data is wrong", collective, s.Wrong)
+		return fin(exitFail, "the %s returned %d incorrect element(s) — "+
+			"the collective completed but the data is wrong", choice.collective, s.Wrong)
 	}
 	if peak.BusGBs <= 0 {
 		return fin(exitFail, "the collective completed carrying no traffic (busBandwidthGBs=%.2f)", peak.BusGBs)
 	}
-	return fin(exitPass, "peak bus bandwidth %.2f GB/s at %s over %d ranks (%s) with %s; "+
+	if s.SoakReported && s.SoakMinBusGBs <= 0 {
+		return fin(exitFail, "a soak batch completed carrying no traffic (minBusBandwidthGBs=%.2f)", s.SoakMinBusGBs)
+	}
+	return fin(exitPass, "peak bus bandwidth %.2f GB/s at %s over %d ranks (%s, %s) with %s; "+
 		"acceptance is the profile's thresholds to decide",
-		peak.BusGBs, humanBytes(peak.Bytes), nranks, collective, peers)
+		peak.BusGBs, humanBytes(peak.Bytes), ranks, choice.collective, choice.mode, peers)
+}
+
+// harnessExitedBadly settles a harness that printed results and then exited
+// nonzero (a crash in teardown, a collective that failed after a size had been
+// reported): an Error, because the run it vouches for did not finish — unless
+// it had already reported miscompares, which are a measurement and outrank it,
+// and which the caller's own verdict reports as a Fail. done is false when the
+// harness exited cleanly or the miscompare path applies.
+func harnessExitedBadly(s sweep, runErr error, elapsed time.Duration, who string) (code int, done bool) {
+	if runErr == nil || (s.WrongReported && s.Wrong > 0) {
+		return 0, false
+	}
+	rankReadings(s, elapsed)
+	return fin(exitError, "%s exited with %v after printing results; the run did not finish", who, runErr), true
+}
+
+// rankReadings prints what THIS rank established about its own node, which
+// every rank prints, the reporting one included (#121): its miscompare count,
+// how many devices it drove, how long its harness ran and, in a soak, how many
+// batches it completed. These combine across a Group by their registered
+// Combination (miscompares Sum, elapsedS Max), and the operator keeps each
+// node's own readings beside the merge — so a worker's clean data is on the
+// record as that worker's, not inferred from rank 0. A miscompare count that
+// was never produced is NOT emitted as 0: "never emit a 0 you did not measure".
+func rankReadings(s sweep, elapsed time.Duration) {
+	if s.WrongReported {
+		metric("wrong_count", strconv.FormatInt(s.Wrong, 10))
+	}
+	if s.Local > 0 {
+		metric("device_count", strconv.Itoa(s.Local))
+	}
+	if s.SoakReported {
+		metric("iterations_completed", strconv.FormatInt(s.SoakBatches, 10))
+	}
+	if elapsed > 0 {
+		metric("elapsed_s", strconv.FormatFloat(elapsed.Seconds(), 'f', 2, 64))
+	}
 }
 
 // ── harness invocation ───────────────────────────────────────────────────────
@@ -704,6 +864,7 @@ func harnessArgs(rank int, peer string, cfg plan) []string {
 		"--warmup", strconv.Itoa(cfg.warmup),
 		"--iters", strconv.Itoa(cfg.iters),
 	}
+	a = append(a, cfg.run.args()...)
 	if cfg.sizes != "" {
 		a = append(a, "--sizes", cfg.sizes)
 	}
@@ -780,15 +941,20 @@ func railEnv(rails []rdmaPort) []string {
 	return env
 }
 
-func runHarness(args, env []string, timeout time.Duration) (string, error) {
+// runHarness runs nccl_pair to completion or the bound. Its output is STREAMED
+// to onLine as each line arrives (nil: collected only) and also returned whole:
+// a soak runs for hours, and its progress must reach the log and the metric
+// stream while it runs, not after (see snapshotter).
+func runHarness(args, env []string, timeout time.Duration, onLine func(string)) (string, error) {
 	logf("running %s", strings.Join(args, " "))
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), env...)
-	var buf strings.Builder
-	cmd.Stdout, cmd.Stderr = &buf, &buf
+	buf := &lineWriter{onLine: onLine}
+	cmd.Stdout, cmd.Stderr = buf, buf
 	err := cmd.Run()
+	buf.flush()
 	if ctx.Err() != nil {
 		return buf.String(), fmt.Errorf("%s did not finish within %s", args[0], timeout)
 	}
@@ -827,19 +993,6 @@ func tcpListening(port int) bool {
 		}
 	}
 	return false
-}
-
-// echo copies the harness's output into the log, prefixed so that no line of it
-// can be mistaken for a key=value metric by pkg/runner's parser. NCCL's own
-// diagnostics travel this way too, which is the point: they are the first thing
-// anyone wants when a collective is slow.
-func echo(out string) {
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		fmt.Printf("| %s\n", sanitize(line))
-	}
 }
 
 // checkPorts refuses a configuration in which the readiness port and the
@@ -978,6 +1131,10 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		return fin(exitError, "%s", memlockAdvice(soft))
 	}
 
+	choice, choiceErr := resolveRunChoice(duration, gpus)
+	if choiceErr != nil {
+		return fin(exitError, "%v", choiceErr)
+	}
 	cfg := plan{
 		memlock:       soft,
 		healthPort:    envInt("BURNIN_HEALTH_PORT", defaultHealthPort),
@@ -985,6 +1142,7 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		warmup:        envInt("BURNIN_NCCL_WARMUP_ITERS", defaultWarmupIters),
 		iters:         envInt("BURNIN_NCCL_ITERS", defaultTimedIters),
 		sizes:         strings.TrimSpace(os.Getenv("BURNIN_NCCL_SIZES")),
+		run:           choice,
 	}
 	sizes, sizesErr := harnessSizes(os.Getenv(sweepAxisEnv), cfg.sizes)
 	if sizesErr != nil {
@@ -1112,8 +1270,10 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// blocks inside ncclCommInitRank until the whole cohort has joined, so a
 	// missing rank shows up here as this rank running out of time — which is why
 	// the operator's own deadline message names the ranks that did not report.
-	out, runErr := runHarness(args, env, 20*time.Minute)
-	echo(out)
+	started := time.Now()
+	out, runErr := runHarness(args, env, harnessTimeout(choice.mode, duration),
+		newSnapshotter(rank == groupRootRankIndex).line)
+	elapsed := time.Since(started)
 
 	if runErr != nil && !strings.Contains(out, "RESULT ") {
 		if looksLikeMemlockExhaustion(out) {
@@ -1131,6 +1291,9 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	parsed, err := parseSweep(out)
 	if err != nil {
 		return fin(exitError, "reading the harness output: %v", err)
+	}
+	if code, done := harnessExitedBadly(parsed, runErr, elapsed, fmt.Sprintf("rank %d of %d's harness", rank, nranks)); done {
+		return code
 	}
 	// Every rank reports its own node's rails; fabricErrorDelta combines by
 	// Sum across the group, so rank 0 winning a shared key does not apply.
@@ -1155,10 +1318,10 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// Exit 1 and not 3: a miscompare is a MEASUREMENT of this hardware, not a
 	// failure to measure it.
 	if parsed.WrongReported && parsed.Wrong > 0 {
-		metric("wrong_count", strconv.FormatInt(parsed.Wrong, 10))
-		return fin(exitFail, "rank %d of %d: the all-reduce returned %d incorrect element(s) on "+
-			"THIS node across the sweep — the collective completed and the data is wrong",
-			rank, nranks, parsed.Wrong)
+		rankReadings(parsed, elapsed)
+		return fin(exitFail, "rank %d of %d: the %s returned %d incorrect element(s) on "+
+			"THIS node's devices — the collective completed and the data is wrong",
+			rank, nranks, choice.collective, parsed.Wrong)
 	}
 
 	// Bandwidth is reported by rank 0 alone. The operator merges a group's
@@ -1166,12 +1329,27 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 	// last-occurrence-wins — so N ranks printing the same keys would record
 	// whichever pod happened to be harvested last, which is a number nobody
 	// chose. A rank that took part and measured nothing wrong says exactly that.
+	//
+	// Every rank still prints its OWN readings (#121): its miscompare count, its
+	// device count, its elapsed time. Those combine by Sum/Max across the group
+	// and are kept per node, so a worker's clean data is on the record as its
+	// own rather than inferred from rank 0's.
 	if rank != groupRootRankIndex {
-		return fin(exitPass, "rank %d of %d completed the collective with no miscompares; rank %d "+
-			"reports the bandwidth", rank, nranks, groupRootRankIndex)
+		if !parsed.WrongReported {
+			return fin(exitError, "rank %d of %d: the harness never reported its miscompare count, so its "+
+				"data was not verified", rank, nranks)
+		}
+		if choice.mode == modeSoak && !parsed.SoakReported {
+			rankReadings(parsed, elapsed)
+			return fin(exitError, "rank %d of %d: BURNIN_NCCL_MODE=soak but the harness reported no soak batch",
+				rank, nranks)
+		}
+		rankReadings(parsed, elapsed)
+		return fin(exitPass, "rank %d of %d completed the %s on %d device(s) with no miscompares; rank %d "+
+			"reports the bandwidth", rank, nranks, choice.collective, parsed.Local, groupRootRankIndex)
 	}
 	transportEvidence(out)
-	return reportCollective(parsed, nranks, fmt.Sprintf("%d peer(s)", nranks-1), defaultCollective)
+	return reportCollective(parsed, nranks, fmt.Sprintf("%d peer(s)", nranks-1), choice, elapsed)
 }
 
 // groupRootRankIndex is rank 0: the rank that serves the bootstrap handle. It
@@ -1190,6 +1368,7 @@ func groupHarnessArgs(rank, nranks int, peer string, cfg plan) []string {
 		"--warmup", strconv.Itoa(cfg.warmup),
 		"--iters", strconv.Itoa(cfg.iters),
 	}
+	a = append(a, cfg.run.args()...)
 	if cfg.sizes != "" {
 		a = append(a, "--sizes", cfg.sizes)
 	}

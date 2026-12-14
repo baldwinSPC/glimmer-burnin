@@ -47,7 +47,7 @@ overstates the run.
 
 ### Getting capacity back now
 
-`spec.cancel` with `CancelImmediate` is the tool. It is not graceful and is not
+`spec.cancel: true` with `spec.cancelPolicy: Immediate` is the tool. It is not graceful and is not
 meant to be: it exists for the case where somebody needs the hardware back this
 minute. A cancelled run's results are kept and its verdict is `Cancelled`, which
 is terminal and is never a hardware finding.
@@ -612,7 +612,8 @@ carry, and it is the honest answer to "how much of this actually burned" — rea
 it together with `elapsedS`, which says how far the soak got.
 
 An unsegmented test is unchanged: it has no fold, and its `Error` reports the
-readings the errored attempt itself printed, which are what explain the error.
+readings the errored attempt itself printed, as `partialMetrics` rather than
+`metrics`, which are what explain the error.
 
 Read `TestAttempt.Trigger` to see why each attempt happened, and the run's
 conditions for anything the operator noticed at plan time.
