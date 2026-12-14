@@ -102,3 +102,13 @@ spec:
     #   No default: supplies sharing load evenly is vendor-specific, and some
     #   power subsystems deliberately park a supply.
     #   - {metric: psuImbalancePct, comparison: LessThanOrEqual, value: "<site>", applicability: RequiredIfMeasurable}
+    #
+    #   Component firmware against expected versions (#955): name a ConfigMap
+    #   of allowed versions in the profile's spec.manifestRef ({"components":
+    #   [{"metric": "psuFirmwareVersions", "allowed": ["..."]}]}) and gate the
+    #   derived figures here, on the test that reports them. Without a
+    #   manifest they are never derived and fail closed as not reported.
+    #   - {metric: psuFirmwareVersionsConformant, comparison: Equal, value: "1", applicability: RequiredIfMeasurable}
+    #   - {metric: powerShelfFirmwareVersionsConformant, comparison: Equal, value: "1", applicability: RequiredIfMeasurable}
+    #   - {metric: cpldFirmwareVersionsConformant, comparison: Equal, value: "1", applicability: RequiredIfMeasurable}
+    #   - {metric: nvswitchFirmwareVersionsConformant, comparison: Equal, value: "1", applicability: RequiredIfMeasurable}

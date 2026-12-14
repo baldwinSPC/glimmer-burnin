@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,6 +81,14 @@ type sample struct {
 	// pod's clock: the time the operator matches to a Group pulse window.
 	shelfPower []shelfReading
 	at         time.Time
+	// psuFirmware and shelfFirmware are each present supply's
+	// PowerSupply.FirmwareVersion and each shelf's
+	// PowerDistribution.FirmwareVersion, by @odata.id ("" when the resource
+	// carries none). Both properties are in the DMTF schemas
+	// (https://redfish.dmtf.org/schemas/v1/PowerSupply.v1_6_0.json,
+	// https://redfish.dmtf.org/schemas/v1/PowerDistribution.v1_4_0.json).
+	psuFirmware   map[string]string
+	shelfFirmware map[string]string
 
 	flowMinLpm     float64
 	flowSeen       bool
@@ -380,6 +389,7 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 				if unhealthy(health) {
 					s.psuUnhealthy++
 				}
+				s.notePSUFirmware(p, ref)
 				if m := p.link("Metrics"); m != "" && state == "Enabled" {
 					pm, err := cr.get(ctx, m)
 					if err != nil {
@@ -403,7 +413,7 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		s.redundancy(p["Redundancy"])
 		raw, _ := p["PowerSupplies"].([]any)
 		var outputs []float64
-		for _, item := range raw {
+		for i, item := range raw {
 			ps, _ := item.(map[string]any)
 			r := resource(ps)
 			state, health := r.status()
@@ -415,6 +425,7 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 			if unhealthy(health) {
 				s.psuUnhealthy++
 			}
+			s.notePSUFirmware(r, pw+"#/PowerSupplies/"+strconv.Itoa(i))
 			if w, ok := number(r["PowerOutputWatts"]); ok && state == "Enabled" {
 				outputs = append(outputs, w)
 			}
@@ -431,6 +442,10 @@ func (cr *crawler) takeSample(ctx context.Context, t *topology) sample {
 		if _, h := r.status(); unhealthy(h) {
 			s.shelfUnhealthy++
 		}
+		if s.shelfFirmware == nil {
+			s.shelfFirmware = map[string]string{}
+		}
+		s.shelfFirmware[shelf] = strings.TrimSpace(r.str("FirmwareVersion"))
 		// The shelf's own output power (PowerDistribution.Metrics ->
 		// PowerDistributionMetrics.PowerWatts, a SensorPowerExcerpt). A shelf
 		// that links no Metrics has no reading to take; one whose Metrics will
@@ -672,19 +687,51 @@ func (s *sample) coolant(cc resource) {
 	}
 }
 
-// firmware reads UpdateService.FirmwareInventory as id → version.
-func (cr *crawler) firmware(ctx context.Context, ref string) (map[string]string, error) {
+// notePSUFirmware records one present supply's FirmwareVersion, keyed by its
+// @odata.id (fallback when the resource carries none).
+func (s *sample) notePSUFirmware(r resource, fallback string) {
+	if s.psuFirmware == nil {
+		s.psuFirmware = map[string]string{}
+	}
+	id, _ := r["@odata.id"].(string)
+	if id == "" || !strings.Contains(id, "PowerSupplies/") {
+		id = fallback + "#" + r.str("MemberId") + r.str("Id")
+	}
+	s.psuFirmware[id] = strings.TrimSpace(r.str("FirmwareVersion"))
+}
+
+// fwItem is one FirmwareInventory member: a SoftwareInventory resource
+// (https://redfish.dmtf.org/schemas/v1/SoftwareInventory.v1_12_0.json).
+type fwItem struct {
+	version, name string
+	// related is RelatedItem: "the devices to which this software inventory
+	// applies", as @odata.ids.
+	related []string
+}
+
+// firmware reads UpdateService.FirmwareInventory as id → item.
+func (cr *crawler) firmware(ctx context.Context, ref string) (map[string]fwItem, error) {
 	items, err := cr.collection(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
+	out := map[string]fwItem{}
 	for _, it := range items {
 		id := it.str("Id")
 		if id == "" {
 			continue
 		}
-		out[id] = it.str("Version")
+		f := fwItem{version: it.str("Version"), name: it.str("Name")}
+		if raw, ok := it["RelatedItem"].([]any); ok {
+			for _, r := range raw {
+				if m, ok := r.(map[string]any); ok {
+					if odata, ok := m["@odata.id"].(string); ok {
+						f.related = append(f.related, odata)
+					}
+				}
+			}
+		}
+		out[id] = f
 	}
 	return out, nil
 }
@@ -710,7 +757,7 @@ func (cr *crawler) logSnapshot(ctx context.Context, colls []string) (map[string]
 
 // inventoryString renders a firmware map as "id=version,…", sorted, with the
 // separators removed from values so the line stays one parseable value.
-func inventoryString(fw map[string]string) string {
+func inventoryString(fw map[string]fwItem) string {
 	ids := make([]string, 0, len(fw))
 	for id := range fw {
 		ids = append(ids, id)
@@ -719,7 +766,7 @@ func inventoryString(fw map[string]string) string {
 	clean := strings.NewReplacer(",", ";", "=", ":", " ", "_")
 	parts := make([]string, 0, len(ids))
 	for _, id := range ids {
-		parts = append(parts, clean.Replace(id)+"="+clean.Replace(fw[id]))
+		parts = append(parts, clean.Replace(id)+"="+clean.Replace(fw[id].version))
 	}
 	return strings.Join(parts, ",")
 }

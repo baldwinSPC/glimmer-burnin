@@ -49,6 +49,7 @@ var inventoryClass = map[string]driftClass{
 	"gpuVbiosVersions": driftFirmware, "gpuInforomVersions": driftFirmware,
 	"driverVersion": driftFirmware, "cudaVersion": driftFirmware,
 	"nicFirmwareVersions": driftFirmware, "nvmeFirmwareRevisions": driftFirmware,
+	"kernelRelease": driftFirmware, "amdgpuDriverVersion": driftFirmware, "rocmVersion": driftFirmware,
 
 	"systemSerialDigest": driftSwap, "boardSerialDigest": driftSwap,
 	"gpuUuidDigests": driftSwap, "gpuSerialDigests": driftSwap, "gpuBoardPartNumbers": driftSwap,
