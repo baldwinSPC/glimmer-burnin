@@ -109,7 +109,7 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Stress | `p2p-link-soak`: every directed peer link for the whole window, every word verified. `memory-bw` peer read/write copy engines. `nccl` at Node scope. | `p2p-link-soak-rocm` over XGMI. `memory-bw-rocm` all-pairs peer matrix. `nccl-rocm` at Node scope. |
 | Telemetry | p2p-link-soak: NVML NVLink replay, recovery, CRC and ECC counters B/A (`p2pLinkErrors`), per-link bandwidth per window. `ncclTransport` is parsed from the NCCL log. | p2p-link-soak-rocm: `xgmi_wafl_err_count` ue/de/ce B/A. `collective_bw.h` recognises an XGMI transport in the RCCL log. |
 | Gates | Runner: a corrupted word or a fatal kernel event (Xid 74); a pair with no peer path is an Error. Sample: `peerRead/WriteBandwidthGBs` (predicted HGX/GB300), `ncclTransportMatches`, `miscompares`. | Runner: a corrupted word. `p2pLinkUncorrectedErrors` is opt-in. Sample: `miscompares`. |
-| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
+| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank on hardware (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
 
 ### NVSwitch, switch trays and the scale-up domain
 

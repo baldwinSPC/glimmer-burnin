@@ -114,7 +114,7 @@ spec:
   hostNetwork: true
   resources:
     limits:
-      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; nccl-rocm drives every amd.com/gpu it is given
+      nvidia.com/gpu: "4"     # every allocated GPU is a rank (#677): a GB300 tray is 4, an HGX node 8; ask for the whole node
   runner:
     image: registry.example.com/glimmer-burnin-nccl:site-sm100   # built with NCCL_GENCODE for the part
     privileged: true
@@ -340,7 +340,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
 | #672 | bare-metal AMD devices | M3.2 | validates |
 | #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
-| #677 | collectives with every GPU per rank | M3.12 | AMD half only; NVIDIA not built |
+| #677 | collectives with every GPU per rank | M3.12, G3.8 | validates: `nccl` Group with every GPU a rank, `BURNIN_NCCL_MODE=soak`, each collective |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
 | #692 | hardware-in-the-loop CI | none | **no step**: needs self-hosted runners, not a day-one run |
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |

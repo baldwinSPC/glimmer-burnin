@@ -35,7 +35,7 @@ One section per runner directory. Every runner speaks the same contract — an e
 | [memory-bw-rocm](#memory-bw-rocm) | `memory-bw` | amd | Measures AMD host-device and device-local copy bandwidth, an all-pairs peer copy matrix and a sustained STREAM triad per device via HIP, catching slow memory paths, weak links and data corruption. |
 | [memory-retention](#memory-retention) | `memory-retention` | — | Writes 0xFF then 0x00 into host memory, holds it untouched, then verifies it, catching DRAM bit-fade that continuous-access stress testing refreshes away. |
 | [memory-stress](#memory-stress) | `memory-stress` | any | Runs stressapptest over most of host memory, per NUMA node where possible, with EDAC sampling, catching DIMM and memory-controller faults under heavy access. |
-| [nccl](#nccl) | `nccl` | nvidia | Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption. |
+| [nccl](#nccl) | `nccl` | nvidia | Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption. |
 | [nccl-rocm](#nccl-rocm) | `nccl` | amd | Runs an RCCL all-reduce across two nodes or a group over a requested socket or RDMA transport, or a chosen collective across a node's GPUs, measuring bus bandwidth and checking correctness. |
 | [node-cycle](#node-cycle) | `node-cycle` | — | Performs one disruptive action per pod (BMC power cycle, systemd reboot, or repeated link flap) to catch parts that fail to re-enumerate or retrain afterwards. |
 | [p2p-link-soak](#p2p-link-soak) | `p2p-link-soak` | — | Round-robins verified `cudaMemcpyPeerAsync` traffic over every directed GPU pair of the node for the whole window, to catch NVLink or PCIe peer links that corrupt data in flight or fault under sustained load |
@@ -1841,7 +1841,7 @@ The kind's parser renames these keys (`pkg/runner`):
 
 ## nccl
 
-Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption. [README](../../runners/nccl/README.md)
+Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption. [README](../../runners/nccl/README.md)
 
 | | |
 |---|---|
@@ -1857,7 +1857,7 @@ Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one 
 
 - Fewer GPUs are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach (`ExpectedHardwareAbsent`)
 - The collective returns incorrect elements (`wrong_count` &gt; 0) in this rank's own buffers
-- The collective completes but its peak bus bandwidth (`busbw`) is zero or less
+- The collective completes but its peak bus bandwidth (`busbw`), or a soak batch's, is zero or less
 
 **Skip (exit 2)** when:
 
@@ -1871,6 +1871,9 @@ Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one 
 - Rank variables are inconsistent: bad `BURNIN_RANK`/`BURNIN_NRANKS`, empty `BURNIN_ROOT_HOST`, unknown `BURNIN_ROLE`, or client without `BURNIN_PEER_HOST`
 - `RLIMIT_MEMLOCK` cannot be read or is too low for cross-node NCCL buffer registration
 - `BURNIN_VARIANT_COLLECTIVE`, the message-size sweep, or the configured ports are invalid
+- `BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`
+- The ranks drive different numbers of GPUs, or the CUDA runtime sees a different GPU count than the driver lists
+- The harness exits non-zero after printing results without a miscompare, or a soak reports no batch
 - The rendezvous fails: port bind, peer never arrives or aborts, or the bootstrap handle is not published or resolved
 - The image has no code for a device's compute capability (`NCCL_GENCODE`), refused before any NCCL call
 - The harness fails before printing results, including transport-buffer registration failures
@@ -1890,8 +1893,10 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_HEALTH_PORT` | `spec.runner.env` |
 | `BURNIN_NCCL_EXPECT_TRANSPORT` | `spec.runner.env` |
 | `BURNIN_NCCL_ITERS` | `spec.runner.env` |
+| `BURNIN_NCCL_MODE` | `spec.runner.env` |
 | `BURNIN_NCCL_PAIR_BIN` | `spec.runner.env` |
 | `BURNIN_NCCL_SIZES` | `spec.runner.env` |
+| `BURNIN_NCCL_SNAPSHOT_SECONDS` | `spec.runner.env` |
 | `BURNIN_NCCL_WARMUP_ITERS` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_PEER_HOST` | the operator (reserved) |
@@ -1909,7 +1914,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 
 ### Metrics
 
-Registered names its source can print: [`algBandwidthGBs`](metrics.md#algbandwidthgbs), [`busBandwidthAt<size>GBs`](metrics.md#busbandwidthatsizegbs), [`busBandwidthGBs`](metrics.md#busbandwidthgbs), [`busBandwidthKneeBytes`](metrics.md#busbandwidthkneebytes), [`busBandwidthPlateauGBs`](metrics.md#busbandwidthplateaugbs), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`latencyAt<size>Us`](metrics.md#latencyatsizeus), [`latencyUs`](metrics.md#latencyus), [`miscompares`](metrics.md#miscompares), [`ncclTransport`](metrics.md#nccltransport), [`ncclTransportMatches`](metrics.md#nccltransportmatches), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`ranks`](metrics.md#ranks), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
+Registered names its source can print: [`algBandwidthGBs`](metrics.md#algbandwidthgbs), [`busBandwidthAt<size>GBs`](metrics.md#busbandwidthatsizegbs), [`busBandwidthGBs`](metrics.md#busbandwidthgbs), [`busBandwidthKneeBytes`](metrics.md#busbandwidthkneebytes), [`busBandwidthPlateauGBs`](metrics.md#busbandwidthplateaugbs), [`deviceCount`](metrics.md#devicecount), [`elapsedS`](metrics.md#elapseds), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`iterationsCompleted`](metrics.md#iterationscompleted), [`latencyAt<size>Us`](metrics.md#latencyatsizeus), [`latencyUs`](metrics.md#latencyus), [`minBusBandwidthGBs`](metrics.md#minbusbandwidthgbs), [`miscompares`](metrics.md#miscompares), [`ncclTransport`](metrics.md#nccltransport), [`ncclTransportMatches`](metrics.md#nccltransportmatches), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`ranks`](metrics.md#ranks), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
 
 The kind's parser renames these keys (`pkg/runner`):
 

@@ -630,11 +630,11 @@ var runners = map[string]runnerMeta{
 		},
 	},
 	"nccl": {
-		Summary: "Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption.",
+		Summary: "Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption.",
 		Fails: []string{
 			"Fewer GPUs are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach (`ExpectedHardwareAbsent`)",
 			"The collective returns incorrect elements (`wrong_count` > 0) in this rank's own buffers",
-			"The collective completes but its peak bus bandwidth (`busbw`) is zero or less",
+			"The collective completes but its peak bus bandwidth (`busbw`), or a soak batch's, is zero or less",
 		},
 		Skips: []string{
 			"No NVIDIA accelerator is visible to the pod, at any scope, and no accelerator is expected",
@@ -646,6 +646,9 @@ var runners = map[string]runnerMeta{
 			"Rank variables are inconsistent: bad `BURNIN_RANK`/`BURNIN_NRANKS`, empty `BURNIN_ROOT_HOST`, unknown `BURNIN_ROLE`, or client without `BURNIN_PEER_HOST`",
 			"`RLIMIT_MEMLOCK` cannot be read or is too low for cross-node NCCL buffer registration",
 			"`BURNIN_VARIANT_COLLECTIVE`, the message-size sweep, or the configured ports are invalid",
+			"`BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`",
+			"The ranks drive different numbers of GPUs, or the CUDA runtime sees a different GPU count than the driver lists",
+			"The harness exits non-zero after printing results without a miscompare, or a soak reports no batch",
 			"The rendezvous fails: port bind, peer never arrives or aborts, or the bootstrap handle is not published or resolved",
 			"The image has no code for a device's compute capability (`NCCL_GENCODE`), refused before any NCCL call",
 			"The harness fails before printing results, including transport-buffer registration failures",
