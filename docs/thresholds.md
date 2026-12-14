@@ -191,6 +191,7 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | check | severity |
 |---|---|
 | metric name fails the contract grammar (`contract.ValidateMetricName`) — the parser drops such a metric, so the gate can never be satisfied | `Malformed` |
+| a `fromBaseline` threshold that was never resolved to a value | `Malformed` |
 | threshold value does not parse as `float64` | `Malformed` |
 | threshold value is `NaN` or `±Inf` — it expresses no bound, and `NaN` turns `NotEqual` into a gate that always passes | `Malformed` |
 | comparison is not one of the four (an unrecognised comparison fails closed) | `Malformed` |
@@ -198,9 +199,11 @@ Do not promote advice to a refusal, and do not demote a refusal to advice.
 | `Equal`/`NotEqual` against a value that is not a whole number | `Unsound` |
 | the metric is registered with `ThresholdUse: Evidence` | `Unsound` |
 | the metric is **unregistered** and the test's kind is one this project ships | `Unsound` |
+| the test's kind no longer reports the metric under that name (it was renamed for the kind) | `Unsound` |
+| a metric that is `n/a` on every single-device node, gated `Required` | `Unsound` |
 | `provenance: predicted` on `Equal`/`NotEqual`, or a provenance value that is not recognised | `Unsound` |
 
-The last row is asked only where the answer is knowable. `pkg/contract`'s
+The unregistered-name row is asked only where the answer is knowable. `pkg/contract`'s
 registry is an **open world** on purpose — an unregistered lowerCamelCase name is
 legal, which is what lets a third-party runner report a new measurement without a
 release of this project — so for `KindCustom`, and for any kind this project does
@@ -231,7 +234,8 @@ itself, so they apply on day one to any part with nothing measured first:
 | `gemm-sweep` | `gemmThroughputSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `fabric-soak` | `railBandwidthSpreadPct <= 10` | `RequiredIfMeasurable` |
 | `p2p-link-soak` | `p2pLinkBandwidthSpreadPct <= 10`, `p2pLinkWindowSpreadPct <= 10` | `RequiredIfMeasurable` |
-| `memory-stress` | `memoryErrors == 0` | `Required` |
+| `memory-stress` | `memoryErrors == 0`, `miscompares == 0`, `memoryAvailableCoveredPct >= 50` | `Required` |
+| `memory-stress` | `memoryNodeMinCoveredPct >= 50`, `dimmUncorrectedDelta == 0` | `RequiredIfMeasurable` |
 | `host-health` | `xidEvents == 0` | `Required` |
 | `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
 | `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
@@ -459,7 +463,7 @@ read first.
 
 `Kind` is the finer-grained route — `Unsatisfied`, `NotReported`, `NonNumeric`,
 `NonFinite`, `Contradictory`, `UnmeasurableRequired`, `ThresholdValueNonNumeric`,
-`ThresholdValueNonFinite` — and maps onto `Cause` in exactly one place, so the
+`ThresholdValueNonFinite`, and `FleetOutlier` for a `spec.fleetGates` bound — and maps onto `Cause` in exactly one place, so the
 two can never disagree. An unrecognised kind answers `Evidence`: the conservative
 reading is that nothing was established, never that the hardware is at fault.
 
@@ -616,12 +620,15 @@ not evaluated, never satisfied.
 | `redfish-oob` | `cduUnhealthy`, `powerShelfUnhealthy` | `Equal 0`, `RequiredIfMeasurable` | `redfish-oob` | `n/a` where the BMC has no CDU or shelf |
 | `redfish-oob` | `inletTempMaxC` | **opt-in**, `LessThanOrEqual 35` | `redfish-oob` (commented) | Documented default: the top of ASHRAE class A2's allowable inlet range. Never measured on this project's fleet |
 | `redfish-oob` | `coolantFlowMinLpm`, `coolantSupplyTempMaxC`, `coolantDeltaTMaxC`, `trayCoolantSupplyTempMaxC`, `trayCoolantReturnTempMaxC`, `psuImbalancePct`, `powerShelfPhaseImbalancePct`, `powerShelfVoltageImbalancePct` | **opt-in**, no default | `redfish-oob` (commented) | The facility's or rack vendor's design figure; this project has no measurement to offer |
-| `fingerprint-probe` | `pcieLinksDegraded`, `dimmsBelowRatedSpeed`, `gpuVbiosMixed`, `nicFirmwareMixed`, `nvmeFirmwareMixed`, `fecUncorrectableBlocksDelta`, `opticAlarms` | `Equal 0`, `RequiredIfMeasurable` | `fingerprint-probe` | Each `n/a` where the probe cannot read it |
+| `fingerprint-probe` | `pcieGpuLinksDegraded` (width only), `pcieNicLinksDegraded`, `pcieNvmeLinksDegraded` (width and speed), and each class's `pcie<Class>LinksUnknown` | `Equal 0`, `Required` | `fingerprint-probe` | Fail closed: a link the probe cannot read is counted unknown and fails. Expected is the lower of the device's and the slot's maximum. GPU link speed drops at idle, so it is reported here and gated under load by `pcie-link-soak` (`pcieLinkDowngrades`) |
+| `fingerprint-probe` | `pcieOtherLinksDegraded`, `pcieOtherLinksUnknown` | **opt-in**, `Equal 0` | `fingerprint-probe` (commented) | Platform-internal functions report odd or unreadable link figures on healthy hosts |
+| `fingerprint-probe` | `dimmsBelowRatedSpeed`, `gpuVbiosMixed`, `nicFirmwareMixed`, `nvmeFirmwareMixed`, `fecUncorrectableBlocksDelta`, `opticAlarms` | `Equal 0`, `RequiredIfMeasurable` | `fingerprint-probe` | Each `n/a` where the probe cannot read it |
 | `fingerprint-probe` | `manifestNonConformant` and the `*Conformant` figures | **opt-in** | `fingerprint-probe` (commented) | Derived only with `spec.manifestRef` |
 | `pcie-link-soak` (both vendors) | `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares` | runner exit 1; `Equal 0` | `pcie-link-soak` | A downgrade must persist for `BURNIN_PCIE_DOWNGRADE_SAMPLES` samples taken while a copy is in flight. The bandwidth floor and the correctable-AER rate are calibrated per platform, commented in the sample |
 | `gpudirect-storage` | `gdsMiscompares`, `gdsHostMiscompares`, `gdsIoErrors` | runner exit 1; `Equal 0` | `gpudirect-storage` | No direct path, or no host `libcufile`, is an Error, never a pass over POSIX I/O |
 | `p2p-link-soak` (both vendors) | `p2pMiscompares`, `xidFatalEvents` | runner exit 1; `Equal 0` | `p2p-link-soak` | A corrupted word, or a fatal kernel-log line on a device under test, fails the runner itself; the gates make the profile say so. `xidWindowsWatched GreaterThanOrEqual 1` refuses a window without the `/dev/kmsg` grant. The bandwidth floor and spread are calibrated per platform, commented in the sample |
-| `p2p-link-soak` (NVIDIA) | `p2pLinkErrors` | **opt-in**, ceiling | `p2p-link-soak` (commented) | NVLink replay, recovery and CRC counts summed over the soak; a healthy link may raise them at a rate no fleet here has measured. `n/a` over PCIe P2P |
+| `p2p-link-soak` (NVIDIA) | `p2pLinkErrors` | **opt-in**, ceiling | `p2p-link-soak` (commented) | NVLink replay, recovery and CRC counts summed over the soak (on Blackwell, the NVLink 5 packet-error and link-recovery fields, since NVML marks the legacy counters unsupported there); a healthy link may raise them at a rate no fleet here has measured. `n/a` over PCIe P2P |
+| `p2p-link-soak` (NVIDIA) | `p2pActiveLinksMin` | **opt-in**, `Equal 18` on NVLink 4 and 5 parts | `p2p-link-soak` (commented) | A spec count, not a calibration: 18 links per H100, H200, B200, B300 and GB300 GPU (`pkg/hwcatalog` `LinkCount`). Opt-in only because it is per-part; `n/a` over PCIe and on the ROCm runner |
 | `p2p-link-soak` (AMD) | `p2pLinkUncorrectedErrors` | **opt-in**, `Equal 0` | `p2p-link-soak` (commented) | XGMI RAS ue + de delta over the soak. Always `n/a` on NVIDIA, where an uncorrectable NVLink fault is Xid 74 and fails the runner. A corrupted word fails the runner on both vendors |
 
 The opt-in rows are opt-in for one of two reasons, and the comment beside each

@@ -67,10 +67,12 @@ type firmwareSources struct {
 	nvidiaSMI func() ([]byte, error)
 	// drvinfo is `ethtool -i` for one interface.
 	drvinfo func(ifname string) (driver, firmware string, err error)
+	// rocmRoot is where the host's /opt/rocm is mounted ("" when it is not).
+	rocmRoot string
 }
 
 func liveFirmwareSources() firmwareSources {
-	src := firmwareSources{drvinfo: readDrvinfo}
+	src := firmwareSources{drvinfo: readDrvinfo, rocmRoot: os.Getenv(rocmRootEnv)}
 	if path, err := exec.LookPath("nvidia-smi"); err == nil {
 		src.nvidiaSMI = func() ([]byte, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -145,6 +147,9 @@ func readFirmware(sysfs, procfs string, devices []device, src firmwareSources) [
 	label("gpuUuidDigests", strings.Join(gpu.uuids, ","))
 	label("driverVersion", gpu.driver)
 	label("cudaVersion", gpu.cuda)
+
+	// --- Kernel, amdgpu and ROCm (software.go). ---
+	out = append(out, softwareVersions(sysfs, procfs, src.rocmRoot, devices)...)
 
 	// --- NICs: RDMA devices and physical Ethernet interfaces. ---
 	nic := nicFirmware(sysfs, src.drvinfo)

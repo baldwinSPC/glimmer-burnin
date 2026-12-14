@@ -22,6 +22,56 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
+The first release from `main` since v0.10.4. v0.10.5 and v0.10.6 were
+CLI-only patch releases cut on `release/v0.10`.
+
+**Read before upgrading: breaking and behaviour changes.**
+
+- **Generated memory-stress profiles fail closed without ECC** (#1148).
+  `burnin profile generate` now gives the host-memory test the DIMM ECC gate
+  (`dimmUncorrectedDelta`). On a host with no readable ECC/EDAC the gate cannot
+  be measured, so that test is an Error, not a Pass. Pass `--no-host-ecc` to
+  drop the gate explicitly; the profile is then annotated to say that DIMM ECC
+  was not judged.
+- **`burnin run --detach` runs as a systemd unit** (#1155). Where systemd is
+  PID 1, a detached run starts through `systemd-run` as the transient unit
+  `burnin-<run-uid>.service`, so it survives logout. A non-root run goes in the
+  user manager and warns when lingering is off (`loginctl enable-linger`). The
+  new `burnin status DIR` reports a session as running or dead, and
+  `burnin resume` refuses a live session.
+- **Sink envelopes carry an optional per-run `sequence`** (#1161). The
+  operator assigns it when a delivery becomes owed and keeps it across retries
+  and restarts. Delivery is unordered as well as at-least-once: receivers that
+  need order should sort a run's envelopes by `sequence`. The field is optional
+  and `schemaVersion` stays `v1`. The `burnin` CLI does not send it.
+- **The `burnin` CLI no longer starts runner containers with `--rm`** (#1147),
+  so it can read why a container died. It removes them itself on every exit
+  path, and a startup sweep removes up to 32 exited containers that carry the
+  run label and whose session is not live.
+- **Kubernetes 1.37 libraries** (#1168, #1173). The operator is built against
+  `k8s.io/*` v0.37.4 and `controller-runtime` v0.25.3, and CI now tests on a
+  Kubernetes 1.37.0 envtest control plane and a `kindest/node:v1.37.0` kind
+  cluster. The CRDs were regenerated (field descriptions only). See
+  [docs/compatibility.md](docs/compatibility.md).
+- disk-io and disk-soak refuse a RAM-backed or non-block target (tmpfs, ramfs,
+  overlay, zram) instead of measuring it (#1110).
+- A test whose memory limit cannot hold its `sharedMemorySize` plus runner
+  headroom is refused when the run is planned (#1122).
+- A soak's measurands taken after a snapshot that ended in Error move to the
+  non-gating `partialMetrics` (#1131).
+- `device_fold` omits a key that any device failed to read, so a gate on it
+  fails closed rather than judging the devices that did read (#1125).
+- `node-telemetry.jsonl` is format version 2: `unreadable` now means a failed
+  read only, and sources absent by design go in a new `absent` map and the
+  evidence-only `nodeTelemetryAbsent` metric (#1133).
+
+Runner images: this release changes no default runner pin. Runner source that
+changed in this release reaches a default image only after that runner is
+republished and verified on hardware; until then the published `-unverified`
+tags stay unverified and no default points at one.
+
 **If this is your first look at the project, start here.** This repository has
 been public since around v0.3.0, and earlier notes were written for people who
 were already following along. This paragraph and the list below are the
@@ -56,8 +106,8 @@ What is verified and what is not:
   CI checks one published image on every change, from outside and by digest,
   with [hack/signing/verify-published-image.sh](hack/signing/verify-published-image.sh)
   (see [docs/verifying-images.md](docs/verifying-images.md)). GitHub SLSA
-  attestations started with the publishes after #935. The newest operator
-  image, `v0.10.4`, is signed but has no GitHub attestation.
+  attestations started with the publishes after #935. Operator images up to
+  `v0.10.4` are signed but have no GitHub attestation.
 - **The API is `v1alpha1`.** It can still change between minor versions;
   [docs/upgrading.md](docs/upgrading.md) covers each change.
 - **The Go module path will move** to `burnin.glimmer.ai/burnin` once that
@@ -136,6 +186,30 @@ What is verified and what is not:
   keep them current (#688).
 - `hack/changeloggen`, which drafts this section from merged pull requests and
   their labels (#688).
+- **Operator:** before a disk-io or disk-soak runner writes to a hostPath, a
+  `burnin hostpath-probe` init container, run from the operator's own image
+  (`--hostpath-probe-image`), checks the directory is writable as the runner's
+  uid (#1137).
+- **Operator and CLI:** NCCL, RCCL and hpl-mxp runners get a sized `/dev/shm`
+  (8 GiB by default; `spec.runner.sharedMemorySize`) on both dispatchers
+  (#1112).
+- **CLI:** `burnin status DIR` (#1155).
+- **CLI:** `burnin run` checks that the scratch directory is writable before
+  launch and on `--dry-run` (#1134).
+- **Runners:** pulse mode reports `pulsePowerStepW`, and the samples gate it at
+  50 W or more. power-swing-rocm declares it `n/a`, so on AMD that gate fails as
+  unmeasurable; the samples say to drop it on such parts (#1149).
+- **Runners:** clockprobe prints `fmaThroughputSpreadPct` (#1114).
+- **Runners:** host-harness conformance runs every C++ runner's entry logic
+  through every conformance fault, and CI fails a runner that is not
+  registered (#629, #771); every CUDA and ROCm image is run with no GPU in CI
+  and must fail closed (#629).
+- **Runners:** RTX PRO 6000 Blackwell first-contact captures, as docs and test
+  data. The proposed catalog patch is not applied (#1111).
+- **Sinks and API:** the optional envelope `sequence` (#1161).
+- **Supply chain:** CI verifies one published runner image from outside, by
+  digest, with no registry credentials (#179). The five `-rocm` runner defaults
+  are pinned by digest at their existing tags (#531).
 
 ### Changed
 
@@ -180,6 +254,35 @@ What is verified and what is not:
   to answer `NOT_SUPPORTED` for the max memory clock. If it answers anything
   else, every GB10 becomes an `Error`. Check on a Spark before the clockprobe
   image is republished as verified.
+- **Operator:** the failure hold records every run whose hold was released
+  (up to 16), so a later pass of the same run does not hold the node again
+  (#1145, #1152).
+- **CLI:** detached runs use `systemd-run` (#1155); runner containers start
+  without `--rm` (#1147); the checkpoint sequence is unique and strictly
+  increasing, and is kept in `journal.json` so a resume continues above it
+  (#1163).
+- **CLI:** a runner killed by a signal is an Error that names what killed it,
+  and reads `OOMKilled` on exit 137 (#1147).
+- **CLI:** under bare-metal `burnin run`, request-free GPU tests and host-health
+  get the NVIDIA devices, a GPU limit below the board isolates that many
+  devices (NVIDIA and AMD), and fingerprint-probe no longer counts an
+  integrated GPU beside discrete ones (#1087, #1088, #1107, #1108, #1115,
+  #1119).
+- **CLI:** `burnin sanitize` accepts real multi-GPU results, keeps dotted
+  node-telemetry field names and drops `gpuUuidDigests` (#1107, #1117, #1118).
+- **Runners:** rvs-diag is held to the ROCm line by name (#992). Node telemetry
+  ignores an integrated GPU beside NVIDIA ones (#1133).
+- **Sinks and API:** `docs/sinks.md` says delivery is unordered and how to
+  order by `sequence` (#1161).
+- **Supply chain:** Kubernetes libraries v0.37.4, `controller-runtime`
+  v0.25.3, logr v1.4.4, client_golang v1.25.0, `actions/upload-artifact`
+  v7.0.2 and `actions/download-artifact` v8.0.2, all SHA-pinned (#1168).
+  Dependabot ignores non-LTS Ubuntu tags (#1166).
+- **Supply chain:** CI tests on Kubernetes 1.37.0 (envtest) and kind v0.33.0
+  with `kindest/node:v1.37.0` (#1173).
+- **Docs:** every page under `docs/` and the README reviewed against `main`,
+  and a MkDocs site built strictly on every PR and deployed to GitHub Pages
+  (#947).
 
 ### Fixed
 
@@ -193,6 +296,13 @@ What is verified and what is not:
   every pinned runner tag to exist and still name its pinned digest, and exits
   2 (not 1) when a pin cannot be checked, so `acknowledge_stale_pins` can no
   longer wave a missing image through as a stale one.
+- **Operator:** a released failure hold stays released (#1145).
+- **Runners:** a memory-bw-rocm use-after-free, and fail-open paths found by
+  the host-harness conformance matrix (#629, #771).
+- **Runners:** mixed-device ECC reads `n/a` correctly (#1131).
+- Test-only deflakes: disk-soak deadline counts, host-harness O_DIRECT and AER
+  fault-window rows, the slow-sink outbox test and the delivery-sequence test
+  (#1085, #1141, #1143, #1159, #1171).
 
 ## [0.10.6] - 2026-12-12
 
@@ -869,7 +979,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.11.0
 [0.10.6]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.3...v0.10.4

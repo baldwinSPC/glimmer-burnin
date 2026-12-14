@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
-	"strings"
 )
 
 // Rack-level out-of-band readings (#954): what a rack manager or a power-shelf
@@ -96,7 +94,6 @@ func (e extreme) get() (float64, bool) { return e.v, e.seen }
 // rackSample is one sample's rack readings.
 type rackSample struct {
 	psuIDs map[string]bool // supplies already counted in this sample
-	fw     map[string]bool // PowerSupply.FirmwareVersion values
 
 	inputOutOfRange int
 	inputJudged     bool
@@ -118,7 +115,7 @@ type rackSample struct {
 
 func (r *rackSample) any() bool {
 	return r.inputJudged || r.phaseImbalance.seen || r.voltImbalance.seen || r.fanJudged ||
-		r.sensorsJdg || r.chassisPower.seen || r.traySupply.seen || r.trayReturn.seen || len(r.fw) > 0
+		r.sensorsJdg || r.chassisPower.seen || r.traySupply.seen || r.trayReturn.seen
 }
 
 // pastThreshold reports whether reading lies past any of the named thresholds
@@ -147,7 +144,7 @@ func pastThreshold(reading float64, th resource, lower, upper []string) (past, j
 
 // psus counts one collection of PowerSupply resources into the sample and
 // returns the delivering supplies' output power, for the balance.
-func (cr *crawler) psus(ctx context.Context, s *sample, psus []resource, note func(error)) []float64 {
+func (cr *crawler) psus(ctx context.Context, s *sample, ref string, psus []resource, note func(error)) []float64 {
 	if s.rack.psuIDs == nil {
 		s.rack.psuIDs = map[string]bool{}
 	}
@@ -168,7 +165,7 @@ func (cr *crawler) psus(ctx context.Context, s *sample, psus []resource, note fu
 		if unhealthy(health) {
 			s.psuUnhealthy++
 		}
-		s.rack.firmware(p)
+		s.notePSUFirmware(p, ref)
 		switch p.str("LineInputStatus") {
 		case "Normal":
 			s.rack.inputJudged = true
@@ -193,19 +190,9 @@ func (cr *crawler) psus(ctx context.Context, s *sample, psus []resource, note fu
 	return outputs
 }
 
-func (r *rackSample) firmware(p resource) {
-	if v := strings.TrimSpace(p.str("FirmwareVersion")); v != "" {
-		if r.fw == nil {
-			r.fw = map[string]bool{}
-		}
-		r.fw[v] = true
-	}
-}
-
 // legacyPSU judges a legacy Power.PowerSupplies entry: LineInputVoltage
 // against the InputRanges that declare both bounds.
 func (r *rackSample) legacyPSU(p resource) {
-	r.firmware(p)
 	v, ok := number(p["LineInputVoltage"])
 	if !ok {
 		return
@@ -364,31 +351,6 @@ func emitRack(w io.Writer, t *topology, samples []sample) {
 	foldFloat(w, samples, len(t.envMetrics) > 0, "chassisPowerMaxW", rk(func(r rackSample) extreme { return r.chassisPower }), false)
 	foldFloat(w, samples, len(t.thermalSubsys) > 0, "trayCoolantSupplyTempMaxC", rk(func(r rackSample) extreme { return r.traySupply }), false)
 	foldFloat(w, samples, len(t.thermalSubsys) > 0, "trayCoolantReturnTempMaxC", rk(func(r rackSample) extreme { return r.trayReturn }), false)
-
-	// Supply firmware, the union over the window: two versions in one shelf
-	// is worth seeing. A label, never a gate.
-	fw, clean := map[string]bool{}, false
-	for _, s := range samples {
-		if len(s.errs) == 0 {
-			clean = true
-		}
-		for v := range s.rack.fw {
-			fw[v] = true
-		}
-	}
-	switch {
-	case !hasPower:
-		kv(w, "psuFirmwareVersions", "n/a")
-	case len(fw) > 0:
-		vs := make([]string, 0, len(fw))
-		for v := range fw {
-			vs = append(vs, strings.NewReplacer(",", ";", "=", ":", " ", "_").Replace(v))
-		}
-		sort.Strings(vs)
-		kv(w, "psuFirmwareVersions", strings.Join(vs, ","))
-	case clean:
-		kv(w, "psuFirmwareVersions", "n/a")
-	}
 
 	emitRackSeries(w, samples)
 }

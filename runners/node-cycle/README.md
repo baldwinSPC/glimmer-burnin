@@ -90,13 +90,28 @@ PowerCycle and Reboot (written by the operator, which ran the loop):
 | Metric | Meaning |
 |---|---|
 | `cyclesCompleted` | cycles after which the node returned Ready under a new boot ID and was re-probed |
-| `cycleFailures` | cycles after which baseline inventory was missing — any is a Fail |
+| `cycleFailures` | cycles after which baseline inventory was missing or had regressed — any is a Fail |
 | `cycleReadyMaxS` | the slowest return to Ready |
 
-"Missing" compares the `fingerprint-probe` output after each cycle with the
-pre-cycle baseline: `acceleratorCount`, `cpuCount` and `nvmeCount` may not fall;
-`pciAddresses` and `nvmePciAddresses` may not lose a member; `memoryTotalGB` may
-not fall by more than 1%. A node whose boot ID changed but that is not Ready
+"Missing or regressed" compares the `fingerprint-probe` output after each
+cycle with the pre-cycle baseline:
+
+- `acceleratorCount`, `cpuCount`, `nvmeCount` and `dimmCount` may not fall;
+- `pciAddresses` and `nvmePciAddresses` may not lose a member;
+- `memoryTotalGB` may not fall by more than 1%;
+- `pcieLinksDegraded`, `pcieUpstreamLinksDegraded`, `pcieDevicesAerFatal`,
+  `pcieDevicesAerNonfatal`, `fabricLinkPortsNotActive`, `ethPortsDown` and
+  `manifestNonConformant` may not rise (the finding quotes `pcieLinkDetail`,
+  `pcieAerDetail` or `manifestDetail`);
+- `fabricLinkRateMinGbps`, `fabricLinkWidthMin` and `ethPortSpeedMinGbps` may
+  not fall;
+- a manifest component that conformed (`<metric>Conformant=1`) must still.
+
+A reading the baseline could not take (`n/a`) has nothing to lose; one it took
+that is absent or `n/a` after is a regression. A better reading is never a
+failure. PCIe link SPEED is not compared: a GPU lowers its link generation when
+idle, so the speed at probe time is not a property of the boot; width is.
+BMC event-log (SEL) entries are not compared across a cycle yet. A node whose boot ID changed but that is not Ready
 within `readyTimeoutSeconds` is a Fail; one whose boot ID never changed is an
 Error (the action was not carried out).
 

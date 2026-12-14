@@ -96,8 +96,11 @@ func fsName(magic uint32) string {
 // device on this node. Pure, so every case is testable with an injected statfs
 // result on any platform.
 func backingCheck(dir string, id fsIdentity) error {
-	const tail = " — a measurement here would report memory or a network as this node's disk. Point the " +
-		"path at a directory on the node's own drive, mounted through spec.runner.hostPaths"
+	// Every refusal names O_DIRECT and the filesystem type, so an operator
+	// reading one line of a failed run knows what was refused and why: the
+	// open would not have stopped it.
+	const tail = " — O_DIRECT I/O there would report memory or a network as this node's disk, so it is " +
+		"refused. Point the path at a directory on the node's own drive, mounted through spec.runner.hostPaths"
 	switch id.magic {
 	case magicTmpfs, magicRamfs:
 		return fmt.Errorf("%s is on %s, which is RAM-backed (since Linux 6.6 tmpfs accepts O_DIRECT, so "+

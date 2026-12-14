@@ -66,6 +66,32 @@ void testParseDpmSclk() {
 	check(t.currentIndex == -1, "no star means unknown current");
 	check(t.currentMHz() == 0.0, "unknown current reads as zero");
 
+	// The shapes the kernel prints for a fine-grained DPM table, which is what
+	// the Instinct MI300/MI350 SMU (smu_v13_0_6) sets up for gfxclk: only min
+	// and max exist, and while the clock sits between them the driver inserts
+	// the CURRENT clock as the starred middle line. The format string is
+	// "%d: %uMhz %s\n", so an unstarred line ends in a space. Quoted from
+	// drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c, smu_cmn_print_dpm_clk_levels
+	// (https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c).
+	// Not yet read off an Instinct card; the numbers are illustrative (2100 is
+	// the MI300X data sheet's peak engine clock).
+	check(ParseDpmSclk("0: 500Mhz \n1: 1432Mhz *\n2: 2100Mhz \n", &t, &err),
+	      "parse of a fine-grained ladder with the current clock in the middle");
+	check(t.ratedMHz() == 2100.0, "fine-grained: rated is max, not the starred current clock");
+	check(t.currentMHz() == 1432.0, "fine-grained: current is the inserted middle line");
+	check(ParseDpmSclk("0: 500Mhz \n1: 2100Mhz *\n", &t, &err),
+	      "parse of a fine-grained ladder at max");
+	check(t.ratedMHz() == 2100.0 && t.currentMHz() == 2100.0, "fine-grained at max");
+
+	// Deep sleep: current below min/2 prints "S: <cur>Mhz *" first and the
+	// levels are renumbered from 1, with no star on any of them (same source).
+	// The S line is a level the parser keeps; it can never be the top, so the
+	// rated clock is unaffected, and the current clock is the deep-sleep one.
+	check(ParseDpmSclk("S: 19Mhz *\n1: 500Mhz \n2: 2100Mhz \n", &t, &err),
+	      "parse of a deep-sleep ladder");
+	check(t.ratedMHz() == 2100.0, "deep sleep: rated is still the top level");
+	check(t.currentMHz() == 19.0, "deep sleep: current is the S: clock");
+
 	// Garbage must fail the parse, not read as a ladder.
 	check(!ParseDpmSclk("", &t, &err), "empty input refused");
 	check(!ParseDpmSclk("not a ladder\n", &t, &err), "no-colon line refused");

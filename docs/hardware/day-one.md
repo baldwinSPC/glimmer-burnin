@@ -38,7 +38,7 @@ locally for the first runs, verified, and published afterwards.
 | every platform | the runner changes on main since the pins: exit codes that match the contract, fault counters gated, NVIDIA ECC/row-remap/PCIe/Xid around `vram-pattern`, `memory-bw`, `clockprobe` and `gemm-sweep`, amdgpu RAS deltas in every `-rocm` runner, `cpu-bench` under load, `clockprobe` erroring on an unreadable rated clock | in tree; the pinned images predate them. Build from `runners/<kind>` to get them |
 | RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only. `v0.11.1-unverified` was published with `nccl_gencode=catalog`, which covers every catalog target including `sm_120`, so RTX PRO 6000 needs no site build; for another part, build with `NCCL_GENCODE` or publish with the workflow's `nccl_gencode` input (the build asserts the device code covers the targets asked for) |
 | B300, GB300 | `compute-smoke` on `sm_10x` | in tree, **not published**: build from `runners/compute-smoke-sm10x` (default `sm_100f`) |
-| B300, GB300 | `gemm-sweep` on `sm_10x` | not built (#651) |
+| B300, GB300 | `gemm-sweep` on `sm_10x` | in tree, **not published**: build from `runners/gemm-sweep-sm10x` (default `sm_100f`, #651) |
 | MI355X | every `-rocm` runner for `gfx950` | in tree, **not published**: every `-rocm` runner is on ROCm 7.14.0 with `gfx950` in `rocm_targets`; build from `runners/<kind>-rocm` |
 | MI355X | XGMI peer matrix, RCCL budget/soak/RDMA, RVS, rocHPL-MxP | in tree, **not published**: `memory-bw-rocm`, `nccl-rocm`, `rvs-diag`, `hpl-mxp-rocm` |
 | Helios | a `gfx` target, a catalog entry | not built (#685) |
@@ -114,7 +114,7 @@ spec:
   hostNetwork: true
   resources:
     limits:
-      nvidia.com/gpu: "1"     # one GPU per rank on NVIDIA until #677; nccl-rocm drives every amd.com/gpu it is given
+      nvidia.com/gpu: "4"     # every allocated GPU is a rank (#677): a GB300 tray is 4, an HGX node 8; ask for the whole node
   runner:
     image: registry.example.com/glimmer-burnin-nccl:site-sm100   # built with NCCL_GENCODE for the part
     privileged: true
@@ -330,17 +330,17 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #597 | runner images on amd64 `sm_120` | R3.2, R3.3 | validates |
 | #598 | Node-scope NCCL over PCIe/SHM | R3.5 | validates |
 | #648 | RTX PRO 6000 8-GPU qualification | R3, R4 | validates |
-| #651 | SM10x FP4 for compute-smoke and gemm-sweep | B3.3, G3.5 | compute-smoke half only; gemm-sweep SM10x not built |
+| #651 | SM10x FP4 for compute-smoke and gemm-sweep | B3.3, G3.5 | validates on 10.3 (`compute-smoke-sm10x`, `gemm-sweep-sm10x`); B200 itself is not on the list |
 | #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture and the baseline-free `powerLimitRatioPct` gate |
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |
 | #659 | dcgm-diag levels 3, 4, version matrix | R3.7, B3.6 | validates |
-| #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink counters not built |
+| #660 | HGX NVLink, all-pairs P2P, Node NCCL | B3.4, B3.5 | peer matrix and NCCL validate; NVLink error counters and the active-link count are read by `p2p-link-soak` (B3.14) |
 | #661 | ROCm runners on an MI300X-class node | M3 | validates |
 | #663 | amdgpu telemetry | M4 | validates the captures the reader is built from |
 | #665 | amdgpu kernel-log signatures | M4 | validates the captures the table is built from |
 | #672 | bare-metal AMD devices | M3.2 | validates |
-| #675 | DRA, ComputeDomain, IMEX | G4 | **capture only**: not built |
-| #677 | collectives with every GPU per rank | M3.12 | AMD half only; NVIDIA not built |
+| #675 | DRA, ComputeDomain, IMEX | G3.8b, G4 | validates: `spec.resourceClaims`, the claim budget (`BURNIN_RESOURCE_CLAIMS`) and the recorded IMEX channel (`claimAllocations`) are built; the ComputeDomain is referenced, not created |
+| #677 | collectives with every GPU per rank | M3.12, G3.8 | validates: `nccl` Group with every GPU a rank, `BURNIN_NCCL_MODE=soak`, each collective |
 | #679 | NVLink and scale-up link health | B4, G4, H3 | **capture only**: no reader built |
 | #692 | hardware-in-the-loop CI | none | **no step**: needs self-hosted runners, not a day-one run |
 | #699 | per-model baseline library and outliers | G5 | validates (18 trays) |
@@ -351,7 +351,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #772 | H100 and H200 on HGX | none | **no step**: no Hopper part on the list |
 | #773 | HGX B300 qualification | B3, B4, B5 | validates |
 | #775 | predicted MI300X, MI325X, MI355X profiles | M5 | MI355X only; MI300X and MI325X not on the list |
-| #941 | NVLink/XGMI peer soak | R3.11 (`p2p-link-soak`) | validates the PCIe P2P path; NVLink and XGMI need a part that has them |
+| #941 | NVLink/XGMI peer soak | R3.11, B3.14 (`p2p-link-soak`) | R3.11 validates the PCIe P2P path; B3.14 the NVLink 5 counters and link count; XGMI needs an AMD part |
 | #942 | PCIe link soak | R3.11 (`pcie-link-soak`) | validates the CUDA runner; the ROCm runner needs an AMD node |
 | #943 | thermal and power cycling soak | R3.8 (`soak.thermalCycle`, operator only) | validates load and idle cycling; the power-cycle option needs a BMC and `node-cycle` |
 | #944 | GPUDirect Storage soak | R3.11 (`gpudirect-storage`) | validates only on a host with GDS installed; without it the run Errors naming why |
@@ -364,9 +364,9 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #955 | inventory gaps and conformance after a node cycle | R4, B4, G4, M4 | **capture only**: kernel, driver and firmware inventory recorded; not yet in the fingerprint |
 | #664 | host-health AMD per-card RAS (not labelled) | M4 (with #881) | validates |
 
-Of the 57 labelled tickets, 46 have a validating step on these five
+Of the 57 labelled tickets, 47 have a validating step on these five
 platforms. Seven have **no step**: #61, #320, #456, #474, #534 and #772 need
-hardware not on the list; #692 needs self-hosted CI runners. Four more, #656, #675, #679 and #955, get **captures
+hardware not on the list; #692 needs self-hosted CI runners. Three more, #656, #679 and #955, get **captures
 only**: the inputs land, but nothing can
 validate them until their code exists. New needs-hardware issues are added
 here as they are filed; the test in `hack/hardwaredocs` keeps these counts

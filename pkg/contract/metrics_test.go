@@ -292,6 +292,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"p2pMiscompares":             {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkErrors":              {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkUncorrectedErrors":   {UnitNone, ThresholdUseAcceptance},
+		"p2pActiveLinksMin":          {UnitNone, ThresholdUseAcceptance},
 		"p2pLinkCount":               {UnitNone, ThresholdUseEvidence},
 		"p2pBufferBytes":             {UnitNone, ThresholdUseEvidence},
 		"p2pWindows":                 {UnitNone, ThresholdUseEvidence},
@@ -482,6 +483,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pciBusId":               {UnitNone, ThresholdUseEvidence},
 		"driverVersion":          {UnitNone, ThresholdUseEvidence},
 		"builtCudaArch":          {UnitNone, ThresholdUseEvidence},
+		"forcedComputeCap":       {UnitNone, ThresholdUseEvidence},
 		"migMode":                {UnitNone, ThresholdUseEvidence},
 		"nvmlUnsupported":        {UnitNone, ThresholdUseEvidence},
 		"configWarnings":         {UnitNone, ThresholdUseEvidence},
@@ -697,6 +699,16 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pcieNvmeLinkSpeedBelowMax":     {UnitNone, ThresholdUseEvidence},
 		"pcieLinksDegraded":             {UnitNone, ThresholdUseAcceptance},
 		"pcieLinkDetail":                {UnitNone, ThresholdUseEvidence},
+		"pcieOtherLinksDegraded":        {UnitNone, ThresholdUseAcceptance},
+		"pcieOtherLinkSpeedBelowMax":    {UnitNone, ThresholdUseEvidence},
+		"pcieGpuLinksUnknown":           {UnitNone, ThresholdUseAcceptance},
+		"pcieNicLinksUnknown":           {UnitNone, ThresholdUseAcceptance},
+		"pcieNvmeLinksUnknown":          {UnitNone, ThresholdUseAcceptance},
+		"pcieOtherLinksUnknown":         {UnitNone, ThresholdUseAcceptance},
+		"pcieLinksUnknown":              {UnitNone, ThresholdUseAcceptance},
+		"pcieLinkUnknownDetail":         {UnitNone, ThresholdUseEvidence},
+		"pcieGpuLinkSpeedBelowExpected": {UnitNone, ThresholdUseEvidence},
+		"pcieGpuLinkSpeedDetail":        {UnitNone, ThresholdUseEvidence},
 		"ethPortCount":                  {UnitNone, ThresholdUseAcceptance},
 		"ethPortsDown":                  {UnitNone, ThresholdUseAcceptance},
 		"ethPortSpeedMinGbps":           {UnitGigabitsPerSecond, ThresholdUseAcceptance},
@@ -991,6 +1003,22 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"nvmeFirmwareRevisionsConformant",
 	} {
 		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseAcceptance}
+	}
+
+	// Kernel, amdgpu and ROCm versions (fingerprint-probe) and PSU, power-shelf,
+	// CPLD and NVSwitch firmware (redfish-oob) as manifest keys (#955).
+	for _, name := range []string{
+		"kernelRelease", "amdgpuDriverVersion", "rocmVersion",
+		"psuFirmwareVersions", "powerShelfFirmwareVersions", "cpldFirmwareVersions", "nvswitchFirmwareVersions",
+	} {
+		want[name] = struct {
+			unit Unit
+			use  ThresholdUse
+		}{UnitNone, ThresholdUseEvidence}
+		want[name+"Conformant"] = struct {
 			unit Unit
 			use  ThresholdUse
 		}{UnitNone, ThresholdUseAcceptance}

@@ -204,11 +204,18 @@ class FreqWindow {
 // exactly so an unknown platform reads as absent rather than as a wrong sensor:
 //   temperature  /sys/class/thermal/thermal_zone*/ whose type is "acpitz"
 //                (the ACPI thermal zones the platform firmware defines)
-//   power        acpi_power_meter hwmon devices, power1_input in microwatts,
-//                whose power1_oem_info names the Grace chip: "Grace Power
-//                Socket <N>" (one per socket; the chip including its
-//                LPDDR, as opposed to "Module Power", "CPU Power" or "SysIO
-//                Power")
+//   power        acpi_power_meter hwmon devices, power1_average in
+//                microwatts, whose power1_oem_info names the Grace chip:
+//                "Grace Power Socket <N>" (one per socket; the chip including
+//                its LPDDR, as opposed to "Module Power", "CPU Power" or
+//                "SysIO Power"). power1_average is the attribute both the
+//                kernel's acpi_power_meter page
+//                (https://docs.kernel.org/hwmon/acpi_power_meter.html) and
+//                NVIDIA's Grace tuning guide
+//                (https://docs.nvidia.com/grace-perf-tuning-guide/power-thermals.html:
+//                microwatts, averaged over 50 ms by default) name; the driver
+//                exposes no power1_input. power1_input is still read as a
+//                fallback for a meter driver that has one.
 // The caller uses these on aarch64 only: on an x86 board an acpitz zone is
 // usually a motherboard sensor, not the CPU.
 
@@ -248,7 +255,8 @@ inline bool gracePowerW(const std::string &root, double *out, bool *unreadable =
     for (const std::string &base : {hw + "/" + h + "/device", hw + "/" + h}) {
       if (readSmall(base + "/power1_oem_info").rfind("Grace Power Socket", 0) != 0) continue;
       unsigned long long uw = 0;
-      if (!parseUnsigned(readSmall(base + "/power1_input"), &uw)) {
+      const bool hasAverage = static_cast<bool>(std::ifstream(base + "/power1_average"));
+      if (!parseUnsigned(readSmall(base + (hasAverage ? "/power1_average" : "/power1_input")), &uw)) {
         if (unreadable != nullptr) *unreadable = true;
         return false;
       }

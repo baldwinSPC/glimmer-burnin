@@ -18,6 +18,7 @@
 #include "device_fold.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -102,6 +103,85 @@ void testBudget() {
   // A trailing comma or doubled comma is tolerated: nothing is between them.
   b = parseBudget("nvidia.com/gpu=2,,", nvidia());
   check(b.state == Budget::Established && b.count == 2, "empty entries are skipped");
+}
+
+// ── DRA claims (#675) ──────────────────────────────────────────────────────
+
+void testClaims() {
+  VendorResources nv = nvidia();
+  VendorResources amd = amdResources();
+
+  // THE ISSUE: a pod whose GPUs came from DRA has limits that name no GPU, so
+  // the limits alone said "allocated zero" and every folding runner exited 3
+  // with the GPU-leak error. The claim count is the budget now.
+  Budget b = parseBudget("memory=64Gi", nv, "gpu.nvidia.com=4");
+  check(b.state == Budget::Established && b.count == 4, "four DRA GPUs and no GPU limit is a budget of 4");
+  check(planIteration(4, b).outcome == Plan::Iterate, "and four visible iterate");
+  check(planIteration(8, b).outcome == Plan::Error, "and eight visible is still the leak");
+
+  // No limits at all: Absent becomes Established once a claim is counted.
+  b = parseBudget(nullptr, nv, "gpu.nvidia.com=4");
+  check(b.state == Budget::Established && b.count == 4, "claims with no limits variable are a budget");
+
+  // Unset claims change nothing: every pod before DRA.
+  b = parseBudget("nvidia.com/gpu=8", nv, nullptr);
+  check(b.state == Budget::Established && b.count == 8, "unset claims leave the limits' budget");
+  check(parseBudget(nullptr, nv, nullptr).state == Budget::Absent, "neither set is Absent");
+
+  // The IMEX channel of a ComputeDomain is not an accelerator. A pod with a
+  // device-plugin GPU limit and a channel claim — NVIDIA's own nvbandwidth
+  // example — budgets the limit alone.
+  b = parseBudget("nvidia.com/gpu=4", nv, "compute-domain-default-channel.nvidia.com=1");
+  check(b.state == Budget::Established && b.count == 4, "an IMEX channel claim is not counted");
+  b = parseBudget(nullptr, nv, "compute-domain-daemon.nvidia.com=1");
+  check(b.state == Budget::Absent, "a daemon claim alone leaves an absent budget absent");
+
+  // Limits and claims add.
+  b = parseBudget("nvidia.com/gpu=2", nv, "gpu.nvidia.com=2,mig.nvidia.com=3");
+  check(b.state == Budget::Established && b.count == 7, "limits, GPU claims and MIG claims sum");
+
+  // allocationMode All: every matching device on the node is this pod's.
+  b = parseBudget("memory=1Gi", nv, "gpu.nvidia.com=all");
+  check(b.state == Budget::AllOfNode, "an All claim is AllOfNode");
+  Plan p = planIteration(8, b);
+  check(p.outcome == Plan::Iterate && p.count == 8, "AllOfNode iterates every visible device");
+  check(planIteration(0, b).outcome == Plan::Skip, "AllOfNode with nothing visible is Skip");
+  const Expectation node8{Expectation::Established, 8, ""};
+  check(planIteration(4, b, node8).outcome == Plan::Fail, "AllOfNode still owes every device the node carries");
+
+  // Fail closed: a count the operator could not establish, garbage, and a
+  // vendor class this image does not know.
+  b = parseBudget(nullptr, nv, "gpu.nvidia.com=?");
+  check(b.state == Budget::Malformed, "an unestablished count is Malformed");
+  check(planIteration(4, b).outcome == Plan::Error, "and is never iterated");
+  check(parseBudget(nullptr, nv, "gpu.nvidia.com").state == Budget::Malformed, "an entry with no = is Malformed");
+  check(parseBudget(nullptr, nv, "").state == Budget::Malformed, "set but empty is Malformed");
+  b = parseBudget(nullptr, nv, "vfio.gpu.nvidia.com=1");
+  check(b.state == Budget::Unrecognised && b.detail.find("vfio.gpu.nvidia.com") != std::string::npos,
+        "a VFIO GPU class is Unrecognised, by name");
+  p = planIteration(1, b);
+  check(p.outcome == Plan::Error && p.message.find("vfio.gpu.nvidia.com") != std::string::npos,
+        "and the Error names it");
+
+  // Another vendor's class is not ours, either way round.
+  b = parseBudget(nullptr, nv, "gpu.amd.com=8");
+  check(b.state == Budget::Absent, "an AMD class means nothing to the NVIDIA image");
+  b = parseBudget(nullptr, amd, "gpu.amd.com=8,gpu.nvidia.com=4");
+  check(b.state == Budget::Established && b.count == 8, "the AMD image counts gpu.amd.com only");
+  b = parseBudget(nullptr, amd, "gpu.amd.com-spx=2");
+  check(b.state == Budget::Established && b.count == 2, "gpu.amd.com-spx is counted by name");
+  check(parseBudget(nullptr, amd, "vfio.amd.com=1").state == Budget::Unrecognised, "an unknown .amd.com class is Unrecognised");
+
+  // A runner calls parseBudget(limits, vendor): the claims come from the
+  // environment, which is the whole wiring.
+  setenv(kClaimsEnv, "gpu.nvidia.com=2", 1);
+  b = parseBudget("memory=1Gi", nv);
+  unsetenv(kClaimsEnv);
+  check(b.state == Budget::Established && b.count == 2, "the two-argument parseBudget reads BURNIN_RESOURCE_CLAIMS");
+
+  // A broken limits budget is not rescued by a claim.
+  b = parseBudget("nvidia.com/gpumem=8", nv, "gpu.nvidia.com=1");
+  check(b.state == Budget::Unrecognised, "an Unrecognised limit stays Unrecognised");
 }
 
 // ── plan ───────────────────────────────────────────────────────────────────
@@ -664,8 +744,12 @@ void testReferenceDigest() {
 }  // namespace
 
 int main() {
+  // parseBudget reads BURNIN_RESOURCE_CLAIMS when no claims are passed; the
+  // limits-only tests must not depend on the shell they run in.
+  unsetenv(kClaimsEnv);
   testReferenceDigest();
   testBudget();
+  testClaims();
   testPlan();
   testExpected();
   testConcurrency();

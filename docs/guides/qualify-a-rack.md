@@ -45,11 +45,16 @@ kubectl label node tray-01 topology.example.com/rack=r12
 kubectl label node tray-01 burnin.glimmer.ai/scale-up-domain=r12-nvl
 kubectl annotate node tray-01 burnin.glimmer.ai/power-feeds=A,B
 kubectl annotate node tray-01 burnin.glimmer.ai/fabric-rails=rail0,rail1,rail2,rail3
-kubectl annotate node tray-01 burnin.glimmer.ai/power-watts=1400
+kubectl annotate node tray-01 burnin.glimmer.ai/power-watts=<measured watts>
 ```
 
 Repeat for every tray. `burnin.glimmer.ai/power-watts` must come from a
-measured single-tray load (the day-one ladder's rung 4), not a datasheet. A
+measured single-tray load (the day-one ladder's rung 4), not a datasheet. On a
+GB300 NVL72 a tray reads under 7.9 kW: NVIDIA specifies the rack at up to
+142 kW for its 18 compute trays
+([reference architecture](https://docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/components.html)),
+and that total also covers the switch trays. A figure above it is a bad
+measurement. A
 Rack- or Group-scope test must target a scale-up domain whole: a run whose such
 test takes part of one is refused at start.
 
@@ -100,8 +105,8 @@ holding one tray, then two. A tray that fails a rung is held
 ## 5. Run the rack at Rack scope
 
 At Rack scope each tray runs as its own Node-scope execution, and the run adds
-one verdict per rack (`status.rackVerdicts`) and one per power feed and fabric
-rail (`status.topologyVerdicts`). A rack passes only when every targeted tray
+one verdict per rack (`status.rackVerdicts`) and one per scale-up domain,
+power feed and fabric rail (`status.topologyVerdicts`). A rack passes only when every targeted tray
 passed, and the dissenting trays are named.
 
 ```yaml

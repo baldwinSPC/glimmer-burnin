@@ -75,6 +75,15 @@ repo are stated here directly rather than by reference:
   would make the project unpublishable. There is no exception process: if the
   dependency you need is copyleft, the answer is a different dependency, or an
   interface this project defines and the consumer implements.
+  **One narrow exception (decided 2026-12-13):** MPL-2.0 is allowed for Python
+  packages used ONLY to build the documentation site, listed in
+  `docs/requirements.txt`, because they are never distributed in any image,
+  binary or chart. Today that is `certifi` and `pathspec`. The exception is
+  enforced by `hack/docsite/licensecheck.py` (the `docs` CI job), which names
+  those two packages and fails on any other docs dependency outside the
+  allow-list. It covers nothing else: Go modules, runner images and anything
+  shipped stay under the rule above, and `hack/licenses-allowed.txt` does not
+  gain MPL-2.0.
 - Verify a new dependency's license **in the PR description**. If you cannot
   verify it, ask before touching `go.mod`. An UNCLASSIFIABLE licence fails the
   check exactly like a copyleft one — an unidentified licence is the one most

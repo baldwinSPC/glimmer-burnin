@@ -109,7 +109,12 @@ func TestShelfPowerSupplies(t *testing.T) {
 			}
 		}
 		r := runCfg(t, m.cfg(0, 30*time.Second))
-		expect(t, r, map[string]string{"psuCount": "1", "psuUnhealthy": "0"})
+		expect(t, r, map[string]string{"psuCount": "1", "psuUnhealthy": "0", "psuFirmwareVersions": "1.00"})
+		// One reader and one line for supply firmware, however many paths
+		// reach the supply.
+		if n := strings.Count(r.out, "\npsuFirmwareVersions="); n != 1 {
+			t.Errorf("psuFirmwareVersions printed %d times, want 1\n%s", n, r.out)
+		}
 	})
 	t.Run("shelf only", func(t *testing.T) {
 		m := newMockBMC(t, "public-power-shelf")

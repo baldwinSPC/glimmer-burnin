@@ -524,7 +524,7 @@ A link test needs both ends, and neither has to be in a cluster.
 
 ```sh
 hostA$ burnin run -f suite.yaml --role server --node spark-a --results-dir r/
-hostB$ burnin run -f suite.yaml --role client --peer 10.0.0.11 \
+hostB$ burnin run -f suite.yaml --role client --peer 192.0.2.11 \
                   --peer-node spark-a --node spark-b --results-dir r/
 ```
 
@@ -550,8 +550,8 @@ A collective needs N machines, and none of them has to be in a cluster.
 
 ```sh
 spark-a$ burnin run -f suite.yaml --rank 0 --nranks 3 --collective-id "$ID" --node spark-a --results-dir r/
-spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-b --results-dir r/
-spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --collective-id "$ID" --root 10.0.0.11 --node spark-c --results-dir r/
+spark-b$ burnin run -f suite.yaml --rank 1 --nranks 3 --collective-id "$ID" --root 192.0.2.11 --node spark-b --results-dir r/
+spark-c$ burnin run -f suite.yaml --rank 2 --nranks 3 --collective-id "$ID" --root 192.0.2.11 --node spark-c --results-dir r/
 
 # then, with each rank's whole (sealed) results directory copied here:
 $ burnin merge --results-dir a/ --results-dir b/ --results-dir c/ --nranks 3

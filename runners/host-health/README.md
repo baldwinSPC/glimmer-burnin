@@ -88,6 +88,13 @@ under periodic re-verification. `rows_remapped` (`remappedRows`, correctable +
 uncorrectable, lifetime) is still reported as evidence, and a profile can bound
 it with a `LessThanOrEqual` threshold suited to its part model.
 
+On AMD, `ecc_errors` is the sum of the `ue:` lines in
+`ras/<block>_err_count`. amdgpu keeps those counts in memory from driver load
+(`amdgpu_ras.c`, `amdgpu_ras_query_error_status`), so they are lifetime only
+since the last boot or module reload, unlike NVML's aggregate, which persists.
+The record that survives a reboot is the retired-page list below. The files are
+created world-readable (`S_IRUGO`), so the unprivileged runner can read them.
+
 AMD parts have no row remapper. The AMD path declares `rows_remapped`,
 `remapped_rows_pending` and `remapped_rows_failure` as `n/a`, so those gates are
 reported as not evaluated instead of failing every AMD node; the bad-page list

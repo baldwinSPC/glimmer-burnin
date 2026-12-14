@@ -21,6 +21,7 @@ import (
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
+	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -607,6 +608,11 @@ func attachFaultWatch(p *plan, fw *plannedTest) error {
 	}
 	if err := validateHostPaths(*fw); err != nil {
 		return fmt.Errorf("spec.faultWatch: %w", err)
+	}
+	// The watcher's pod is built outside the ordinary launcher and carries no
+	// DRA claims or claim budget (#675), so a claim here would be dropped.
+	if burninplan.HasResourceClaims(fw.Spec) {
+		return fmt.Errorf("spec.faultWatch: test %q lists resource claims, which the run-scoped watch does not carry", fw.Name)
 	}
 	pinned := *fw
 	p.FaultWatch = &pinned

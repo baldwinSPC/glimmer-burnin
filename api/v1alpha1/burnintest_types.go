@@ -305,6 +305,35 @@ type BurnInTestSpec struct {
 	// Resources requested per test pod (e.g. nvidia.com/gpu, rdma/rdma_shared_device_a).
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
 
+	// ResourceClaims are the Dynamic Resource Allocation claims each test pod
+	// makes, copied verbatim into the pod's spec.resourceClaims (the core/v1
+	// PodResourceClaim shape: name plus exactly one of resourceClaimName or
+	// resourceClaimTemplateName). The runner container uses a claim only when
+	// spec.resources.claims names it, as on any pod, and every claim listed
+	// here must be named there: an allocated device no container can see is
+	// refused at run start.
+	//
+	// This is how a test reaches devices a DRA driver allocates rather than a
+	// device plugin, such as NVIDIA's gpu.nvidia.com GPUs or the IMEX channel
+	// of a ComputeDomain (name the ResourceClaimTemplate the ComputeDomain's
+	// spec.channel.resourceClaimTemplate.name creates). The operator reads each
+	// claim's requests when it builds a pod and passes the device counts to
+	// the runner as BURNIN_RESOURCE_CLAIMS, which is what a multi-device
+	// runner budgets against when there is no nvidia.com/gpu limit. A test
+	// that lists claims is refused at run start on a cluster that does not
+	// serve resource.k8s.io/v1, and a request with adminAccess is refused
+	// always; a test that lists none never touches that API.
+	//
+	// resourceClaimName names ONE ResourceClaim, which is allocated to one
+	// node, so it is refused at Pair and Group scope and for a Node-scope test
+	// with more than one target. Use resourceClaimTemplateName there.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:XValidation:rule="self.all(c, has(c.resourceClaimName) != has(c.resourceClaimTemplateName))",message="each resourceClaims entry sets exactly one of resourceClaimName and resourceClaimTemplateName"
+	ResourceClaims []corev1.PodResourceClaim `json:"resourceClaims,omitempty"`
+
 	// HostNetwork runs the test pod on the host network (needed for direct host
 	// RDMA in some fabrics). Defaults false.
 	HostNetwork bool `json:"hostNetwork,omitempty"`

@@ -135,7 +135,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 			base.Host, len(discoverErrs), discoverErrs[0])
 	}
 
-	var fwFirst map[string]string
+	var fwFirst map[string]fwItem
 	var fwErr error
 	if topo.firmwareInv != "" {
 		fwFirst, fwErr = cr.firmware(ctx, topo.firmwareInv)
@@ -168,7 +168,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 		return errorOut(w, "no sample of %s succeeded", base.Host)
 	}
 
-	var fwSecond map[string]string
+	var fwSecond map[string]fwItem
 	if topo.firmwareInv != "" && fwErr == nil {
 		fwSecond, fwErr = cr.firmware(ctx, topo.firmwareInv)
 	}
@@ -177,6 +177,7 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	emit(w, topo, samples, failures)
 	emitShelfPower(w, base.Host, len(topo.powerShelves) > 0, samples)
 	emitRack(w, topo, samples)
+	emitResourceFirmware(w, topo, samples)
 
 	// Firmware inventory, read twice and kept as the union: some BMCs omit
 	// endpoints from a single read. The count of components that appeared in
@@ -189,11 +190,11 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 	case fwErr != nil:
 		logf("firmware inventory: %v", fwErr)
 	default:
-		union := map[string]string{}
+		union := map[string]fwItem{}
 		unstable := 0
 		for id, v := range fwFirst {
 			union[id] = v
-			if w, ok := fwSecond[id]; !ok || w != v {
+			if w, ok := fwSecond[id]; !ok || w.version != v.version {
 				unstable++
 			}
 		}
@@ -206,6 +207,10 @@ func run(ctx context.Context, cfg config, w io.Writer) (code int) {
 		kv(w, "redfishFirmwareInventory", inventoryString(union))
 		kv(w, "redfishFirmwareComponents", strconv.Itoa(len(union)))
 		kv(w, "redfishFirmwareInventoryUnstable", strconv.Itoa(unstable))
+		emitInventoryComponents(w, true, true, union)
+	}
+	if topo.firmwareInv == "" {
+		emitInventoryComponents(w, false, false, nil)
 	}
 
 	// Event logs: entries that were not there when the window opened. Set

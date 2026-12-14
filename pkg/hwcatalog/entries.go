@@ -31,6 +31,13 @@ const (
 	srcRTXProWS   = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition page (https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/rtx-pro-6000/)"
 	srcRTXProMaxQ = "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition datasheet (https://www.nvidia.com/content/dam/en-zz/Solutions/products/workstations/professional-desktop-gpus/rtx-pro-6000-max-q/workstation-datasheet-blackwell-rtx-pro-6000-max-q-nvidia-us-5349650-web.pdf)"
 	srcRTXProSrv  = "NVIDIA RTX PRO 6000 Blackwell Server Edition page (https://www.nvidia.com/en-us/data-center/rtx-pro-6000-blackwell-server-edition/)"
+	// The Server Edition datasheet and product brief are linked from
+	// srcRTXProSrv; NVIDIA's own links open a viewer, so the public copy the
+	// values were read from is named after each.
+	srcRTXProSrvDS = "NVIDIA RTX PRO 6000 Blackwell Server Edition datasheet 3850600, April 2025 (https://resources.nvidia.com/en-us-rtx-pro-6000; " +
+		"copy read: https://www.akamai.com/site/en/documents/corporate/nvidia-rtx-pro-6000-blackwell-server-edition-datasheet.pdf)"
+	srcRTXProSrvPB = "NVIDIA RTX PRO 6000 Blackwell Server Edition GPU Accelerator product brief SP-12355-001_v02, June 2025 (https://resources.nvidia.com/en-us-rtx-pro-6000/rtx-pro-6000-server-brief; " +
+		"copy read: https://www.pny.com/en-eu/file%20library/professional/rtx-pro-6000-server-product-brief.pdf)"
 	srcH100       = "NVIDIA H100 page, specifications table (https://www.nvidia.com/en-us/data-center/h100/)"
 	srcH100PCIe   = "NVIDIA H100 PCIe GPU product brief PB-11133-001_v02 (https://www.nvidia.com/content/dam/en-zz/Solutions/gtcs22/data-center/h100/PB-11133-001_v01.pdf)"
 	srcH200       = "NVIDIA H200 page, specifications table (https://www.nvidia.com/en-us/data-center/h200/)"
@@ -68,6 +75,10 @@ const (
 	// hardware's dense rate; the MI350 table gives dense and sparse figures in
 	// separate columns. Both are read as dense without halving.
 	mi300Peak = srcROCmMI300 + ": peak TFLOPS from FLOPS/clock/CU, a dense rate"
+	// The MI325X data sheet's "AI peak theoretical performance" table has two
+	// columns, the plain figure and one headed "with sparsity" at twice it; the
+	// plain column is the dense rate. Checked 2026-12-13.
+	mi325Peak = srcMI325X + ": peak theoretical performance, the column beside \"with sparsity\", a dense rate"
 	mi350Peak = srcROCmMI350 + ", peak theoretical performance table: the figure beside, not the \"Sparsity\" one"
 )
 
@@ -124,14 +135,39 @@ var entries = []Entry{
 	{
 		Key: Key{VendorNVIDIA, 0x2bb5}, Model: "NVIDIA RTX PRO 6000 Blackwell Server Edition", IDSources: nvidiaIDs,
 		ArchTarget:          ds("sm_120", srcCUDA+": compute capability 12.0"),
-		MemoryGB:            ds(96, srcRTXProSrv),
-		MemoryType:          ds("GDDR7", srcRTXProSrv),
-		MemoryBandwidthGBps: ds(1597, srcRTXProSrv),
-		MaxPowerW:           ds(600, srcRTXProSrv+": up to 600 W (configurable); the family page gives the range 400-600 W"),
-		PCIeGen:             ds(5, srcRTXProFam+": PCIe Gen 5 x16"),
-		PCIeWidth:           ds(16, srcRTXProFam+": PCIe Gen 5 x16"),
-		Notes: "Lower memory bandwidth than the Workstation Edition (1597 vs 1792 GB/s) is what the vendor states, not a typo. " +
-			"The power limit is configurable from 400 W; the shipped default is not stated. " +
+		MemoryGB:            ds(96, srcRTXProSrvDS+": 96 GB GDDR7 with ECC; "+srcRTXProSrvPB+", table 2-2: memory size 96 GB"),
+		MemoryType:          ds("GDDR7", srcRTXProSrvDS+"; "+srcRTXProSrvPB+", table 2-2"),
+		MemoryBandwidthGBps: ds(1597, srcRTXProSrvDS+": 1597 GB/s, 512-bit; "+srcRTXProSrvPB+", table 2-2: peak memory bandwidth 1,597 GB/s"),
+		// Measured, from #1111's calibration; the product brief states the
+		// same default for a card whose 16-pin cable is strapped for 600 W.
+		DefaultPowerW: Fact[int]{Value: 600, Provenance: Measured, Source: "burnin calibrate 2026-12-13: defaultPowerLimitW reported 600 on 10 run(s) of node-b; inputs sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1. " +
+			"Agrees with " + srcRTXProSrvPB + ", table 2-1: total board power 600 W maximum (default) and 300 W minimum with the 16-pin cable strapped for 600 W; 450 W maximum (default) when strapped for 450 W"},
+		MaxPowerW: ds(600, srcRTXProSrvPB+", table 2-1: total board power 600 W maximum; "+srcRTXProSrvDS+": up to 600W (configurable); "+srcRTXProSrv+": up to 600 W (configurable)"),
+		// The brief's boost and memory clocks are exactly what
+		// nvmlDeviceGetMaxClockInfo reported on four of these cards
+		// (testdata/hardware/rtx-pro-6000/rtx-pro-6000-query.csv:
+		// clocks.max.sm 2430 MHz, clocks.max.memory 12481 MHz, driver
+		// 595.112.07), which is the condition MaxSMClockMHz sets before a
+		// datasheet boost clock may stand in for the driver's max clock.
+		MaxSMClockMHz:     ds(2430, srcRTXProSrvPB+", table 2-1: GPU clocks base 1,852 MHz, boost 2,430 MHz; nvidia-smi max SM clock read 2430 MHz on four cards (testdata/hardware/rtx-pro-6000)"),
+		MaxMemClockMHz:    ds(12481, srcRTXProSrvPB+", table 2-2: memory clock 12,481 MHz; nvidia-smi max memory clock read 12481 MHz on four cards (testdata/hardware/rtx-pro-6000)"),
+		PCIeGen:           ds(5, srcRTXProSrvDS+": PCI Express 5.0 x16; "+srcRTXProSrvPB+", table 2-1: PCI Express Gen5 x16"),
+		PCIeWidth:         ds(16, srcRTXProSrvDS+": PCI Express 5.0 x16; "+srcRTXProSrvPB+", table 2-1: PCI Express Gen5 x16"),
+		Interconnect:      ds("none", srcRTXProSrvPB+", table 2-1: NVIDIA NVLink not supported"),
+		LinkCount:         ds(0, srcRTXProSrvPB+", table 2-1: NVIDIA NVLink not supported"),
+		AggregateLinkGBps: ds(0, srcRTXProSrvPB+", table 2-1: NVIDIA NVLink not supported"),
+		Platform: Platform{
+			GPUsPerNode: Fact[int]{Value: 4, Provenance: Measured, Source: "burnin calibrate 2026-12-13: deviceCount reported 4 on 10 run(s) of node-b; inputs sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1"},
+		},
+		Notes: "Lower memory bandwidth than the Workstation Edition (1597 vs 1792 GB/s) is what the vendor states, not a typo; it is the brief's 12,481 MHz memory clock " +
+			"at two transfers per clock on a 512-bit bus (12481 x 2 x 64 B = 1597.6 GB/s). " +
+			"The sources disagree on the power range: the family page gives 400-600 W configurable, the product brief a 300 W minimum; " +
+			"the measured node reported 300 W min, 600 W default and 600 W max, matching the brief. " +
+			"A card whose 16-pin cable is strapped for 450 W boots with a 450 W default and maximum (brief, tables 2-1 and 4-4), so it reads 75 percent of DefaultPowerW: " +
+			"a cabling or power-supply fault to report, not a firmware cap. " +
+			"The vendor's \"96 GB\" is binary: the driver reports 97887 MiB (95.6 GiB, 102.6 decimal GB), so MemoryGB is the stated figure, not a decimal capacity. " +
+			"GPUsPerNode is the one node measured (four cards behind one PCIe switch), not a reference platform. " +
+			"MIG: up to four instances of 24 GB (datasheet; brief table 2-1). " +
 			"Peak TFLOPS are unknown: the page gives FP4 4 PF, FP8 2 PF, FP16/BF16 1 PF and TF32 234 TF without saying whether they are dense or with sparsity, " +
 			"and the Workstation Edition's own FP4 figure is a sparse one, so neither reading can be confirmed.",
 	},
@@ -224,7 +260,9 @@ var entries = []Entry{
 			GPUsPerNode: ds(8, srcHGX+", HGX B200: 8x NVIDIA Blackwell SXM"),
 			Topology:    ds("NVLink 5 Switch, 1.8 TB/s GPU-to-GPU", srcHGX+", HGX B200"),
 		},
-		Notes: "Power is unknown: no primary source consulted states a per-GPU B200 figure. " +
+		Notes: "Power is unknown: no primary source consulted states a per-GPU B200 TDP. " +
+			"The DGX B200 User Guide (https://docs.nvidia.com/dgx/dgxb200-user-guide/introduction-to-dgxb200.html) gives the maximum power per GPU " +
+			"nvidia-smi reports on that one system as 1,000 W with five PSUs and 800 W with three or four: a DGX power-supply policy, not a part figure, so it is not recorded as MaxPowerW. " +
 			"The host PCIe generation is unknown: the only primary statement found is the Blackwell Ultra blog's architecture comparison (Gen 6 for \"Blackwell GPU\"), " +
 			"which is not about this SKU or its baseboard, and no B200 product source consulted states the host link.",
 	},
@@ -367,12 +405,15 @@ var entries = []Entry{
 		LinkCount:           ds(7, srcMI325X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		LinkRateGBps:        ds(128, srcMI325X+": scale-up Infinity Fabric links 7x 128 GB/s"),
 		AggregateLinkGBps:   dv(896, srcMI325X+": 7 links x 128 GB/s"),
+		PeakFP64Tflops:      ds(81.7, mi325Peak+": FP64 vector 81.7"),
+		PeakTF32Tflops:      ds(653.7, mi325Peak+": TF32 653.7"),
+		PeakBF16Tflops:      ds(1307.4, mi325Peak+": FP16 and BFLOAT16 1307.4"),
+		PeakFP8Tflops:       ds(2614.9, mi325Peak+": FP8 2614.9"),
 		Platform: Platform{
 			Name:        ds("AMD Instinct MI325X Platform (UBB 2.0)", srcMI325X),
 			GPUsPerNode: ds(8, srcMI325X+": eight accelerators on a UBB 2.0"),
 			Topology:    ds("seven Infinity Fabric links per GPU, fully connecting eight GPUs", srcMI325X),
 		},
-		Notes: "Peak TFLOPS are unknown: the ROCm MI300 table covers only MI300X, and the MI325X data sheet could not be retrieved when they were catalogued.",
 	},
 	{
 		Key: Key{VendorAMD, 0x75a0}, Model: "AMD Instinct MI350X", IDSources: amdIDs,

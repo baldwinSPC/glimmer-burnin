@@ -304,6 +304,10 @@ func (r *BurnInRunReconciler) startGroup(
 	withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 	r.expectAccelerators(ctx, nodes[groupRootRank], pod)
 	setRunNodeCount(pod, len(p.Targets))
+	if buildErr == nil {
+		// DRA claims (#675): the runner's budget for them; see dra.go.
+		buildErr = r.withClaimBudget(ctx, pod)
+	}
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -395,7 +399,10 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 	}
 
 	// The group's occupancy of the hardware begins when the root starts.
-	_, opened := r.beginAttempt(run, t, nodes, attempt, root)
+	res, opened := r.beginAttempt(run, t, nodes, attempt, root)
+	if r.noteClaimAllocations(ctx, res, pods...) { // dra.go: every rank's IMEX channel
+		opened = true
+	}
 
 	if !podReady(root) {
 		return advanceRunning, advanceEffect{dirty: opened, rendezvous: true}, nil
@@ -417,6 +424,10 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 		r.expectAccelerators(ctx, nodes[rank], pod)
 		setRunNodeCount(pod, len(p.Targets))
+		if buildErr == nil {
+			// DRA claims (#675): the runner's budget for them; see dra.go.
+			buildErr = r.withClaimBudget(ctx, pod)
+		}
 		if buildErr != nil {
 			r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root,
 				runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
@@ -487,7 +498,10 @@ func (r *BurnInRunReconciler) harvestGroup(
 				return advanceHarvested, advanceEffect{dirty: true, kill: pods}, nil
 			}
 		}
-		_, opened := r.beginAttempt(run, t, nodes, attempt, root)
+		res, opened := r.beginAttempt(run, t, nodes, attempt, root)
+		if r.noteClaimAllocations(ctx, res, pods...) { // dra.go
+			opened = true
+		}
 		// Checkpoint from the root, because that is the conventional reporting
 		// rank. resultFor matches any node in the result's Nodes, so this
 		// refreshes the one shared group result.
@@ -501,6 +515,7 @@ func (r *BurnInRunReconciler) harvestGroup(
 	// Every rank's image, not only the root's: a collective's ranks are
 	// separate pods, and a verdict about all of them names what each ran.
 	noteRunnerImages(res, pods...)
+	r.noteClaimAllocations(ctx, res, pods...)
 
 	harvested := r.harvestMembers(ctx, t, nodes, pods)
 	combined := combineGroup(harvested.members, harvested.logErr, &t.Spec)

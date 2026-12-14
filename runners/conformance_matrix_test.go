@@ -473,7 +473,10 @@ var conformanceMatrix = map[string]conformance{
 	},
 
 	"fingerprint-probe": {
-		measurands: []string{"acceleratorCount", "nvmeCount"},
+		measurands: []string{"acceleratorCount", "nvmeCount",
+			"pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieNicLinksDegraded", "pcieNicLinksUnknown",
+			"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown",
+			"pcieLinksDegraded", "pcieLinksUnknown"},
 		exec: []execCase{
 			{
 				// No skip: a probe that could not look has inventoried
@@ -493,10 +496,37 @@ var conformanceMatrix = map[string]conformance{
 				// The run looked at a tree with no bus/pci/devices at all —
 				// "could not look", not "a CPU-only node" — and must not
 				// count zero devices from it.
-				absent: []string{"acceleratorCount", "nvmeCount"},
+				absent: []string{"acceleratorCount", "nvmeCount", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown",
+					"pcieLinksDegraded", "pcieLinksUnknown"},
+			},
+			{
+				// A GPU whose link width reads 0 (the GPU class judges
+				// width; its idle speed is evidence): the link is counted
+				// unknown, which the default gate fails on, and the
+				// degraded count is a measured 0 rather than an n/a a
+				// RequiredIfMeasurable gate would skip.
+				id: caseCounterUnreadable, name: "a GPU's PCIe link width unreadable",
+				env: map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/sys"},
+				setup: func(t *testing.T, c *caseDirs) {
+					dev := "sys/bus/pci/devices/0000:3b:00.0/"
+					c.file(t, dev+"class", "0x030200\n")
+					c.file(t, dev+"vendor", "0x10de\n")
+					c.file(t, dev+"device", "0x2330\n")
+					c.file(t, dev+"current_link_width", "0\n")
+					c.file(t, dev+"max_link_width", "16\n")
+					c.file(t, dev+"current_link_speed", "32.0 GT/s PCIe\n")
+					c.file(t, dev+"max_link_speed", "32.0 GT/s PCIe\n")
+				},
+				want: runner.VerdictPass,
+				values: map[string]string{"pcieGpuLinksUnknown": "1", "pcieGpuLinksDegraded": "0",
+					"pcieNicLinksUnknown": "0", "pcieLinksUnknown": "1", "pcieLinksDegraded": "0"},
 			},
 		},
 		delegated: map[caseID][]string{
+			caseCounterUnreadable: {
+				"fingerprint-probe/links_class_test.go:TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks",
+				"fingerprint-probe/links_class_test.go:TestOnlyAPositivelyEstablishedAbsenceOfALinkIsNotCounted",
+			},
 			caseTelemetryMissing: {"fingerprint-probe/host_test.go:TestAnUnreadableNUMANodeOmitsTheMemoryTotal"},
 			caseTruncatedOutput:  {"fingerprint-probe/host_test.go:TestPartialCapacityDataIsOmitted"},
 		},
@@ -978,6 +1008,12 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
 	}),
+	// The same source as gemm-sweep built with Sm100 kernels (#651); the
+	// family gate's refusal of the other family is precision_test.cc's.
+	"gemm-sweep-sm10x": gpuRow(map[caseID][]string{
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseCounterUnreadable: {"common/precision_test.cc:testAnUnreadableCapabilityRefusesRatherThanSkips"},
+	}),
 	"gemm-sweep-rocm": gpuRow(map[caseID][]string{
 		caseFewerDevices:      {"common/device_fold_test.cc"},
 		caseNoDevice:          {"gemm-sweep-rocm/gfx_precision_test.cc"},
@@ -1278,6 +1314,30 @@ func requireTmpfsAt(dir string) func(*testing.T, *caseDirs) {
 	}
 }
 
+// requireMount finds a mount on this host that match accepts (by source
+// device and filesystem type, from /proc/self/mounts) and exposes its mount
+// point as {target}; with none, the case skips and says what it needed.
+func requireMount(what string, match func(source, fstype string) bool) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, c *caseDirs) {
+		b, err := os.ReadFile("/proc/self/mounts")
+		if err != nil {
+			t.Skipf("no /proc/self/mounts: %v", err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) >= 3 && match(f[0], f[2]) {
+				if fi, err := os.Stat(f[1]); err == nil && fi.IsDir() {
+					if c.vars == nil {
+						c.vars = map[string]string{}
+					}
+					c.vars["target"] = f[1]
+					return
+				}
+			}
+		}
+		t.Skipf("this host has no %s mount to declare as the path", what)
+	}
+}
+
 func appendLine(path, line string) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -1410,7 +1470,33 @@ func init() {
 			setup:    requireTmpfsAt("/dev/shm"),
 			onlyGOOS: "linux",
 			want:     runner.VerdictError,
-			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed`,
+			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed .*O_DIRECT`,
+			absent:   absent,
+		})
+		// The other two RAM- or container-backed targets an operator meets: a
+		// path inside an overlay mount (a container's own root), and ext4 on a
+		// zram device. statfs cannot be faked from outside the process, so each
+		// row runs only where the host has such a mount, and skips saying so.
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is on overlay",
+			env: map[string]string{prefix + "_PATH": "{target}", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup:    requireMount("overlay", func(_, fstype string) bool { return fstype == "overlay" }),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: .* is on overlay, .*O_DIRECT`,
+			absent:   absent,
+		})
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is ext4 on zram",
+			env: map[string]string{prefix + "_PATH": "{target}", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup: requireMount("ext4 on zram", func(source, fstype string) bool {
+				return fstype == "ext4" && strings.HasPrefix(source, "/dev/zram")
+			}),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: .* is on ext4 over zram[0-9]+, a RAM-backed block device.*O_DIRECT`,
 			absent:   absent,
 		})
 	}

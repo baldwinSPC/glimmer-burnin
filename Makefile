@@ -36,6 +36,13 @@ manifests: ## Generate CRDs + RBAC.
 docs: ## Regenerate docs/reference (CRD, metric and runner reference) from the code.
 	go run ./hack/refdocs
 
+DOCS_PYTHON ?= python3
+.PHONY: docs-site
+docs-site: ## Build the documentation site into site/ (MkDocs, strict: a broken link fails).
+	test -x .venv-docs/bin/mkdocs || { $(DOCS_PYTHON) -m venv .venv-docs && \
+		.venv-docs/bin/pip install --require-hashes -r docs/requirements.txt; }
+	.venv-docs/bin/mkdocs build --strict
+
 .PHONY: fmt
 fmt:
 	gofmt -w .
@@ -87,6 +94,10 @@ helm-lint: ## Lint and render the chart.
 .PHONY: licenses
 licenses: ## Enforce the licence policy over the whole Go module graph.
 	go run ./hack/licensecheck
+
+.PHONY: docs-licenses
+docs-licenses: ## Licence-check the docs build tools (needs `make docs-site` first).
+	.venv-docs/bin/python -B hack/docsite/licensecheck.py
 
 .PHONY: vulncheck
 vulncheck: ## Report vulnerabilities in code paths this project actually reaches.

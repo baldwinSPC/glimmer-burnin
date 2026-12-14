@@ -47,6 +47,7 @@ var inventoryMetrics = []string{
 	"bmcFirmwareVersion",
 	"gpuVbiosVersions", "gpuInforomVersions", "gpuUuidDigests", "gpuSerialDigests", "gpuBoardPartNumbers",
 	"driverVersion", "cudaVersion",
+	"kernelRelease", "amdgpuDriverVersion", "rocmVersion",
 	"nicFirmwareVersions", "nvmeFirmwareRevisions",
 	"uefiBoot", "secureBootEnabled", "secureBootSetupMode", "iommuEnabled",
 }

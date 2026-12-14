@@ -18,15 +18,25 @@ Each row is what the linked AMD or kernel page states, and nothing more.
 | Fact | MI300X | MI325X | MI355X | Source |
 |---|---|---|---|---|
 | LLVM target | `gfx942` | `gfx942` | `gfx950` | [ROCm GPU specs][rocm-specs] |
-| VRAM | 192 GiB | 256 GiB | 288 GiB | [ROCm GPU specs][rocm-specs] |
-| Compute units | 304 | 304 | 256 | [ROCm GPU specs][rocm-specs] |
-| Node topology | 8 OAM, 7 Infinity Fabric links each, fully connected | — | 8 GPUs fully connected, 7 links each at 36 Gbps | [MI300 microarchitecture][rocm-mi300], [MI350 microarchitecture][rocm-mi350] |
-| Power and cooling | — | — | 1400 W, direct liquid cooled (the MI350X is 1000 W, air cooled) | [MI350 microarchitecture][rocm-mi350] |
+| VRAM | 192 GB HBM3 | 256 GB HBM3E | 288 GB HBM3E | [MI300X][ds-mi300x], [MI325X][ds-mi325x], [MI355X][ds-mi355x] data sheets |
+| Peak memory bandwidth | 5.3 TB/s | 6 TB/s | 8 TB/s | same |
+| Memory clock | up to 5.2 GT/s | up to 6.0 GT/s | 8 Gbps | data sheets; MI355X from [MI350 microarchitecture][rocm-mi350] |
+| Compute units | 304 | 304 | 256 | data sheets, [ROCm GPU specs][rocm-specs] |
+| Peak engine clock | 2100 MHz | 2100 MHz | 2.4 GHz (MI350X 2.2 GHz) | data sheets |
+| Maximum TBP | 750 W | 1000 W | 1400 W, direct liquid cooled (MI350X 1000 W, air cooled) | data sheets, [MI350 microarchitecture][rocm-mi350] |
+| Host link | PCIe Gen 5 x16 | PCIe Gen 5 x16 | PCIe Gen 5 x16 | data sheets |
+| Infinity Fabric | 7 links x 128 GB/s | 7 links x 128 GB/s | 7 links x 144 GB/s | data sheets ("bidirectional bandwidth between each GPU") |
+| Node topology | 8 OAM on UBB 2.0, fully connected | same | same | data sheets, [MI300 microarchitecture][rocm-mi300], [MI350 microarchitecture][rocm-mi350] |
+| RAS | full-chip ECC memory, page retirement, page avoidance | same | same | data sheets |
+| Compute partitions | SPX, DPX, QPX, CPX | SPX, DPX, QPX, CPX | up to 8 (SPX, DPX, QPX, CPX) | [AMD SMI partitions][amdsmi-part], MI355X data sheet ("up to 8 @ 36 GB") |
+| Memory partitions | by compute mode: SPX NPS1; DPX NPS1/NPS2; QPX and CPX NPS1/NPS4; NPS8 not supported on MI300X | same as MI300X (8 XCDs) | **sources disagree**: data sheet "1 or 4", [MI350 microarchitecture][rocm-mi350] NPS1 or NPS2 | as named |
 
-**Unconfirmed**: the MI300X and MI325X power envelopes (no AMD page
-consulted could be reached or stated them), MI325X topology detail, and the
-host-side per-link Infinity Fabric bandwidth on MI300X. Read power caps from
-the device.
+These are vendor peaks, not thresholds. The peak engine clock is **not**
+confirmed to be the top `pp_dpm_sclk` level the driver reports, and no source
+gives the default power cap (`power1_cap_default`), so the hardware catalog
+leaves both unknown and step 3 reads them. The MI355X memory-partition
+conflict is settled by `amd-smi partition --memory` on the device; until then
+a run uses NPS1, which both sources list.
 
 Documented sysfs paths, all under `/sys/class/drm/card*/device/`:
 
@@ -81,8 +91,9 @@ error (hardware unjudged) instead of a measurement: HIP has no JIT fallback.
 4. `clockprobe`, `thermal-soak`, `gpu-burn` with their `-rocm` images, one GPU
    before all eight, step 3's readings logged throughout.
 5. `nccl` with the `nccl-rocm` (RCCL) image at Node scope.
-6. A site-supplied diagnostic image (RVS, or a licensed AGFHC) through
-   `spec.runner.image`.
+6. `rvs-diag` (the ROCm Validation Suite), with an image the site builds
+   from `runners/rvs-diag` and names in `spec.runner.image` (none is
+   published), or a licensed AGFHC image through `spec.runner.image`.
 
 Expected outcomes that are not faults: `dcgm-diag` and `gpudirect-rdma` do
 not apply to AMD.
@@ -100,7 +111,11 @@ not apply to AMD.
   differs by metrics-table version, and which version each part reports is
   **unconfirmed**. Whether `amd-smi metric` names throttle reasons is also
   unconfirmed.
-- **Power envelopes** for MI300X and MI325X, read in step 3.
+- **Clock and power as the driver reports them**: the top `pp_dpm_sclk`
+  level against the data sheet's peak engine clock, and `power1_cap` /
+  `power1_cap_default` against the maximum TBP, read in step 3.
+- **MI355X memory partitions**: the data sheet says 1 or 4, the ROCm
+  MI350 page NPS1 or NPS2.
 - **ROCm runners on `gfx950`**: the build asserts each code object carries
   `gfx950` (`runners/common/check_offload.sh`); whether each `-rocm` runner
   runs correctly on the part is settled only on the device.
@@ -129,6 +144,10 @@ record why; it is not a verdict on the SKU.
 
 [#775]: https://github.com/baldwinSPC/glimmer-burnin/issues/775
 [rocm-specs]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch-specs.html
+[ds-mi300x]: https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/data-sheets/amd-instinct-mi300x-data-sheet.pdf
+[ds-mi325x]: https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/instinct-mi325x-datasheet.pdf
+[ds-mi355x]: https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/product-briefs/amd-instinct-mi355x-gpu-brochure.pdf
+[amdsmi-part]: https://rocm.docs.amd.com/projects/amdsmi/en/latest/conceptual/partition.html
 [rocm-mi300]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi300.html
 [rocm-mi350]: https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi350.html
 [k-ras]: https://docs.kernel.org/gpu/amdgpu/ras.html
