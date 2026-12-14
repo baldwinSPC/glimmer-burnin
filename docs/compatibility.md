@@ -18,11 +18,15 @@ is untested, not unsupported.
 | operator | CRD API version | envtest control plane (every PR) | kind (e2e) |
 |---|---|---|---|
 | v0.2.0, v0.2.1, v0.2.2 | `burnin.glimmer.ai/v1alpha1` | none | none |
-| v0.3.0 to v0.10.4 | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.36.2 (`setup-envtest@release-0.24 use 1.36.2`) | kind v0.30.0; the node image was kind's own default until it was pinned (see below) |
-| after v0.10.4 (unreleased) | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.37.0 (`setup-envtest@release-0.25 use 1.37.0`) | kind v0.33.0 with node image `kindest/node:v1.37.0` (digest in `ci.yml`) |
+| v0.3.0 to v0.10.6 | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.36.2 (`setup-envtest@release-0.24 use 1.36.2`) | kind v0.30.0; the node image was kind's own default until it was pinned (see below) |
+| v0.11.0 | `burnin.glimmer.ai/v1alpha1` (storage) and `burnin.glimmer.ai/v1beta1` | Kubernetes 1.37.0 (`setup-envtest@release-0.25 use 1.37.0`) | kind v0.33.0 with node image `kindest/node:v1.37.0` (digest in `ci.yml`) |
+
+v0.10.5 and v0.10.6 were cut on the `release/v0.10` branch from v0.10.4, for
+the `burnin` CLI only. Their `ci.yml` is v0.10.4's, and no operator image was
+published for either tag, so the newest operator before v0.11.0 is v0.10.4.
 
 From the first release cut after this was added, CI pins the e2e node image
-(digest in `ci.yml`); the release after v0.10.4 pins
+(digest in `ci.yml`); v0.11.0 pins
 kind node image `kindest/node:v1.37.0` under kind v0.33.0. Earlier tags pinned
 kind node image `kindest/node:v1.34.0`. That v1.34.0 image is what
 kind v0.30.0 ships by default, so no earlier release's e2e ran on anything
@@ -30,8 +34,9 @@ else; the earlier rows are not pinned in their own `ci.yml`, so that is
 inferred from kind's release notes rather than recorded in the tag. A test
 fails if `ci.yml` and this paragraph disagree.
 
-The operator is built against `k8s.io/*` v0.36.x and `controller-runtime`
-v0.24.x (`go.mod` at v0.10.4).
+The operator is built against `k8s.io/*` v0.37.x and `controller-runtime`
+v0.25.x from v0.11.0 (`go.mod` at v0.11.0), and against `k8s.io/*` v0.36.x and
+`controller-runtime` v0.24.x before it (`go.mod` at v0.10.4).
 
 Verification on real clusters is separate from CI and is recorded only in
 release notes. v0.2.0's notes record a two-node DGX Spark cluster running
@@ -42,13 +47,13 @@ version.
 
 All six CRDs (`BurnInRun`, `BurnInTest`, `BurnInProfile`, `BurnInSchedule`,
 `BurnInSink`, `NodeFingerprint`) serve a single version, `v1alpha1`, in every
-release from v0.2.0 to v0.10.4. There has been no API version bump, so there is
+release from v0.2.0 to v0.10.6. There has been no API version bump, so there is
 no conversion to run. Within `v1alpha1`, fields are added between releases:
 the CRDs of a newer release accept objects an older release's CRDs reject
 (for example `RunnerSpec.supplementalGroups`, added in v0.10.0). Upgrade the
-CRDs before, or with, the operator. See [upgrading.md](upgrading.md). The
-unreleased tree adds four CRDs and serves `v1beta1` beside `v1alpha1`, which
-stays the storage version; see [api-versioning.md](api-versioning.md).
+CRDs before, or with, the operator. See [upgrading.md](upgrading.md).
+v0.11.0 adds four CRDs and serves `v1beta1` beside `v1alpha1`, which stays the
+storage version; see [api-versioning.md](api-versioning.md).
 
 ## Operator and default runner images
 
@@ -86,7 +91,7 @@ Kinds with no default image in any release need `spec.runner.image` (see
 fingerprint-probe, fabric-soak, power-swing, memory-retention, xpu-diag and
 cpu-bench.
 
-### Current defaults (v0.10.4)
+### Current defaults (v0.11.0)
 
 This table is checked against `pkg/runnerimages` by
 `hack/changelog`: it fails CI if a default image is missing here or if a tag
