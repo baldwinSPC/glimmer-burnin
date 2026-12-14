@@ -1314,6 +1314,30 @@ func requireTmpfsAt(dir string) func(*testing.T, *caseDirs) {
 	}
 }
 
+// requireMount finds a mount on this host that match accepts (by source
+// device and filesystem type, from /proc/self/mounts) and exposes its mount
+// point as {target}; with none, the case skips and says what it needed.
+func requireMount(what string, match func(source, fstype string) bool) func(*testing.T, *caseDirs) {
+	return func(t *testing.T, c *caseDirs) {
+		b, err := os.ReadFile("/proc/self/mounts")
+		if err != nil {
+			t.Skipf("no /proc/self/mounts: %v", err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) >= 3 && match(f[0], f[2]) {
+				if fi, err := os.Stat(f[1]); err == nil && fi.IsDir() {
+					if c.vars == nil {
+						c.vars = map[string]string{}
+					}
+					c.vars["target"] = f[1]
+					return
+				}
+			}
+		}
+		t.Skipf("this host has no %s mount to declare as the path", what)
+	}
+}
+
 func appendLine(path, line string) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
@@ -1446,7 +1470,33 @@ func init() {
 			setup:    requireTmpfsAt("/dev/shm"),
 			onlyGOOS: "linux",
 			want:     runner.VerdictError,
-			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed`,
+			marker:   `^` + prefix + `_ERROR: /dev/shm is on tmpfs, which is RAM-backed .*O_DIRECT`,
+			absent:   absent,
+		})
+		// The other two RAM- or container-backed targets an operator meets: a
+		// path inside an overlay mount (a container's own root), and ext4 on a
+		// zram device. statfs cannot be faked from outside the process, so each
+		// row runs only where the host has such a mount, and skips saying so.
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is on overlay",
+			env: map[string]string{prefix + "_PATH": "{target}", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup:    requireMount("overlay", func(_, fstype string) bool { return fstype == "overlay" }),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: .* is on overlay, .*O_DIRECT`,
+			absent:   absent,
+		})
+		addExec(kind, execCase{
+			id: caseUnusableRequest, name: "declared path is ext4 on zram",
+			env: map[string]string{prefix + "_PATH": "{target}", prefix + "_SIZE_MB": "1",
+				"BURNIN_DURATION_SECONDS": "5"},
+			setup: requireMount("ext4 on zram", func(source, fstype string) bool {
+				return fstype == "ext4" && strings.HasPrefix(source, "/dev/zram")
+			}),
+			onlyGOOS: "linux",
+			want:     runner.VerdictError,
+			marker:   `^` + prefix + `_ERROR: .* is on ext4 over zram[0-9]+, a RAM-backed block device.*O_DIRECT`,
 			absent:   absent,
 		})
 	}
