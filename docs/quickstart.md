@@ -281,7 +281,7 @@ parts, GB10 among them, cannot report).
 
 Honest status first: five `-rocm` images (`compute-smoke`, `clockprobe`,
 `memory-bw`, `gpu-burn`, `thermal-soak`) are published at v0.1.0 and were
-qualified on **one gfx1151 machine only**; in this tree (unreleased) the
+qualified on **one gfx1151 machine only**; from v0.11.0 the
 operator pins them as the default for a test that requests `amd.com/gpu`. The
 other `-rocm` runners in `runners/` have no pin and most are **not verified on
 hardware** (see each runner's README). What works today:
