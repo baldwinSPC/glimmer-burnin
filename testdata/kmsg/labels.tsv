@@ -1,0 +1,7 @@
+# fixture	key	value
+# Evidence labels that follow from the corpus, asserted by runners/host-health/kmw_test.go
+# (Go) and runners/common/kmsg/kmsg_watch_test.cc (C++), so both languages print the same
+# sxid_codes: every parsed SXid by NVSwitch, then code and port (pkg/kernsig SXidLine).
+nvidia.log	sxid_codes	0000:05:00.0=20034:link12x1,28002:link5x1
+healthy.log	sxid_codes	0000:05:00.0=20034x1
+host.log	sxid_codes	

@@ -17,15 +17,19 @@ import (
 // back clean" by construction: every case injects a fault or cuts the run
 // short, and none may Pass.
 //
-// The NVLink error counters are read through nvmlDeviceGetNvLinkState and
-// nvmlDeviceGetNvLinkErrorCounter, which the shared stand-in driver does not
-// export. Each case builds its own libnvidia-ml.so.1 from that stand-in plus
-// nvlinkStandInSource, so the faults below reach the runner through the real
-// dlopen and dlsym path:
+// The NVLink health is read through nvmlDeviceGetNvLinkState,
+// nvmlDeviceGetNvLinkErrorCounter and nvmlDeviceGetFieldValues, which the
+// shared stand-in driver does not export. Each case builds its own
+// libnvidia-ml.so.1 from that stand-in plus nvlinkStandInSource, so the faults
+// below reach the runner through the real dlopen and dlsym path:
 //
 //	FAKE_NVLINK             active (default) | absent | unknown: the link-state answer
 //	FAKE_NVML_BAD_BUS       limit FAKE_NVLINK=unknown to this one device
 //	FAKE_NVLINK_ERROR_STEP  added to every link counter of a device on each read
+//	FAKE_NVLINK_GEN         4 (default: the DL_* counters, as Hopper) | 5 (the
+//	                        NVML_FI_DEV_NVLINK_COUNT_* fields, as Blackwell)
+//	FAKE_NVLINK_DOWN        1: link 3 of every device is inactive from the
+//	                        second read of the link states on
 
 const nvlinkStandInSource = `
 namespace {
@@ -34,6 +38,21 @@ bool nvlinkTargeted(void *d) {
   const char *bad = env("FAKE_NVML_BAD_BUS", "");
   return *bad == '\0' || strcasecmp(bad, gpu(d)->bus) == 0;
 }
+
+long stateReads[kMaxDevices];
+bool gen5() { return is("FAKE_NVLINK_GEN", "4", "5"); }
+bool linkUp(void *d, unsigned link) {
+  return !(link == 3 && is("FAKE_NVLINK_DOWN", "0", "1") && stateReads[gpu(d) - gpus] >= 2);
+}
+unsigned long long step() { return std::strtoull(env("FAKE_NVLINK_ERROR_STEP", "0"), nullptr, 10); }
+// nvmlFieldValue_t, laid out as nvml.h does.
+struct FieldValue {
+  unsigned fieldId, scopeId;
+  long long timestamp, latencyUsec;
+  int valueType;
+  Return nvmlReturn;
+  unsigned long long value;
+};
 } // namespace
 
 extern "C" {
@@ -42,14 +61,37 @@ Return nvmlDeviceGetNvLinkState(void *d, unsigned link, unsigned *on) {
   if (link >= 4) return kErrInvalid;
   if (is("FAKE_NVLINK", "active", "absent")) return kErrNotSupported;
   if (is("FAKE_NVLINK", "active", "unknown") && nvlinkTargeted(d)) return kErrUnknown;
-  *on = 1;
+  if (link == 0) stateReads[gpu(d) - gpus]++;
+  *on = linkUp(d, link) ? 1 : 0;
   return kSuccess;
 }
 Return nvmlDeviceGetNvLinkErrorCounter(void *d, unsigned link, int, unsigned long long *v) {
+  if (gen5()) return kErrNotSupported; // "unsupported for Blackwell+"
   const long i = gpu(d) - gpus;
   if (link == 0) nvlinkReads[i]++;
-  *v = static_cast<unsigned long long>(nvlinkReads[i] - 1) *
-       std::strtoull(env("FAKE_NVLINK_ERROR_STEP", "0"), nullptr, 10);
+  *v = static_cast<unsigned long long>(nvlinkReads[i] - 1) * step();
+  return kSuccess;
+}
+// Speed (164), state (165) and version (166) on every generation; the NVLink 5
+// counter fields (206-222) only with FAKE_NVLINK_GEN=5.
+Return nvmlDeviceGetFieldValues(void *d, int n, FieldValue *v) {
+  const long reads = stateReads[gpu(d) - gpus];
+  for (int k = 0; k < n; ++k) {
+    v[k].nvmlReturn = kSuccess;
+    v[k].valueType = 3; // NVML_VALUE_TYPE_UNSIGNED_LONG_LONG
+    const bool up = linkUp(d, v[k].scopeId);
+    switch (v[k].fieldId) {
+      case 164: v[k].value = up ? 26562 : 0; break;
+      case 165: v[k].value = up ? 1 : 0; break;
+      case 166: v[k].value = gen5() ? 7 : 6; break;
+      default:
+        if (!gen5() || v[k].fieldId < 206 || v[k].fieldId > 222) {
+          v[k].nvmlReturn = kErrNotSupported;
+        } else {
+          v[k].value = static_cast<unsigned long long>(reads - 1) * step();
+        }
+    }
+  }
   return kSuccess;
 }
 }
@@ -76,7 +118,8 @@ func fatalXidAfterCopy() func(*caseDirs, *os.Process) {
 
 func init() {
 	measurands := []string{"p2p_link_min_bandwidth_gbs", "p2p_link_bandwidth_spread_pct",
-		"p2p_link_window_spread_pct", "p2p_miscompares", "p2p_link_errors", "p2p_cycles", "elapsed_s"}
+		"p2p_link_window_spread_pct", "p2p_miscompares", "p2p_link_errors", "p2p_cycles", "elapsed_s",
+		"nvlink_links_down", "nvlink_active_links_min"}
 	nvlinkLib := map[string]string{"LD_LIBRARY_PATH": "{dir}/lib", "DYLD_LIBRARY_PATH": "{dir}/lib"}
 	with := func(extra map[string]string) map[string]string {
 		out := map[string]string{}
@@ -90,6 +133,7 @@ func init() {
 	}
 	two := busA + "," + busB
 	linkErrors := []string{"p2p_link_errors"}
+	nvlinkKeys := []string{"p2p_link_errors", "nvlink_links_down", "nvlink_active_links_min", "nvlink_link_speed_min_mbs"}
 	registerHostRunner(hostRunner{
 		dir: "p2p-link-soak", kind: "p2p-link-soak", sources: []string{"p2p_link_soak.cu"},
 		env: map[string]string{"FAKE_NVML_BUSES": two, "BURNIN_RESOURCE_LIMITS": "nvidia.com/gpu=2",
@@ -169,11 +213,31 @@ func init() {
 				positive: linkErrors,
 			},
 			{
+				// Blackwell answers NOT_SUPPORTED for every DL_* counter; its
+				// counts are the NVLink 5 fields, read per link (#679).
+				id: caseFaultMidWindow, name: "NVLink 5 field counters rise during the window",
+				env:      with(map[string]string{"FAKE_NVLINK_GEN": "5", "FAKE_NVLINK_ERROR_STEP": "2"}),
+				setup:    withNVLinkDriver,
+				during:   fatalXidAfterCopy(),
+				want:     []runner.Verdict{runner.VerdictFail},
+				positive: []string{"p2p_link_errors", "p2p_link_uncorrected_errors", "nvlink_symbol_errors"},
+			},
+			{
+				// A link lost under load is a profile gate's to judge; it reaches
+				// the output as a count, and its counts are not differenced.
+				id: caseFaultMidWindow, name: "an NVLink goes down during the window",
+				env:      with(map[string]string{"FAKE_NVLINK_DOWN": "1"}),
+				setup:    withNVLinkDriver,
+				during:   fatalXidAfterCopy(),
+				want:     []runner.Verdict{runner.VerdictFail},
+				positive: []string{"nvlink_links_down"}, absent: linkErrors,
+			},
+			{
 				id: caseCounterUnreadable, name: "the NVLink state answers with an error",
 				env:    with(map[string]string{"FAKE_NVLINK": "unknown"}),
 				setup:  withNVLinkDriver,
 				during: fatalXidAfterCopy(),
-				want:   []runner.Verdict{runner.VerdictFail}, absent: linkErrors,
+				want:   []runner.Verdict{runner.VerdictFail}, absent: nvlinkKeys,
 			},
 			{
 				// A Sum over the device that answered would be the board's

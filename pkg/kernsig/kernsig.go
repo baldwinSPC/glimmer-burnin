@@ -63,6 +63,27 @@ const NoDevice = "unattributed"
 // Older drivers print "NVRM: Xid: 79" with no PCI clause.
 const XidLine = `NVRM:\s*Xid\s*(?:\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\))?\s*:\s*(\d+)`
 
+// SXidLine pulls the NVSwitch's PCI address, the SXid code, its severity word
+// and the switch port (when printed) out of an NVSwitch error line, matched
+// case-insensitively. The format is the one the Fabric Manager user guide
+// documents ("Runtime NVSwitch and GPU Errors", NVSwitch SXid Errors:
+// https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html):
+//
+//	nvidia-nvswitchX: SXid (PCI:<switch_pci_bdf>): <SXid_Value>, <Fatal or Non-Fatal>, <Link No> <Error Description>
+//	nvidia-nvswitch3: SXid (PCI:0000:c1:00.0): 28006, Non-fatal, Link 46 MC TS crumbstore MCTO (First)
+//
+// The guide's follow-on lines for one event ("28006, Severity 0 Engine
+// instance 46 ...", "28006, Data {...}") carry no severity word and do not
+// match, so one event counts once here. CLASSIFICATION stays with the Hosts
+// rows (sxid_fatal, sxid); this only names the code, switch and link for the
+// evidence. The guide: a non-fatal SXid is "for informational purposes only";
+// a fatal one on an access link is "propagated to the GPU" (which "might
+// report Xid 74 and Xid 45"), and on a trunk link aborts every CUDA job. It
+// also says SXids are "no longer applicable to DGX B200/B300 and NVIDIA HGX
+// B200/B300 systems", where switch errors come through NVSDM instead, so on
+// those this matches nothing by design.
+const SXidLine = `\bSXid\s*\(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}(?:\.[0-7])?)\)\s*:\s*(\d+),\s*(fatal|non-fatal)\b(?:,\s*Link\s+(\d+))?`
+
 // XidAny is the loose Xid test, matched case-insensitively: a line that says
 // "NVRM: Xid" but whose shape defeats XidLine (a driver generation that moved
 // the code) is still an Xid. It is classed XidUnparsed, never dropped: a scan
@@ -192,7 +213,7 @@ const (
 	srcAER         = "drivers/pci/pcie/aer.c: \"%s%s error message received from %04x:%02x:%02x.%d\", \"PCIe Bus Error: severity=%s, type=%s, (%s)\""
 	srcMCE         = "arch/x86/kernel/cpu/mce/core.c: \"Machine check events logged\", \"Machine Check Exception: ...\", mce_panic(\"Fatal machine check\")"
 	srcEDAC        = "drivers/edac/edac_mc.c edac_mc_handle_error(): \"%d CE ...\" / \"%d UE ...\""
-	srcSXid        = "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\""
+	srcSXid        = "NVSwitch driver: \"SXid (PCI:%s): %d, Fatal|Non-fatal, ...\"; format per the Fabric Manager user guide, NVSwitch SXid Errors (https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html)"
 )
 
 // Hosts is ORDERED, first match wins: a narrower or more severe row precedes

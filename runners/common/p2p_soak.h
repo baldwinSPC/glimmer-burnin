@@ -619,6 +619,11 @@ struct KernelWatch {
       const std::string label = tally.FatalLabel();
       if (!label.empty()) std::fprintf(out, "kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(label).c_str());
     }
+    // Every NVSwitch error (SXid) the window logged, by switch, code and port:
+    // evidence for the link soak, never a verdict here — an SXid names a
+    // switch, not a device under test (pkg/kernsig SXidLine).
+    const std::string sx = tally.SXidLabel();
+    if (clean && !sx.empty()) std::fprintf(out, "sxid_codes=%s\n", burnin::devices::sanitizeValue(sx).c_str());
     return onTest;
   }
 };

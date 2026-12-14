@@ -5,7 +5,8 @@
 #
 # The engine (p2p_soak.h) is shared with runners/p2p-link-soak-rocm, and
 # device_fold.h, nvml_dynamic.h and kmsg/ with the soak family: one copy each, in
-# runners/common, taken with COPY --from=common (#693).
+# runners/common, taken with COPY --from=common (#693). nvlink_health.h, the
+# per-link NVLink reader, lives there too so any NVIDIA runner can take it.
 #
 # Licensing summary for this image:
 #   - our source        Apache-2.0   (p2p_link_soak.cu and every header here)
@@ -13,7 +14,7 @@
 #                       engines and the verify is our own kernel: no cuBLAS,
 #                       no NCCL, no NVIDIA redistributable of any kind.
 #
-# NVML (for the NVLink error counters) is resolved at RUNTIME with dlopen, never
+# NVML (for the NVLink state, speed and error counters) is resolved at RUNTIME with dlopen, never
 # linked; see nvml_dynamic.h for why.
 
 ARG CUDA_IMAGE=nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04@sha256:7d2f6a8c2071d911524f95061a0db363e24d27aa51ec831fcccf9e76eb72bc92
@@ -39,8 +40,8 @@ ARG CUDA_ARCH_FLAGS="-gencode arch=compute_80,code=sm_80 \
 -gencode arch=compute_121,code=sm_121 \
 -gencode arch=compute_121,code=compute_121"
 
-COPY p2p_link_soak.cu nvlink_counters.h /src/
-COPY --from=common p2p_soak.h nvml_dynamic.h device_fold.h /src/
+COPY p2p_link_soak.cu /src/
+COPY --from=common p2p_soak.h nvml_dynamic.h nvlink_health.h device_fold.h /src/
 COPY --from=common kmsg/kmsg_watch.h kmsg/kernsig_table.h /src/kmsg/
 
 # -cudart static is nvcc's default on Linux but stated explicitly so the intent
@@ -69,8 +70,8 @@ RUN ldd /out/p2p_link_soak | tee /out/ldd.txt \
 FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 # "compute" mounts libcuda.so.1 so the binary can see the GPUs at all;
-# "utility" mounts libnvidia-ml.so.1, without which the NVLink error counters
-# are omitted (and a gate on them fails closed).
+# "utility" mounts libnvidia-ml.so.1, without which the NVLink figures are
+# omitted (and a gate on them fails closed).
 ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 

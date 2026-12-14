@@ -13,7 +13,7 @@ import (
 // (ECMAScript) reads the same way. The generated header is compiled in a
 // container build nobody runs on a laptop, so the subset is enforced here.
 func TestPatternsAreInTheSharedSubset(t *testing.T) {
-	pats := []string{XidLine, XidAny, AMDGPUDevice, PCIAddress, MachineCheckCPU}
+	pats := []string{XidLine, XidAny, SXidLine, AMDGPUDevice, PCIAddress, MachineCheckCPU}
 	for _, r := range AMDGPUs {
 		pats = append(pats, r.Pattern)
 	}
@@ -285,6 +285,44 @@ func TestMachineCheckCPU(t *testing.T) {
 	} {
 		if re.MatchString(line) {
 			t.Errorf("%q: attributed to a CPU; it names none", line)
+		}
+	}
+}
+
+// TestSXidLine pins what SXidLine takes out of the Fabric Manager user guide's
+// own example lines, and what it leaves alone.
+func TestSXidLine(t *testing.T) {
+	re := regexp.MustCompile("(?i)" + SXidLine)
+	for _, c := range []struct {
+		line                 string
+		bdf, code, sev, link string
+	}{
+		// The guide's example, verbatim.
+		{"nvidia-nvswitch3: SXid (PCI:0000:c1:00.0): 28006, Non-fatal, Link 46 MC TS crumbstore MCTO (First)",
+			"0000:c1:00.0", "28006", "Non-fatal", "46"},
+		{"nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 28002, Fatal, Link 5 TLC Rx Fatal Error",
+			"0000:05:00.0", "28002", "Fatal", "5"},
+		{"nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 20034, Non-fatal, informational",
+			"0000:05:00.0", "20034", "Non-fatal", ""},
+	} {
+		m := re.FindStringSubmatch(c.line)
+		if m == nil {
+			t.Errorf("%q: no match", c.line)
+			continue
+		}
+		if m[1] != c.bdf || m[2] != c.code || m[3] != c.sev || m[4] != c.link {
+			t.Errorf("%q: got bdf=%q code=%q sev=%q link=%q", c.line, m[1], m[2], m[3], m[4])
+		}
+	}
+	// The guide's follow-on lines for the same event carry no severity word:
+	// one event is named once.
+	for _, line := range []string{
+		"nvidia-nvswitch3: SXid (PCI:0000:c1:00.0): 28006, Severity 0 Engine instance 46 Sub-engine instance 00",
+		"nvidia-nvswitch3: SXid (PCI:0000:c1:00.0): 28006, Data {0x00140004, 0x00100000, 0x00000000}",
+		"NVRM: Xid (PCI:0000:34:00): 45, Ch 00000010",
+	} {
+		if re.MatchString(line) {
+			t.Errorf("%q matched; only the severity line of an SXid event names it", line)
 		}
 	}
 }

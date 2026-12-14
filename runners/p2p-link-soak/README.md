@@ -62,14 +62,29 @@ mesh.
 | `p2p_link_bandwidth_spread_pct` | `p2pLinkBandwidthSpreadPct` | (best − worst) / best of the link floors |
 | `p2p_link_window_spread_pct` | `p2pLinkWindowSpreadPct` | the most any one link wandered over the soak; n/a with one window |
 | `p2p_miscompares` | `p2pMiscompares` | corrupted words, all links |
-| `p2p_link_errors` | `p2pLinkErrors` | NVLink replay + recovery + CRC flit + CRC data + ECC data, over every active link, delta over the soak, summed over devices; n/a with no NVLink |
-| `p2p_link_uncorrected_errors` | `p2pLinkUncorrectedErrors` | always n/a here: NVML has no such counter (an uncorrectable NVLink fault is Xid 74, in `xidFatalEvents`) |
+| `p2p_link_errors` | `p2pLinkErrors` | link error events over every link active at the start, each link differenced on its own, summed over devices. NVLink 4 and earlier: replay + recovery + CRC flit + CRC data + ECC data (`nvmlDeviceGetNvLinkErrorCounter`). NVLink 5: malformed packet, buffer overrun, receive, remote-receive and general-receive errors, local link integrity, transmit discards and link recoveries (`NVML_FI_DEV_NVLINK_COUNT_*` 206-212, 215). n/a with no NVLink; omitted when a link that went down cannot be differenced |
+| `p2p_link_uncorrected_errors` | `p2pLinkUncorrectedErrors` | NVLink 5: link recoveries that FAILED and took the link down (field 214). n/a on NVLink 4 and earlier, where NVML has no such counter (an uncorrectable NVLink fault is Xid 74, in `xidFatalEvents`) |
+| `nvlink_links_down` | `nvlinkLinksDown` | links active at the start that are not at the end (a link NVML reports asleep is not down; one reported active-but-traffic-disabled is), summed over devices; n/a with no NVLink |
+| `nvlink_links_slowed` | `nvlinkLinksSlowed` | active links whose NVML speed is lower at the end than at the start (retrained slower) |
+| `nvlink_active_links_min` | `nvlinkActiveLinksMin` | the fewest active NVLinks on any device, at either end of the window; gate it against the part's link count (18 on H100/H200, B200, B300, GB200, GB300) |
+| `nvlink_link_speed_min_mbs` | `nvlinkLinkSpeedMinMBs` | the lowest per-link speed NVML reports (`NVML_FI_DEV_NVLINK_GET_SPEED`, MBps) over active links; calibrate before gating |
+| `nvlink_symbol_errors`, `nvlink_effective_errors` | `nvlinkSymbolErrors`, `nvlinkEffectiveErrors` | NVLink 5 FEC-corrected symbol errors and effective errors over the window, reported apart from `p2p_link_errors` because a healthy link raises them at its raw error rate; n/a before NVLink 5 |
 | `p2p_link_count`, `p2p_windows`, `p2p_window_s`, `p2p_cycles`, `p2p_buffer_bytes`, `elapsed_s` | | the shape of the run |
 | `xid_*`, `kernel_fatal_devices` | `xidEvents`, `xidFatalEvents`, … | the soak family's kernel-log watch (`kmsg/`) |
 | `device_count`, `worst_device_index`, … | | `device_fold.h`; the worst device is an end of the slowest link |
 
 Artifacts: `telemetry.jsonl` (one line per link and window, `bwGBs`; read it
-with `burnin compare --drift --telemetry`) and `per-device.json`.
+with `burnin compare --drift --telemetry`), `per-device.json` (with each
+device's active, down and slowed NVLink counts), and `nvlink-links.jsonl`: one
+line per device and NVLink with its state at both ends, its speed at both ends,
+its NVLink version, every counter's change over the window, and the NVLink 5
+symbol and effective BER words split into the exponent and mantissa fields
+NVML defines. NVML does not publish how those two fields form a rate, so no
+rate is computed.
+
+The per-link reader is `runners/common/nvlink_health.h`, shared so that other
+NVIDIA runners can take it; its NVML field ids and their meanings are cited
+there.
 
 ## Configuration
 
@@ -82,14 +97,17 @@ with `burnin compare --drift --telemetry`) and `per-device.json`.
 
 The GPUs (`nvidia.com/gpu: <all of them>`), with NVML injected
 (`NVIDIA_DRIVER_CAPABILITIES=compute,utility`, set by the image) for the NVLink
-counters. `/dev/kmsg` through `spec.runner.hostPaths` for the kernel-log watch;
+state, speed and counters. `/dev/kmsg` through `spec.runner.hostPaths` for the kernel-log watch;
 without it `xid_source=none` and the fatal-event check cannot run.
 
 ## Not covered yet
 
 - Hardware validation on B300, GB300 and other NVLink parts (needs-hardware).
-- NVLink counters on parts that moved them out of
-  `nvmlDeviceGetNvLinkErrorCounter` report n/a.
+- A per-link BER figure: NVML publishes the BER words' bit fields but not how
+  they form a rate, so the raw words are in the artifact and the symbol-error
+  count is the calibration input.
+- NVLink switch trays (GB300 NVL72) and NVSwitch counters: not readable through
+  the GPU's NVML.
 - Links within a multi-node NVLink domain (GB200/GB300 NVL72 across trays):
   this is a Node-scope kind and soaks the links between the GPUs of one node.
 

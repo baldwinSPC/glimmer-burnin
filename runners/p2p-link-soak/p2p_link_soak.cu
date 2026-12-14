@@ -9,7 +9,8 @@
 // p2p_soak.h, shared byte-for-byte with runners/p2p-link-soak-rocm; this file
 // is only the CUDA backend: peer access, the copies (cudaMemcpyPeerAsync, so
 // the copy engines drive the link), the on-device pattern fill and verify, and
-// the NVLink error counters read through NVML.
+// every NVLink's state, speed and error counters read through NVML at both ends
+// of the window (nvlink_health.h).
 //
 // No cuBLAS and no NVIDIA library is linked: libcudart is static, and NVML is
 // resolved with dlopen from the driver the container toolkit injects (see
@@ -24,7 +25,7 @@
 #include <vector>
 
 #include "device_fold.h"
-#include "nvlink_counters.h"
+#include "nvlink_health.h"
 #include "nvml_dynamic.h"
 #include "p2p_soak.h"
 
@@ -68,10 +69,13 @@ class CudaBackend : public p2psoak::Backend {
     cudaStream_t stream = nullptr;
     cudaEvent_t start = nullptr, stop = nullptr;
     nvmlrt::Device nvml = nullptr;
+    // The NVLink snapshots at the two ends of the window: run() reads each
+    // device's errors exactly twice, before the first copy and after the last.
+    bool haveFirst = false, haveLast = false;
+    nvlinkhealth::Snapshot first, last;
   };
 
-  CudaBackend(int n, nvlinkctr::StateFn state, nvlinkctr::CounterFn counter)
-      : devs_(n), state_(state), counter_(counter) {}
+  CudaBackend(int n, const nvlinkhealth::Api &api) : devs_(n), api_(api) {}
 
   ~CudaBackend() override {
     for (size_t d = 0; d < devs_.size(); ++d) {
@@ -171,13 +175,43 @@ class CudaBackend : public p2psoak::Backend {
     return true;
   }
 
+  // errors reads every NVLink of the device. The first read is the baseline
+  // (zero, in whatever state the part's counters are in); the second is the
+  // per-link change over the window, folded, so p2p_soak.h's own difference of
+  // the two is exactly that change. Folding per link rather than differencing
+  // two node sums is what keeps a link that went down mid-window from silently
+  // taking its counts out of the after-sum.
   p2psoak::ErrorSnapshot errors(int dev) override {
-    p2psoak::ErrorSnapshot s;
-    s.linkErrors = nvlinkctr::Read(devs_[dev].nvml, state_, counter_);
-    // NVML exposes no UNCORRECTED NVLink counter: an uncorrectable link fault
-    // surfaces as an Xid (74), which the kernel-log watch judges. Declared.
-    s.uncorrected.state = p2psoak::CounterState::Absent;
-    return s;
+    auto &x = devs_[dev];
+    nvlinkhealth::Snapshot s = nvlinkhealth::Take(x.nvml, api_);
+    p2psoak::ErrorSnapshot out;
+    if (!x.haveFirst) {
+      x.first = s;
+      x.haveFirst = true;
+      const nvlinkhealth::Totals t = nvlinkhealth::Cumulative(s);
+      out.linkErrors = counter(t.errors, true);
+      out.uncorrected = counter(t.uncorrected, true);
+      return out;
+    }
+    x.last = s;
+    x.haveLast = true;
+    const nvlinkhealth::Window w = nvlinkhealth::Compare(x.first, x.last);
+    out.linkErrors = counter(w.errors, false);
+    // On a Legacy (NVLink 4 and earlier) part NVML has no uncorrected NVLink
+    // counter: Absent, and an uncorrectable fault surfaces as Xid 74, which the
+    // kernel-log watch judges. On NVLink 5 it is the failed-recovery count.
+    out.uncorrected = counter(w.uncorrected, false);
+    return out;
+  }
+
+  // windows is every device's per-link change over the soak; Unknown for a
+  // device whose second read never happened.
+  std::vector<nvlinkhealth::Window> windows() const {
+    std::vector<nvlinkhealth::Window> ws(devs_.size());
+    for (size_t d = 0; d < devs_.size(); ++d) {
+      if (devs_[d].haveFirst && devs_[d].haveLast) ws[d] = nvlinkhealth::Compare(devs_[d].first, devs_[d].last);
+    }
+    return ws;
   }
 
  private:
@@ -186,9 +220,20 @@ class CudaBackend : public p2psoak::Backend {
     return false;
   }
 
+  // counter maps a reading onto p2p_soak.h's three answers; a baseline is
+  // zero, so the engine's difference of the two reads is the second.
+  static p2psoak::Counter counter(const nvlinkhealth::Reading &r, bool baseline) {
+    p2psoak::Counter c;
+    if (r.got == nvlinkhealth::Got::Absent) c.state = p2psoak::CounterState::Absent;
+    if (r.got == nvlinkhealth::Got::Value) {
+      c.state = p2psoak::CounterState::Value;
+      c.value = baseline ? 0 : r.v;
+    }
+    return c;
+  }
+
   std::vector<Dev> devs_;
-  nvlinkctr::StateFn state_;
-  nvlinkctr::CounterFn counter_;
+  nvlinkhealth::Api api_;
   size_t bytes_ = 0;
 };
 
@@ -235,25 +280,25 @@ int main() {
   }
   if (static_cast<int>(busIds.size()) != n) busIds.clear();  // unknown: every fatal line counts
 
-  // ── NVML, for the NVLink counters only ───────────────────────────────────
-  // Optional: without it the counters are omitted (and a gate on them fails
-  // closed); the soak itself does not need NVML.
+  // ── NVML, for the NVLink health only ─────────────────────────────────────
+  // Optional: without it the NVLink figures are omitted (and a gate on them
+  // fails closed); the soak itself does not need NVML.
   nvmlrt::Library nvml;
   std::string nvmlErr;
   const bool nvmlOpen = nvml.open(&nvmlErr);
-  nvlinkctr::StateFn state = nullptr;
-  nvlinkctr::CounterFn counter = nullptr;
+  nvlinkhealth::Api api;
   if (nvmlOpen) {
     void *p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkState");
-    __builtin_memcpy(&state, &p, sizeof(state));
+    __builtin_memcpy(&api.state, &p, sizeof(api.state));
     p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkErrorCounter");
-    __builtin_memcpy(&counter, &p, sizeof(counter));
+    __builtin_memcpy(&api.counter, &p, sizeof(api.counter));
+    api.fields = nvml.deviceGetFieldValues;
   } else {
-    std::fprintf(stderr, "# NVML unavailable, NVLink error counters will be omitted: %s\n", nvmlErr.c_str());
+    std::fprintf(stderr, "# NVML unavailable, NVLink health will be omitted: %s\n", nvmlErr.c_str());
   }
   nvmlrt::Session session(nvml);
 
-  CudaBackend backend(n, state, counter);
+  CudaBackend backend(n, api);
   if (nvmlOpen && session.ok() && nvml.deviceGetHandleByPciBusId != nullptr) {
     for (int d = 0; d < n; ++d) {
       nvmlrt::Device h = nullptr;
@@ -276,10 +321,25 @@ int main() {
   if (r.outcome == p2psoak::Result::Skip) return p2psoak::finish(stdout, r.outcome, r.reason);
 
   p2psoak::printMetrics(stdout, r, &reps, visible, cfg);
+  std::vector<nvlinkhealth::Window> links;
+  if (r.measured) {
+    links = backend.windows();
+    nvlinkhealth::PrintNode(stdout, nvlinkhealth::Fold(links));
+    for (int d = 0; d < n && d < static_cast<int>(links.size()); ++d) {
+      if (links[d].got != nvlinkhealth::Got::Value) continue;
+      const int active = links[d].activeBefore < links[d].activeAfter ? links[d].activeBefore : links[d].activeAfter;
+      reps[d].values["nvlink_active_links"] = active;
+      reps[d].values["nvlink_links_down"] = links[d].down;
+      reps[d].values["nvlink_links_slowed"] = links[d].slowed;
+    }
+  }
   const long fatal = kmsg.emit(stdout, busIds);
   if (r.measured) {
     std::fputs(p2psoak::renderTelemetry(r).c_str(), stdout);
     std::fputs(devices::renderPerDeviceArtifact(reps).c_str(), stdout);
+    std::vector<std::string> ids;
+    for (const auto &rep : reps) ids.push_back(rep.busId);
+    std::fputs(nvlinkhealth::RenderLinks(links, ids).c_str(), stdout);
   }
   if (r.outcome != p2psoak::Result::Pass) return p2psoak::finish(stdout, r.outcome, r.reason);
   if (fatal > 0)

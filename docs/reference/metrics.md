@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 875 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -4739,6 +4739,66 @@ the nvbandwidth git tag memory-bw's image was built from, the provenance of ever
 
 Emitted by: [memory-bw](runners.md#memory-bw)
 
+### `nvlinkActiveLinksMin`
+
+the fewest active NVLinks on any device of the node, at either end of the soak window (nvmlDeviceGetNvLinkState). Gate it against the part's published link count (pkg/hwcatalog LinkCount: 18 per GPU on Hopper and Blackwell); a link that never trained is the commonest NVLink fault and shows only here
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkEffectiveErrors`
+
+NVLink 5 effective errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS, "Sum of the number of errors in each Nvlink packet"). Kept apart from p2pLinkErrors until a fleet has measured its healthy rate; n/a before NVLink 5
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinkSpeedMinMBs`
+
+the lowest per-link NVLink speed NVML reports over every active link of every device, at either end of the soak window, in MB/s (NVML_FI_DEV_NVLINK_GET_SPEED, "NVLink Speed in MBps"). What NVML reports for a healthy link of each generation is not published, so calibrate it before gating; n/a where the driver has no speed field
+
+**Unit** `MBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinksDown`
+
+NVLinks that were active at the start of the soak window and are not at the end, summed over devices. A link NVML reports asleep (a power state) is not down; one reported active with traffic disabled is. Any nonzero is a link lost under load
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkLinksSlowed`
+
+active NVLinks whose NVML-reported speed (NVML_FI_DEV_NVLINK_GET_SPEED) is lower at the end of the soak window than at the start — retrained to a slower rate under load — summed over devices
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
+### `nvlinkSymbolErrors`
+
+NVLink 5 receive symbol errors over the soak window, summed over links and devices (NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS). These are corrected by FEC and a healthy link raises them at its raw error rate, so they are NOT in p2pLinkErrors; gate a calibrated ceiling, never Equal 0. n/a before NVLink 5
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+
 ### `nvmeAvailableSparePct`
 
 the lowest SMART available-spare percentage across controllers. A floor: the drive raises a critical warning when it falls below its own threshold
@@ -5010,7 +5070,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkErrors`
 
-link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
+link-level error events counted over the soak window, each link differenced on its own and summed over devices: on NVLink 4 and earlier the replay, recovery, CRC and ECC counters through NVML, on NVLink 5 the NVML_FI_DEV_NVLINK_COUNT_* packet-error, integrity, discard and link-recovery fields, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI); omitted when a link went down and its counts could not be differenced
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -5028,7 +5088,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkUncorrectedErrors`
 
-uncorrectable link error events over the soak window, summed over devices (XGMI ue + de through the amdgpu RAS sysfs). n/a on NVIDIA, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents
+uncorrectable link error events over the soak window, summed over devices: XGMI ue + de through the amdgpu RAS sysfs, or on NVLink 5 the link recoveries that failed and took the link down (NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS). n/a on NVLink 4 and earlier, where NVML exposes no such counter and an uncorrectable NVLink fault surfaces as Xid 74 in xidFatalEvents
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -6559,6 +6619,14 @@ the LOWEST instantaneous SM clock, as a percentage of rated boost, seen inside A
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `sxidCodes`
+
+every NVSwitch error (SXid) logged in the window, by switch PCI address then code and port, e.g. "0000:05:00.0=20034:link12x1,28002:link5x1" (pkg/kernsig SXidLine). A label; absent when none were seen. HGX H100/H200-class NVSwitch systems only: the Fabric Manager user guide says SXids no longer apply to HGX B200/B300
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `syncBarrierClockOffsetMaxMs`
 
