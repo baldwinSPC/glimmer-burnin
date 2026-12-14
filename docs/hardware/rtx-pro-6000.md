@@ -17,8 +17,8 @@ the first run instead of an Error.
 | PCI IDs | `10de:2bb1` Workstation, `10de:2bb4` Max-Q Workstation, `10de:2bb5` Server | `pkg/hwcatalog`, [hardware-catalog.md](../hardware-catalog.md) |
 | Compute capability | 12.0 (`sm_120`) | `pkg/hwcatalog` |
 | Host architecture | amd64 | the published images' amd64 legs target `sm_120a` |
-| NVLink | unknown in the catalog (no primary source states it) | `pkg/hwcatalog` notes |
-| Default power limit, max clocks | unknown in the catalog | `pkg/hwcatalog` notes; this node is where they become `measured` |
+| NVLink | Server Edition: not supported (product brief SP-12355, table 2-1); Workstation editions: unknown in the catalog | `pkg/hwcatalog` |
+| Default power limit, max clocks | Server Edition (`10de:2bb5`): 600 W default (measured, and the brief's default with the 16-pin cable strapped for 600 W; 450 W when strapped for 450 W), 2430 MHz SM and 12481 MHz memory max (brief, and what the driver read on four cards). Workstation editions: unknown | `pkg/hwcatalog`; clockprobe fails a card below 95% of these (`CLOCKPROBE_MIN_SPEC_PCT`) |
 
 ## R0. Prerequisites
 
@@ -130,8 +130,10 @@ There is no predicted RTX PRO 6000 sample on main. Either:
   `burnin predict --kind gemm-sweep --device 10de:2bb1 --gpus N` for the one gemm-sweep
   floor it predicts today (FP4, Workstation and Max-Q editions only; the
   Server edition's TFLOPS are unknown in the catalog). `--gpus N` is the
-  node's GPU count: the catalog states none for these parts, and the predicted
-  test must request the GPUs it measures.
+  node's GPU count, and the predicted test must request the GPUs it measures.
+  The catalog states a count only for the Server Edition (4, measured on one
+  node); pass `--gpus` whenever the node differs, and always for the
+  Workstation editions.
 
 Then run it five times on this node and calibrate in one command:
 

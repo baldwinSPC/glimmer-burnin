@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 870 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -109,7 +109,7 @@ sustained GEMM throughput at the precision this execution ran, in TFLOP/s. Compa
 
 **Unit** `Tflops` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `algBandwidthGBs`
 
@@ -901,7 +901,7 @@ the nvcc arch target this runner IMAGE was compiled for ("sm_121a"), printed by 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `builtGfxTargets`
 
@@ -1101,7 +1101,7 @@ the CUDA compute capability the device reports, as major.minor ("12.1"). It is a
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `computePartition`
 
@@ -1117,7 +1117,7 @@ semicolon-separated notes about configuration the runner adjusted or could not h
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [memory-bw-rocm](runners.md#memory-bw-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [memory-bw-rocm](runners.md#memory-bw-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `coolantDeltaTMaxC`
 
@@ -1497,7 +1497,7 @@ the iteration mode the runner resolved: "sequential" (one device at a time, each
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceCount`
 
@@ -1505,7 +1505,7 @@ how many accelerator devices the runner MEASURED — iterated over and folded in
 
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceHomogeneous`
 
@@ -1513,7 +1513,7 @@ Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#cl
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceLost`
 
@@ -1537,7 +1537,7 @@ how many PHYSICAL parts the devices a runner folded are slices of, printed only 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `deviceToDeviceBandwidthGBs`
 
@@ -1561,7 +1561,7 @@ the load window ONE device actually got. Under sequential iteration it is durati
 
 **Unit** `S` · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devicesUnjudged`
 
@@ -1569,7 +1569,7 @@ how many allocated devices declared that the test does not apply to THEM — a M
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devicesVisible`
 
@@ -1577,7 +1577,7 @@ how many accelerator devices the container runtime showed the pod. A multi-devic
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `devlinkHealthErrors`
 
@@ -1805,7 +1805,7 @@ count of CORRECTED ECC errors that occurred during the test's own load window �
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccCorrectedDram`
 
@@ -1815,7 +1815,7 @@ count of CORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the test
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccCorrectedLifetime`
 
@@ -1825,7 +1825,7 @@ count of CORRECTED ECC errors the device has accumulated since its counter was l
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccCorrectedSram`
 
@@ -1835,7 +1835,7 @@ count of CORRECTED ECC errors in the device's on-die SRAM during the test's own 
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccDbeTotal`
 
@@ -1856,7 +1856,7 @@ count of ECC errors, corrected PLUS uncorrected (eccCorrected + eccUncorrected),
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 - Retired on `host-health`, which reports this measurand as [`eccUncorrectedLifetime`](#eccuncorrectedlifetime).
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccMode`
 
@@ -1882,7 +1882,7 @@ count of UNCORRECTED ECC errors that occurred during the test's own load window 
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccUncorrectedDram`
 
@@ -1892,7 +1892,7 @@ count of UNCORRECTED ECC errors in the device's DRAM (HBM or GDDR) during the te
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccUncorrectedLifetime`
 
@@ -1902,7 +1902,7 @@ count of UNCORRECTED ECC errors the device has accumulated since its counter was
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccUncorrectedSram`
 
@@ -1912,7 +1912,7 @@ count of UNCORRECTED ECC errors in the device's on-die SRAM during the test's ow
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `eccVendorConflict`
 
@@ -1960,7 +1960,7 @@ wall-clock seconds the test body ran, excluding image pull and container start; 
 
 **Unit** `S` · **Use** Acceptance · **Across windows** Sum · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [cpu-soak](runners.md#cpu-soak), [dcgm-diag](runners.md#dcgm-diag), [disk-soak](runners.md#disk-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-stress](runners.md#memory-stress), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [tcp-baseline](runners.md#tcp-baseline), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [xpu-diag](runners.md#xpu-diag)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [cpu-soak](runners.md#cpu-soak), [dcgm-diag](runners.md#dcgm-diag), [disk-soak](runners.md#disk-soak), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-stress](runners.md#memory-stress), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [rvs-diag](runners.md#rvs-diag), [tcp-baseline](runners.md#tcp-baseline), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [xpu-diag](runners.md#xpu-diag)
 
 ### `enforcedPowerLimitW`
 
@@ -1968,7 +1968,7 @@ the power limit the driver is currently enforcing on the board — on GB10 this 
 
 **Unit** `W` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `ethPortCount`
 
@@ -2501,6 +2501,14 @@ spread of sustainedFmaThroughputTflops across the node's devices in one window o
 
 Emitted by: [clockprobe](runners.md#clockprobe)
 
+### `forcedComputeCap`
+
+the compute capability a FAULT-INJECTION build of compute-smoke or gemm-sweep pretended the device reported ("9.0"). Only a hand-built binary compiled with the test-only BURNIN_*_FORCE_CC_* macros prints it, and no Dockerfile may define them; its presence marks every verdict in the result as fabricated for a test
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
+
 ### `forwardMinBandwidthGbps`
 
 the worst fabric-soak window in the forward direction (the client node writing to the server node), over every rail. Omitted when no forward window completed
@@ -2651,7 +2659,7 @@ which precision this execution actually ran (fp4, fp8, bf16, tf32, fp64). A LABE
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `gemmShape`
 
@@ -2659,7 +2667,7 @@ the M x N x K the sweep ran, e.g. "8192x8192x8192". A LABEL, and the thing that 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `gemmThroughputSpreadPct`
 
@@ -2670,7 +2678,7 @@ spread of achievedTflops across the node's devices in one window of the same GEM
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 - A cross-device spread, (best − worst) / best × 100.
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `gfxTarget`
 
@@ -2718,7 +2726,7 @@ the accelerator's product name as the driver reports it ("NVIDIA GB10"). A label
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `gpuSerialDigests`
 
@@ -2734,7 +2742,7 @@ peak GPU temperature observed during the test
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `gpuUtilizationPct`
 
@@ -3070,7 +3078,7 @@ count of stress iterations the runner completed; a soak that completes far fewer
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `k`
 
@@ -3086,7 +3094,7 @@ GEMM kernel time as a percentage of the timed loop's wall time. Low means the fi
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `kernelFatalDevices`
 
@@ -3094,7 +3102,7 @@ per-device attribution of fatal Xid and amdgpu events by PCI address, e.g. "0000
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kernelFatalErrors`
 
@@ -3104,7 +3112,7 @@ count of kernel log lines whose one class in the signature table (pkg/kernsig) i
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kernelFatalErrorsPreexisting`
 
@@ -3176,7 +3184,7 @@ the first matched kernel-log events of the window, one line each: severity, sequ
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kmsgHungTaskEvents`
 
@@ -3192,7 +3200,7 @@ the newest /dev/kmsg sequence number this test consumed: where the next segment 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `kmsgMceEvents`
 
@@ -3272,7 +3280,7 @@ code of the most recent NVIDIA Xid error. dcgm-diag reads a lifetime-scoped devi
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `latencyUs`
 
@@ -3484,7 +3492,7 @@ largest absolute difference between a GEMM cell and its reference. Evidence besi
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `maxAbsRef`
 
@@ -3492,7 +3500,7 @@ largest absolute value in the reference matrix, the denominator maxRelativeError
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `maxLatencyUs`
 
@@ -3534,7 +3542,7 @@ the largest relative deviation between the device result and the host reference 
 
 - `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `gemm-sweep`.
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `maxSmClockPct`
 
@@ -3762,7 +3770,7 @@ the WORST batch of a collective soak (BURNIN_NCCL_MODE=soak): bus bandwidth at t
 
 **Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** Collective
 
-Emitted by: [nccl-rocm](runners.md#nccl-rocm)
+Emitted by: [nccl](runners.md#nccl), [nccl-rocm](runners.md#nccl-rocm)
 
 ### `minLatencyUs`
 
@@ -4705,7 +4713,7 @@ count of NaN or Inf values in a kernel's output
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 - `worstDeviceIndex` and `worstDevicePciBusId` name the device behind this figure on `compute-smoke`.
 
-Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `numaNodeCount`
 
@@ -4973,6 +4981,14 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `p2pActiveLinksMin`
+
+the fewest scale-up links any one device had up at the end of the soak: active NVLinks through nvmlDeviceGetNvLinkState. A GPU that lost a link still reaches its peers, so this count, not bandwidth, is what shows it. n/a with no NVLink, and on the ROCm runner, which does not read an XGMI link count
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+
 ### `p2pBufferBytes`
 
 bytes in one peer copy (BURNIN_P2P_BUFFER_MB); the configuration the bandwidth was measured at
@@ -5010,7 +5026,7 @@ Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runn
 
 ### `p2pLinkErrors`
 
-link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML, or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
+link-level error events counted over the soak window, summed over devices: NVLink replay, recovery, CRC and ECC counters through NVML (on Blackwell, the NVLink 5 packet-error and link-recovery field values), or XGMI correctable plus uncorrectable through the amdgpu RAS sysfs. n/a where the hardware has no such counter (no NVLink, no XGMI)
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
@@ -5099,7 +5115,7 @@ the device's PCI bus address, recorded so a verdict can be tied to a physical sl
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpudirect-storage](runners.md#gpudirect-storage), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [vram-pattern](runners.md#vram-pattern)
 
 ### `pciDeviceIds`
 
@@ -5303,7 +5319,7 @@ generations (or, for a sysfs reading, GT/s) by which the host link runs below th
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `pcieLinkSamples`
 
@@ -5319,7 +5335,7 @@ lanes by which the host link is narrower than the maximum width the device itsel
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `pcieLinkWorst`
 
@@ -5561,7 +5577,7 @@ count of samples in which the software power cap was latched. Reported beside th
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `powerDrawW`
 
@@ -5569,7 +5585,7 @@ peak board power draw observed during the test
 
 **Unit** `W` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [hpl-mxp](runners.md#hpl-mxp), [hpl-mxp-rocm](runners.md#hpl-mxp-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `powerLimitCatalogPct`
 
@@ -6076,7 +6092,7 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `referenceDigest`
 
@@ -6084,7 +6100,7 @@ order-independent 52-bit digest of the reference GEMM result, combined across th
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `referenceDrift`
 
@@ -6092,7 +6108,7 @@ count of segments whose reference digest differed from the previous clean segmen
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `referenceSeed`
 
@@ -6100,7 +6116,7 @@ the operand seed this window's reference was computed from (0 is the original op
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `reliabilityViolationS`
 
@@ -6118,7 +6134,7 @@ count of device memory rows the driver has remapped; a rising count is a degradi
 
 - A fault counter: healthy is zero, and a comparison treats any rise over a zero baseline as a regression.
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [dcgm-diag](runners.md#dcgm-diag), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `remappedRowsFailure`
 
@@ -6126,7 +6142,7 @@ count of GPUs reporting a row remap that FAILED, meaning the part has no spare r
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `remappedRowsPending`
 
@@ -6134,7 +6150,7 @@ count of GPUs with a row remap recorded but not yet applied; a reset is needed t
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [vram-pattern](runners.md#vram-pattern)
 
 ### `retentionBitFlips`
 
@@ -6254,7 +6270,7 @@ count of measurement samples the probe collected during its window; it bounds ho
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `sdcDetections`
 
@@ -6870,7 +6886,7 @@ count of clock-throttle events observed during the test
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `throttleReasons`
 
@@ -6878,7 +6894,7 @@ comma-separated names of the throttle reasons the driver latched during the run 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `throttleReasonsMask`
 
@@ -6886,7 +6902,7 @@ the union of the driver's raw throttle-reason bits over the run, kept so a store
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `throttledSamples`
 
@@ -6894,7 +6910,7 @@ count of individual samples in which the driver reported a CAPPING throttle reas
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `throughputConsistencyPct`
 
@@ -6942,7 +6958,7 @@ summed device time across the measured GEMM launches. The denominator achievedTf
 
 **Unit** `Ms` · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `transferSizeBytes`
 
@@ -7072,7 +7088,7 @@ GEMM throughput over the whole timed loop — device-side verification included 
 
 **Unit** `Tflops` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x)
 
 ### `warmupS`
 
@@ -7088,7 +7104,7 @@ the runtime index of the device behind the kind's attributed figure (Attribution
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Attribution · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `worstDevicePciBusId`
 
@@ -7096,7 +7112,7 @@ the PCI bus address of the device worstDeviceIndex names, so a consumer reading 
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Attribution · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `worstRail`
 
@@ -7172,7 +7188,7 @@ count of fatal Xid or amdgpu kernel-log events during the window on a PCI device
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidLogDropped`
 
@@ -7180,7 +7196,7 @@ Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#comp
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidPreexisting`
 
@@ -7196,7 +7212,7 @@ where the Xid scan read from: agent|kmsg|kernlog|none (agent: the node agent's s
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidSourceDetail`
 
@@ -7204,7 +7220,7 @@ why the Xid scan could not run: the path(s) tried and, where the cause is the th
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ### `xidUnmeasurableReason`
 
@@ -7220,7 +7236,7 @@ how many of this test's execution windows the kernel-log Xid watch covered start
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
 ## Message-size families
 

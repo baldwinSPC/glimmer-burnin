@@ -328,6 +328,10 @@ func (r *BurnInRunReconciler) startPair(
 	withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 	r.expectAccelerators(ctx, serverNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
+	if buildErr == nil {
+		// DRA claims (#675): the runner's budget for them; see dra.go.
+		buildErr = r.withClaimBudget(ctx, pod)
+	}
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
 		// and it is machinery, not hardware.
@@ -417,7 +421,10 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 
 	// The pair's occupancy of the hardware begins when the server starts: from
 	// here on both nodes are held and one of them is running a process.
-	_, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
+	res, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
+	if r.noteClaimAllocations(ctx, res, serverPod) { // dra.go
+		opened = true
+	}
 
 	if !podReady(serverPod) {
 		return advanceRunning, advanceEffect{dirty: opened, rendezvous: true}, nil
@@ -439,6 +446,10 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 	withNodeAgent(pod, p.NodeAgent, t.Name, attempt, run.Status.StartedAt)
 	r.expectAccelerators(ctx, clientNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
+	if buildErr == nil {
+		// DRA claims (#675): the runner's budget for them; see dra.go.
+		buildErr = r.withClaimBudget(ctx, pod)
+	}
 	if buildErr != nil {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,
 			runner.Result{Verdict: runner.VerdictError, Message: buildErr.Error()})
@@ -497,7 +508,10 @@ func (r *BurnInRunReconciler) harvestPair(
 				return advanceHarvested, advanceEffect{dirty: true, kill: []*corev1.Pod{serverPod, clientPod}}, nil
 			}
 		}
-		_, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
+		res, opened := r.beginAttempt(run, t, nodes, attempt, serverPod)
+		if r.noteClaimAllocations(ctx, res, serverPod, clientPod) { // dra.go
+			opened = true
+		}
 		// Checkpoint from the client, because that is where the numbers are.
 		// resultFor matches any node in the result's Nodes, so this refreshes
 		// the one shared pair result.
@@ -511,6 +525,7 @@ func (r *BurnInRunReconciler) harvestPair(
 	// end that measured.
 	res, _ := r.beginAttempt(run, t, nodes, attempt, serverPod)
 	noteRunnerImages(res, clientPod)
+	r.noteClaimAllocations(ctx, res, serverPod, clientPod)
 
 	clientParsed, clientLogErr := r.harvestPod(ctx, t, clientPod)
 	client := pairSide{role: pairRoleClient, node: clientNode, pod: clientPod.Name, result: &clientParsed}

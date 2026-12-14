@@ -1071,6 +1071,7 @@ var ReservedEnv = map[string]struct{}{
 	"BURNIN_ROOT_HOST":        {},
 	"BURNIN_ROOT_NODE":        {},
 	"BURNIN_RESOURCE_LIMITS":  {},
+	EnvResourceClaims:         {},
 	// The run-scoped fault watch (#717). A profile that could set these on an
 	// ordinary test would turn a 15-second host-health sample into a watcher
 	// that never exits, killed at its deadline and recorded as an Error.
@@ -1107,6 +1108,18 @@ var ReservedEnv = map[string]struct{}{
 // driver injection broke or whose GPUs left the bus is not "not applicable".
 // Absent means unknown, and the runner behaves as it always did.
 const EnvExpectedAccelerators = "BURNIN_EXPECTED_ACCELERATORS"
+
+// EnvResourceClaims carries what a pod's Dynamic Resource Allocation claims
+// (spec.resourceClaims, #675) request, per DeviceClass, as
+// "class=count[,class=count]" sorted by class: "gpu.nvidia.com=4,
+// compute-domain-default-channel.nvidia.com=1". A count is a whole number, "all"
+// for a request in allocationMode All (every matching device on the node), or
+// "?" where the operator could not establish one (a prioritized-list request
+// whose alternatives differ, or one that shares a device's capacity). It is
+// the DRA half of BURNIN_RESOURCE_LIMITS: the operator interprets no class, and
+// a runner adds its own vendor's accelerator classes to its budget
+// (runners/common/device_fold.h). Absent when the pod has no claims.
+const EnvResourceClaims = "BURNIN_RESOURCE_CLAIMS"
 
 // EnvRunNodeCount names the variable carrying how many nodes the run selected
 // for a test: the whole target list in a cluster (at every scope), this host

@@ -83,6 +83,8 @@ int main() {
   CHECK(!hottestThermalZoneC("testdata/load-xeon-t0", "acpitz", &c), "no thermal zones");
   CHECK(!hottestCpuTempC("testdata/load-grace", &c), "grace has no k10temp/coretemp");
   double w = 0;
+  // Socket 0 is read from power1_average, the attribute acpi_power_meter has;
+  // socket 1 keeps only power1_input, the fallback.
   CHECK(gracePowerW("testdata/load-grace", &w) && near(w, 490), "grace power %g (only the Grace Power Socket meters)", w);
   CHECK(!gracePowerW("testdata/load-grace-meter-unreadable", &w), "an unreadable meter drops the reading");
   CHECK(!gracePowerW("testdata/load-xeon-t0", &w), "no meter");

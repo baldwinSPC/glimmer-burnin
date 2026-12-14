@@ -309,7 +309,32 @@ var runners = map[string]runnerMeta{
 		Errors: []string{
 			"`BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`",
 			"`cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable",
+			"An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 10.x needs gemm-sweep-sm10x), or `fp8` on Hopper, which no image implements",
 			"The image has no kernel for the part's architecture, or was built without SM120 tensor-core MMA support",
+			"`BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices",
+			"`BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number",
+			"A CUDA or CUTLASS error stops the measurement",
+			"The host reference GEMM comes out all zeros, leaving no yardstick",
+		},
+	}, "gemm-sweep-sm10x": {
+		Summary: "The SM10x (B200, B300, GB200, GB300) build of gemm-sweep: the same one-GEMM-per-precision sweep with Sm100 tcgen05 fp4 and fp8 kernels, checking every iteration against a host reference",
+		Fails: []string{
+			"Device output contains NaN or Inf in any iteration",
+			"Device output is all zeros while the host reference is not",
+			"`max_relative_error` exceeds tolerance against the double-precision host reference (1e-6, or 1% for `fp4`)",
+			"Fewer devices are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped at the pod's allocation) says the node carries (`ExpectedHardwareAbsent`)",
+			"Uncorrected ECC errors rise on a device under test during the window",
+			"The kernel-log watch records a fatal Xid on a device under test during the window",
+		},
+		Skips: []string{
+			"Every device's compute capability is below the minimum for the requested precision, e.g. `fp4` on Hopper",
+			"No accelerator is visible to the container and none was allocated or expected",
+		},
+		Errors: []string{
+			"`BURNIN_VARIANT_PRECISION` is unset or not one of `fp4`, `fp8`, `bf16`, `tf32`, `fp64`",
+			"`cudaGetDeviceCount`, `cudaSetDevice` or the device-property query fails, or the compute capability is unreadable",
+			"An `fp4` or `fp8` cell lands on a part of the other kernel family (CC 12.x needs gemm-sweep), or `fp8` on Hopper, which no image implements",
+			"The image has no kernel for the part's architecture, or was built without SM100/SM103 tensor-core MMA support",
 			"`BURNIN_RESOURCE_LIMITS` is malformed, names an unknown vendor resource, or its device count disagrees with the visible devices",
 			"`BURNIN_EXPECTED_ACCELERATORS` is set but not a whole number",
 			"A CUDA or CUTLASS error stops the measurement",
@@ -630,11 +655,11 @@ var runners = map[string]runnerMeta{
 		},
 	},
 	"nccl": {
-		Summary: "Runs an NCCL collective across two nodes, a group of ranks, or every GPU in one node, measuring bus bandwidth and catching transport fallbacks and data corruption.",
+		Summary: "Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption.",
 		Fails: []string{
 			"Fewer GPUs are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach (`ExpectedHardwareAbsent`)",
 			"The collective returns incorrect elements (`wrong_count` > 0) in this rank's own buffers",
-			"The collective completes but its peak bus bandwidth (`busbw`) is zero or less",
+			"The collective completes but its peak bus bandwidth (`busbw`), or a soak batch's, is zero or less",
 		},
 		Skips: []string{
 			"No NVIDIA accelerator is visible to the pod, at any scope, and no accelerator is expected",
@@ -646,6 +671,9 @@ var runners = map[string]runnerMeta{
 			"Rank variables are inconsistent: bad `BURNIN_RANK`/`BURNIN_NRANKS`, empty `BURNIN_ROOT_HOST`, unknown `BURNIN_ROLE`, or client without `BURNIN_PEER_HOST`",
 			"`RLIMIT_MEMLOCK` cannot be read or is too low for cross-node NCCL buffer registration",
 			"`BURNIN_VARIANT_COLLECTIVE`, the message-size sweep, or the configured ports are invalid",
+			"`BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`",
+			"The ranks drive different numbers of GPUs, or the CUDA runtime sees a different GPU count than the driver lists",
+			"The harness exits non-zero after printing results without a miscompare, or a soak reports no batch",
 			"The rendezvous fails: port bind, peer never arrives or aborts, or the bootstrap handle is not published or resolved",
 			"The image has no code for a device's compute capability (`NCCL_GENCODE`), refused before any NCCL call",
 			"The harness fails before printing results, including transport-buffer registration failures",

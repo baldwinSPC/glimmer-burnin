@@ -407,6 +407,12 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 		// started to allow (cycle.go).
 		resolveErr = r.refuseUnauthorisedCycles(tests)
 	}
+	if resolveErr == nil {
+		// And DRA claims (#675) that cannot be allocated as written, or on a
+		// cluster that does not serve the API — only for a test that lists
+		// them (dra.go).
+		resolveErr = r.refuseUnusableResourceClaims(ctx, run.Namespace, tests, targets)
+	}
 	if resolveErr != nil {
 		if !isConfigError(resolveErr) {
 			// Transient (API throttling, cache warming): let controller-runtime

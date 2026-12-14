@@ -98,12 +98,22 @@ func busBandwidthFactor(nranks int) float64 {
 // AllGather, ReduceScatter and AllToAll each move every byte across the
 // interconnect exactly once per rank's share — nccl-tests computes all three
 // identically for that reason — so their factor is (n-1)/n rather than
-// AllReduce's 2*(n-1)/n. An unrecognised collective name falls back to
+// AllReduce's 2*(n-1)/n (nccl-tests doc/PERFORMANCE.md,
+// https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md).
+// SendRecv's is 1: nccl-tests src/sendrecv.cu, SendRecvGetBw, "double factor =
+// 1;" (https://github.com/NVIDIA/nccl-tests/blob/master/src/sendrecv.cu).
+// n is GLOBAL ranks — processes times devices per process. An unrecognised collective name falls back to
 // busBandwidthFactor: resolveCollective has already refused anything this
 // runner does not know before a sweep can happen, so this branch exists only
 // as the same defensive default the rest of this file uses rather than as a
 // case this can actually reach.
 func busBandwidthFactorForCollective(collective string, nranks int) float64 {
+	if collective == "sendrecv" {
+		if nranks < 2 {
+			return 0
+		}
+		return 1
+	}
 	if collective == "allgather" || collective == "reducescatter" || collective == "alltoall" {
 		if nranks < 2 {
 			return 0
@@ -133,6 +143,42 @@ type sweep struct {
 	// never got that far". A miscompare count that was never produced must not
 	// be reported as 0.
 	WrongReported bool
+
+	// From RESULT_CLIQUE (#677): how many GLOBAL ranks the collective had
+	// (processes x devices per process), how many of them were this process's
+	// devices, and which collective and mode the harness actually ran. Zero or
+	// empty when the line is absent.
+	Ranks      int
+	Local      int
+	Collective string
+	Mode       string
+
+	// From RESULT_SOAK: the soak's batch count and its worst batch. SoakReported
+	// is false outside soak mode and when the soak never finished a batch.
+	SoakReported  bool
+	SoakBatches   int64
+	SoakMinBusGBs float64
+	SoakMinAlgGBs float64
+}
+
+// collectiveName is the collective for a message: what the harness reported,
+// or a neutral word when it did not say.
+func (s sweep) collectiveName() string {
+	if s.Collective != "" {
+		return s.Collective
+	}
+	return "collective"
+}
+
+// fields reads a line's space-separated key=value fields after its tag.
+func fields(rest string) map[string]string {
+	out := map[string]string{}
+	for _, f := range strings.Fields(rest) {
+		if k, v, ok := strings.Cut(f, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // Peak returns the sample with the highest bus bandwidth.
@@ -177,6 +223,25 @@ func parseSweep(out string) (sweep, error) {
 				return s, fmt.Errorf("unreadable miscompare count in %q: %w", line, err)
 			}
 			s.Wrong, s.WrongReported = n, true
+
+		case strings.HasPrefix(line, "RESULT_CLIQUE "):
+			f := fields(strings.TrimPrefix(line, "RESULT_CLIQUE "))
+			ranks, err1 := strconv.Atoi(f["ranks"])
+			local, err2 := strconv.Atoi(f["local"])
+			if err1 != nil || err2 != nil || ranks < 1 || local < 1 {
+				return s, fmt.Errorf("unreadable clique line %q", line)
+			}
+			s.Ranks, s.Local, s.Collective, s.Mode = ranks, local, f["collective"], f["mode"]
+
+		case strings.HasPrefix(line, "RESULT_SOAK "):
+			f := fields(strings.TrimPrefix(line, "RESULT_SOAK "))
+			batches, err1 := strconv.ParseInt(f["batches"], 10, 64)
+			minBus, err2 := strconv.ParseFloat(f["min_busbw_gbs"], 64)
+			minAlg, err3 := strconv.ParseFloat(f["min_algbw_gbs"], 64)
+			if err1 != nil || err2 != nil || err3 != nil || batches < 1 {
+				return s, fmt.Errorf("unreadable soak line %q", line)
+			}
+			s.SoakReported, s.SoakBatches, s.SoakMinBusGBs, s.SoakMinAlgGBs = true, batches, minBus, minAlg
 
 		case strings.HasPrefix(line, "RESULT "):
 			var x sample

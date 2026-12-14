@@ -70,8 +70,8 @@ class CudaBackend : public p2psoak::Backend {
     nvmlrt::Device nvml = nullptr;
   };
 
-  CudaBackend(int n, nvlinkctr::StateFn state, nvlinkctr::CounterFn counter)
-      : devs_(n), state_(state), counter_(counter) {}
+  CudaBackend(int n, nvlinkctr::StateFn state, nvlinkctr::CounterFn counter, nvlinkctr::FieldsFn fields)
+      : devs_(n), state_(state), counter_(counter), fields_(fields) {}
 
   ~CudaBackend() override {
     for (size_t d = 0; d < devs_.size(); ++d) {
@@ -173,7 +173,8 @@ class CudaBackend : public p2psoak::Backend {
 
   p2psoak::ErrorSnapshot errors(int dev) override {
     p2psoak::ErrorSnapshot s;
-    s.linkErrors = nvlinkctr::Read(devs_[dev].nvml, state_, counter_);
+    s.linkErrors = nvlinkctr::Read(devs_[dev].nvml, state_, counter_, fields_);
+    s.activeLinks = nvlinkctr::ActiveLinks(devs_[dev].nvml, state_);
     // NVML exposes no UNCORRECTED NVLink counter: an uncorrectable link fault
     // surfaces as an Xid (74), which the kernel-log watch judges. Declared.
     s.uncorrected.state = p2psoak::CounterState::Absent;
@@ -189,6 +190,7 @@ class CudaBackend : public p2psoak::Backend {
   std::vector<Dev> devs_;
   nvlinkctr::StateFn state_;
   nvlinkctr::CounterFn counter_;
+  nvlinkctr::FieldsFn fields_;
   size_t bytes_ = 0;
 };
 
@@ -243,17 +245,20 @@ int main() {
   const bool nvmlOpen = nvml.open(&nvmlErr);
   nvlinkctr::StateFn state = nullptr;
   nvlinkctr::CounterFn counter = nullptr;
+  nvlinkctr::FieldsFn fields = nullptr;  // the NVLink 5 counters on Blackwell
   if (nvmlOpen) {
     void *p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkState");
     __builtin_memcpy(&state, &p, sizeof(state));
     p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkErrorCounter");
     __builtin_memcpy(&counter, &p, sizeof(counter));
+    p = dlsym(nvml.handle, "nvmlDeviceGetFieldValues");
+    __builtin_memcpy(&fields, &p, sizeof(fields));
   } else {
     std::fprintf(stderr, "# NVML unavailable, NVLink error counters will be omitted: %s\n", nvmlErr.c_str());
   }
   nvmlrt::Session session(nvml);
 
-  CudaBackend backend(n, state, counter);
+  CudaBackend backend(n, state, counter, fields);
   if (nvmlOpen && session.ok() && nvml.deviceGetHandleByPciBusId != nullptr) {
     for (int d = 0; d < n; ++d) {
       nvmlrt::Device h = nullptr;

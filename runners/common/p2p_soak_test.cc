@@ -187,6 +187,22 @@ int main() {
     CHECK(p2psoak::exitCode(r.outcome) == 2, "skip exits 2");
   }
 
+  // The active-link count: the fewest any device had up, read at the end.
+  {
+    SimBackend b(4);
+    for (int d = 0; d < 4; ++d) b.counters[d].activeLinks = {p2psoak::CounterState::Value, 18};
+    b.counters[2].activeLinks.value = 17;  // one GPU lost a link
+    const auto c = smallConfig(30);
+    const auto r = runSim(b, c);
+    CHECK(r.outcome == p2psoak::Result::Pass, "a lost link alone does not fail the soak: %s", r.reason.c_str());
+    const std::string out = metrics(r, c);
+    CHECK(value(out, "p2p_active_links_min") == "17", "min over devices: %s", out.c_str());
+
+    b.counters[1].activeLinks.state = p2psoak::CounterState::Unknown;
+    const auto r2 = runSim(b, c);
+    CHECK(metrics(r2, c).find("p2p_active_links_min=") == std::string::npos, "one unreadable device omits the key");
+  }
+
   // A healthy four-GPU mesh: pass, every link measured in every window.
   {
     SimBackend b(4);
@@ -206,6 +222,7 @@ int main() {
     CHECK(has(out, "p2p_miscompares=0"), "%s", out.c_str());
     CHECK(has(out, "p2p_link_errors=0"), "%s", out.c_str());
     CHECK(has(out, "p2p_link_uncorrected_errors=n/a"), "every device Absent is a declaration: %s", out.c_str());
+    CHECK(has(out, "p2p_active_links_min=n/a"), "a backend that reads no link count declares it: %s", out.c_str());
     CHECK(has(out, "device_count=4"), "%s", out.c_str());
     CHECK(value(out, "p2p_link_min_bandwidth_gbs") == "100.00", "min %s", value(out, "p2p_link_min_bandwidth_gbs").c_str());
     CHECK(value(out, "p2p_link_bandwidth_spread_pct") == "0.00", "spread %s", out.c_str());

@@ -1,6 +1,8 @@
-// gemm_sweep.cu — one GEMM, one precision per execution, for NVIDIA Blackwell
-// SM120/SM121 (GB10 / DGX Spark on arm64, RTX PRO 6000 Blackwell and the other
-// x86 SM120 parts on amd64).
+// gemm_sweep.cu — one GEMM, one precision per execution, for NVIDIA Blackwell:
+// SM120/SM121 in the gemm-sweep image (GB10 / DGX Spark on arm64, RTX PRO 6000
+// Blackwell and the other x86 SM120 parts on amd64), and SM100/SM103 in the
+// gemm-sweep-sm10x image (B200, GB200, B300, GB300), built from this same file
+// with BURNIN_GEMM_KERNEL_FAMILY=10.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
@@ -18,14 +20,18 @@
 //
 // Which silicon each cell exercises, and why:
 //
-//   fp4   CUTLASS Sm120 block-scaled NVFP4 tensor-core path (as compute-smoke)
-//   fp8   CUTLASS Sm120 dense e4m3 tensor-core path
+//   fp4   CUTLASS block-scaled NVFP4 tensor-core path (as compute-smoke):
+//         Sm120 in gemm-sweep, Sm100 (tcgen05) in gemm-sweep-sm10x
+//   fp8   CUTLASS dense e4m3 tensor-core path, Sm120 or Sm100 likewise
 //   bf16  mma.sync bf16 tensor-core path (CUTLASS 2.x Sm80 kernels; the
 //         instruction is native on every part this image can land on)
 //   tf32  mma.sync tf32 tensor-core path (same vintage, different unit)
 //   fp64  the CUDA cores. The SM12x consumer parts this image targets have no
 //         FP64 tensor pipe, so SIMT IS the native double path here — using a
-//         tensor-op double kernel would measure an emulation, not the part.
+//         tensor-op double kernel would measure an emulation, not the part. On
+//         SM10x the same SIMT kernel measures the vector FP64 path, not the
+//         FP64 tensor core (B300 / GB300 have almost no FP64 either way:
+//         pkg/hwcatalog records 1.25 and 1.39 TFLOPS per GPU).
 //
 // OUTPUT CONTRACT
 //   metrics as key=value lines, then one of
@@ -81,6 +87,18 @@
 // (Sum) are the fold across devices. gemm_shape/gemm_precision/window_seconds/
 // built_cuda_arch are whole-run constants, printed once, identical for every
 // device by construction — not per-device evidence at all.
+
+#ifndef BURNIN_GEMM_KERNEL_FAMILY
+// The compute-capability major whose tensor-core path the fp4 and fp8 cells are
+// compiled for (#651). 12 — arch::Sm120, CC 12.0/12.1 — is the gemm-sweep
+// image; gemm-sweep-sm10x's Dockerfile passes 10 — arch::Sm100, tcgen05, CC
+// 10.0/10.3. The two images build THIS file, byte-identical (a test holds the
+// copies together), and nothing else differs between them.
+#define BURNIN_GEMM_KERNEL_FAMILY 12
+#endif
+#if BURNIN_GEMM_KERNEL_FAMILY != 10 && BURNIN_GEMM_KERNEL_FAMILY != 12
+#error "BURNIN_GEMM_KERNEL_FAMILY must be 10 (Sm100) or 12 (Sm120)"
+#endif
 
 #ifndef BURNIN_CUDA_ARCH
 // The Dockerfile passes the real value. The fallback keeps a hand-built binary
@@ -813,28 +831,72 @@ void runDense2x(long windowSeconds, int smCount, DeviceResult *out) {
 
 }  // namespace
 
-// ── the SM120 cells: fp4 (block-scaled) and fp8 (dense) ──────────────────────
+// ── the tensor-core cells: fp4 (block-scaled) and fp8 (dense) ────────────────
 //
-// Whether this build has the SM120/SM121 MMA paths at all. Decided ONCE for
-// both cells; two #if conditions that must agree eventually stop agreeing.
+// Whether this build has its family's MMA path at all. Decided ONCE for both
+// cells; two #if conditions that must agree eventually stop agreeing.
 //
-// BURNIN_GEMM_ASSUME_NO_SM120_MMA forces the fallback and exists for COMPILE
-// COVERAGE ONLY: the #else below would otherwise never be compiled by any build
-// (measured on CUTLASS v4.6.1 / CUDA 13.0.1, the SM120/SM121 macros are defined
-// even for -arch=sm_80, so no arch flag reaches it — only an older CUTLASS
-// would). The Dockerfile compiles both sides of this switch on every image
-// build and refuses to ship a binary that took the #else.
-#if defined(BURNIN_GEMM_ASSUME_NO_SM120_MMA)
-#define BURNIN_GEMM_HAVE_SM120_MMA 0
-#elif defined(CUTLASS_ARCH_MMA_SM120_SUPPORTED) || defined(CUTLASS_ARCH_MMA_SM121_SUPPORTED)
-#define BURNIN_GEMM_HAVE_SM120_MMA 1
+// The family is BURNIN_GEMM_KERNEL_FAMILY (see the top of this file): 12 builds
+// the Sm120 kernels the gemm-sweep image ships, 10 the Sm100 (tcgen05) kernels
+// the gemm-sweep-sm10x image ships. Each image's Dockerfile keys its own guard
+// on its own family's macro and its own ASSUME switch.
+//
+// BURNIN_GEMM_ASSUME_NO_SM120_MMA / _SM100_MMA force the fallback and exist for
+// COMPILE COVERAGE ONLY: the #else below would otherwise never be compiled by
+// any build (measured on CUTLASS v4.6.1 / CUDA 13.0.1, the SM120/SM121 macros
+// are defined even for -arch=sm_80, so no arch flag reaches it — only an older
+// CUTLASS would; compute-smoke-sm10x records the same of the SM100 macro). Each
+// Dockerfile compiles both sides of this switch on every image build and
+// refuses to ship a binary that took the #else.
+#if BURNIN_GEMM_KERNEL_FAMILY == 10
+#if defined(BURNIN_GEMM_ASSUME_NO_SM100_MMA)
+#define BURNIN_GEMM_HAVE_TC_MMA 0
+#elif defined(CUTLASS_ARCH_MMA_SM100_SUPPORTED)
+#define BURNIN_GEMM_HAVE_TC_MMA 1
 #else
-#define BURNIN_GEMM_HAVE_SM120_MMA 0
+#define BURNIN_GEMM_HAVE_TC_MMA 0
+#endif
+#else
+#if defined(BURNIN_GEMM_ASSUME_NO_SM120_MMA)
+#define BURNIN_GEMM_HAVE_TC_MMA 0
+#elif defined(CUTLASS_ARCH_MMA_SM120_SUPPORTED) || defined(CUTLASS_ARCH_MMA_SM121_SUPPORTED)
+#define BURNIN_GEMM_HAVE_TC_MMA 1
+#else
+#define BURNIN_GEMM_HAVE_TC_MMA 0
+#endif
 #endif
 
-#if BURNIN_GEMM_HAVE_SM120_MMA
+#if BURNIN_GEMM_HAVE_TC_MMA
 
 using namespace cute;
+
+// The per-family kernel choice, and NOTHING else differs between the images:
+// the operand types, alignments, scale-factor layout (Sm1xxBlkScaledConfig is
+// shared by both families), host reference, tolerance and verdict are one code.
+//
+//   SM12x (gemm-sweep): arch::Sm120, warp-level block-scaled mma.sync, the
+//     128x128x128 tile and ping-pong schedule compute-smoke verified on GB10.
+//   SM10x (gemm-sweep-sm10x): arch::Sm100, tcgen05.mma accumulating in TMEM.
+//     fp4 takes compute-smoke-sm10x's single-SM 128x128x256 tile (K=256, as
+//     CUTLASS's own NVFP4 example 72a); fp8 a single-SM 128x128x128 tile, as
+//     CUTLASS's dense Blackwell examples. Both a 1x1x1 cluster and the
+//     builder's auto schedule: a correctness-checked sweep cell has no use for
+//     the 2-SM pair or the multicast a peak-throughput configuration buys, so
+//     the achieved TFLOPS on SM10x is NOT a peak figure. NOT YET RUN ON
+//     SILICON (#651): the image build is the only thing that has compiled it.
+namespace tcfamily {
+#if BURNIN_GEMM_KERNEL_FAMILY == 10
+using ArchTag          = cutlass::arch::Sm100;
+using Fp4TileShape     = Shape<_128, _128, _256>;
+using Fp8TileShape     = Shape<_128, _128, _128>;
+using MainloopSchedule = cutlass::gemm::collective::KernelScheduleAuto;
+#else
+using ArchTag          = cutlass::arch::Sm120;
+using Fp4TileShape     = Shape<_128, _128, _128>;
+using Fp8TileShape     = Shape<_128, _128, _128>;
+using MainloopSchedule = cutlass::gemm::KernelTmaWarpSpecializedPingpong;
+#endif
+}  // namespace tcfamily
 
 // The fp4 cell: block-scaled NVFP4, the same configuration compute-smoke has
 // verified on real SM121 silicon. Duplicated deliberately rather than imported:
@@ -857,9 +919,9 @@ constexpr int kAlignB = 32;
 constexpr int kAlignC = 128 / cutlass::sizeof_bits<ElementC>::value;
 constexpr int kAlignD = 128 / cutlass::sizeof_bits<ElementD>::value;
 
-using ArchTag      = cutlass::arch::Sm120;
+using ArchTag      = tcfamily::ArchTag;
 using OpClass      = cutlass::arch::OpClassBlockScaledTensorOp;
-using TileShape    = Shape<_128, _128, _128>;
+using TileShape    = tcfamily::Fp4TileShape;
 using ClusterShape = Shape<_1, _1, _1>;
 
 using CollectiveEpilogue = typename cutlass::epilogue::collective::CollectiveBuilder<
@@ -877,7 +939,7 @@ using CollectiveMainloop = typename cutlass::gemm::collective::CollectiveBuilder
     ElementAcc, TileShape, ClusterShape,
     cutlass::gemm::collective::StageCountAutoCarveout<
         static_cast<int>(sizeof(typename CollectiveEpilogue::SharedStorage))>,
-    cutlass::gemm::KernelTmaWarpSpecializedPingpong>::CollectiveOp;
+    tcfamily::MainloopSchedule>::CollectiveOp;
 
 using GemmKernel = cutlass::gemm::kernel::GemmUniversal<
     Shape<int, int, int, int>, CollectiveMainloop, CollectiveEpilogue, void>;
@@ -1050,8 +1112,8 @@ void run(long windowSeconds, int smCount, DeviceResult *out) {
 
 }  // namespace fp4cell
 
-// The fp8 cell: dense e4m3, fp32 accumulate, fp32 out, through the SM120
-// non-block-scaled collective builder. Output in fp32 on purpose: it removes
+// The fp8 cell: dense e4m3, fp32 accumulate, fp32 out, through the family's
+// (Sm120 or Sm100) non-block-scaled collective builder. Output in fp32 on purpose: it removes
 // the output-rounding term from the comparison, so this cell keeps the exact
 // integer-operand property the 2.x cells have.
 namespace fp8cell {
@@ -1071,9 +1133,9 @@ constexpr int kAlignB = 128 / cutlass::sizeof_bits<ElementB>::value;  // 16
 constexpr int kAlignC = 128 / cutlass::sizeof_bits<ElementC>::value;  // 4
 constexpr int kAlignD = 128 / cutlass::sizeof_bits<ElementD>::value;  // 4
 
-using ArchTag      = cutlass::arch::Sm120;
+using ArchTag      = tcfamily::ArchTag;
 using OpClass      = cutlass::arch::OpClassTensorOp;
-using TileShape    = Shape<_128, _128, _128>;
+using TileShape    = tcfamily::Fp8TileShape;
 using ClusterShape = Shape<_1, _1, _1>;
 
 using CollectiveEpilogue = typename cutlass::epilogue::collective::CollectiveBuilder<
@@ -1091,7 +1153,7 @@ using CollectiveMainloop = typename cutlass::gemm::collective::CollectiveBuilder
     ElementAcc, TileShape, ClusterShape,
     cutlass::gemm::collective::StageCountAutoCarveout<
         static_cast<int>(sizeof(typename CollectiveEpilogue::SharedStorage))>,
-    cutlass::gemm::KernelTmaWarpSpecializedPingpong>::CollectiveOp;
+    tcfamily::MainloopSchedule>::CollectiveOp;
 
 using GemmKernel = cutlass::gemm::kernel::GemmUniversal<
     Shape<int, int, int, int>, CollectiveMainloop, CollectiveEpilogue, void>;
@@ -1174,7 +1236,7 @@ void run(long windowSeconds, int smCount, DeviceResult *out) {
 
 }  // namespace fp8cell
 
-#endif  // BURNIN_GEMM_HAVE_SM120_MMA
+#endif  // BURNIN_GEMM_HAVE_TC_MMA
 
 namespace {
 
@@ -1242,7 +1304,13 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
   //      outranks any statement about the image: fp4 on an H100 is a Skip even
   //      when the image is also wrong for the part, because NVFP4 acceptance
   //      genuinely does not apply to Hopper.
-  //   2. archCovers — the part is in scope, so does this IMAGE carry code for
+  //   2. kernelFamilyCovers — for fp4 and fp8 only: does this SOURCE's kernel
+  //      implement the part's tensor-core path (Sm120 in gemm-sweep, Sm100 in
+  //      gemm-sweep-sm10x)? Before archCovers because a CC 10.x part fails both
+  //      against the SM12x image and only this answer is actionable: the
+  //      cubin answer invites a CUDA_ARCH rebuild that compiles the wrong
+  //      kernel (#651, compute-smoke's #10 loop).
+  //   3. archCovers — the part is in scope, so does this IMAGE carry code for
   //      it? A mismatch is an Error, never a Skip: a B200 supports every
   //      precision here, and reporting "out of scope" would certify a fleet as
   //      exempt from the very capability it has (issue #10's lesson). Answered
@@ -1265,13 +1333,19 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
       break;
   }
 
+  if (burnin::kernelFamilyCovers(p, BURNIN_GEMM_KERNEL_FAMILY, cc_int) ==
+      burnin::FamilyCover::WrongFamily) {
+    errored(stripMarkerPrefix(burnin::wrongFamilyMessage(p, BURNIN_GEMM_KERNEL_FAMILY, cc_int)));
+    return;
+  }
+
   if (burnin::archCovers(kBuiltArch, cc_int) == burnin::ArchCover::Mismatch) {
     errored(stripMarkerPrefix(burnin::mismatchMessage(kBuiltArch, cc_int)));
     return;
   }
 
   switch (p) {
-#if BURNIN_GEMM_HAVE_SM120_MMA
+#if BURNIN_GEMM_HAVE_TC_MMA
     case Precision::FP4:
       fp4cell::run(windowSecondsForThisDevice, props.multiProcessorCount, out);
       return;
@@ -1285,9 +1359,16 @@ void processDevice(int index, long windowSecondsForThisDevice, Precision p, cons
       // silicon: the part is in scope and UNJUDGED. The exact wording is
       // asserted by the Dockerfile, which compiles this branch on every build
       // and refuses to ship a binary that took it.
+#if BURNIN_GEMM_KERNEL_FAMILY == 10
+      errored(
+          "this binary was not compiled with SM100/SM103 tensor-core MMA support (need CUTLASS "
+          "with SM100 support and -arch=sm_100a/sm_100f/sm_103a/sm_103f); the part is in scope and "
+          "UNJUDGED");
+#else
       errored(
           "this binary was not compiled with SM120/SM121 tensor-core MMA support (need CUTLASS "
           ">= v4.5.0 and -arch=sm_120a/sm_120f/sm_121a); the part is in scope and UNJUDGED");
+#endif
       return;
 #endif
     case Precision::BF16: {

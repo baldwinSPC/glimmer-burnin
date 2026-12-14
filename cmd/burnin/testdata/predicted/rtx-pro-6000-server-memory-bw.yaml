@@ -31,8 +31,8 @@ spec:
       value: "32"
       provenance: predicted
     # NOT GATED: memoryBandwidthGBs: the memory-bw runner for this vendor does not report it, so a gate would fail every node
-    # NOT GATED: peerReadBandwidthGBs: the catalog does not state a multi-GPU reference platform, so there is no peer path to predict
-    # NOT GATED: peerWriteBandwidthGBs: the catalog does not state a multi-GPU reference platform, so there is no peer path to predict
+    # NOT GATED: peerReadBandwidthGBs: interconnect "none" has no stated peer topology here
+    # NOT GATED: peerWriteBandwidthGBs: interconnect "none" has no stated peer topology here
   resources:
     limits:
       nvidia.com/gpu: "4"

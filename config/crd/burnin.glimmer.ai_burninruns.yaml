@@ -1637,6 +1637,57 @@ spec:
                         - trigger
                         type: object
                       type: array
+                    claimAllocations:
+                      description: |-
+                        ClaimAllocations are the devices Dynamic Resource Allocation gave this
+                        test's pods through spec.resourceClaims, read from each claim's
+                        status.allocation while the pod ran: one entry per allocated device per
+                        node, de-duplicated across attempts. For a ComputeDomain channel claim
+                        the entry with driver compute-domain.nvidia.com names the IMEX channel
+                        (device channel-0 is IMEX channel 0). Evidence, never part of a verdict.
+                        Absent for a test with no claims, and for a claim already deleted when
+                        the operator first saw its pod running.
+                      items:
+                        description: |-
+                          ClaimAllocation is one device a DRA driver allocated to one of a test's
+                          pods: the four fields of resource.k8s.io/v1's
+                          DeviceRequestAllocationResult that identify it, plus where it was. See
+                          https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/resource-claim-v1/
+                        properties:
+                          claim:
+                            description: Claim is the pod's name for the claim (spec.resourceClaims[].name).
+                            type: string
+                          device:
+                            description: Device is the device's name within the pool
+                              (gpu-0, channel-0, ...).
+                            type: string
+                          driver:
+                            description: |-
+                              Driver is the DRA driver that allocated it (gpu.nvidia.com,
+                              compute-domain.nvidia.com, ...).
+                            type: string
+                          node:
+                            description: Node is the node the pod holding the claim
+                              ran on.
+                            type: string
+                          pool:
+                            description: Pool is the driver's resource pool, usually
+                              the node name.
+                            type: string
+                          request:
+                            description: Request is the request within the claim this
+                              device satisfied.
+                            type: string
+                        required:
+                        - claim
+                        - device
+                        - driver
+                        - node
+                        - pool
+                        - request
+                        type: object
+                      maxItems: 256
+                      type: array
                     continuity:
                       description: |-
                         Continuity says how continuously a segmented soak actually held its
@@ -4018,6 +4069,57 @@ spec:
                         - attempt
                         - trigger
                         type: object
+                      type: array
+                    claimAllocations:
+                      description: |-
+                        ClaimAllocations are the devices Dynamic Resource Allocation gave this
+                        test's pods through spec.resourceClaims, read from each claim's
+                        status.allocation while the pod ran: one entry per allocated device per
+                        node, de-duplicated across attempts. For a ComputeDomain channel claim
+                        the entry with driver compute-domain.nvidia.com names the IMEX channel
+                        (device channel-0 is IMEX channel 0). Evidence, never part of a verdict.
+                        Absent for a test with no claims, and for a claim already deleted when
+                        the operator first saw its pod running.
+                      items:
+                        description: |-
+                          ClaimAllocation is one device a DRA driver allocated to one of a test's
+                          pods: the four fields of resource.k8s.io/v1's
+                          DeviceRequestAllocationResult that identify it, plus where it was. See
+                          https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/resource-claim-v1/
+                        properties:
+                          claim:
+                            description: Claim is the pod's name for the claim (spec.resourceClaims[].name).
+                            type: string
+                          device:
+                            description: Device is the device's name within the pool
+                              (gpu-0, channel-0, ...).
+                            type: string
+                          driver:
+                            description: |-
+                              Driver is the DRA driver that allocated it (gpu.nvidia.com,
+                              compute-domain.nvidia.com, ...).
+                            type: string
+                          node:
+                            description: Node is the node the pod holding the claim
+                              ran on.
+                            type: string
+                          pool:
+                            description: Pool is the driver's resource pool, usually
+                              the node name.
+                            type: string
+                          request:
+                            description: Request is the request within the claim this
+                              device satisfied.
+                            type: string
+                        required:
+                        - claim
+                        - device
+                        - driver
+                        - node
+                        - pool
+                        - request
+                        type: object
+                      maxItems: 256
                       type: array
                     continuity:
                       description: |-

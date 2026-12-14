@@ -110,15 +110,15 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Stress | `p2p-link-soak`: every directed peer link for the whole window, every word verified. `memory-bw` peer read/write copy engines. `nccl` at Node scope. | `p2p-link-soak-rocm` over XGMI. `memory-bw-rocm` all-pairs peer matrix. `nccl-rocm` at Node scope. |
 | Telemetry | p2p-link-soak: NVML NVLink replay, recovery, CRC and ECC counters B/A (`p2pLinkErrors`), per-link bandwidth per window. `ncclTransport` is parsed from the NCCL log. | p2p-link-soak-rocm: `xgmi_wafl_err_count` ue/de/ce B/A. `collective_bw.h` recognises an XGMI transport in the RCCL log. |
 | Gates | Runner: a corrupted word or a fatal kernel event (Xid 74); a pair with no peer path is an Error. Sample: `peerRead/WriteBandwidthGBs` (predicted HGX/GB300), `ncclTransportMatches`, `miscompares`. | Runner: a corrupted word. `p2pLinkUncorrectedErrors` is opt-in. Sample: `miscompares`. |
-| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
+| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank on hardware (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
 
 ### NVSwitch, switch trays and the scale-up domain
 
 | | NVIDIA (HGX, NVL72) | AMD (Helios) |
 |---|---|---|
-| Stress | Indirect only, through NCCL and peer copies on a node. Nothing spans an NVL72 domain (DRA/IMEX #675). | None (UALink). |
+| Stress | Indirect only, through NCCL and peer copies on a node. Across an NVL72 domain only through `config/samples/dra-imex-group.yaml` (DRA claims and an IMEX channel, #675), not yet run on hardware. | None (UALink). |
 | Telemetry | None in-band. Switch-tray firmware and health are not read. | None. |
-| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomain support (#675). | Vendor-neutral scale-up link reader (#685). |
+| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomains are referenced, not created by the operator (#675). | Vendor-neutral scale-up link reader (#685). |
 
 ### PCIe: GPU and NIC root ports, switches, retimers
 
