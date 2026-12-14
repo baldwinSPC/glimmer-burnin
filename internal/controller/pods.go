@@ -730,6 +730,11 @@ func podForTest(
 			PriorityClassName:     priorityClassOf(spec),
 			ActiveDeadlineSeconds: &deadline,
 			Containers:            []corev1.Container{container},
+			// DRA claims (#675), verbatim and nil when the test lists none. The
+			// container names the ones it uses through spec.resources.claims,
+			// which arrived above with the rest of the resources; the budget a
+			// runner counts them against is set by withClaimBudget (dra.go).
+			ResourceClaims: podResourceClaims(spec.ResourceClaims),
 			// Nil unless the test declared Prepare steps (#375), so a test
 			// that asked for none gets a pod with no initContainers at all —
 			// same reasoning as Volumes below.
