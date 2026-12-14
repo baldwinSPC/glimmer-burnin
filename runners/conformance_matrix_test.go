@@ -1443,16 +1443,60 @@ func init() {
 	})
 
 	// xpu-diag never skips: xpu-smi's own error document (no device behind
-	// the requested ID) is an Error, and what it said stays on one line.
+	// the requested ID) is an Error, and what it said stays on one line. The
+	// Level Zero user-mode libraries are staged (BURNIN_XPU_UMD_DIRS) so the
+	// vendor's own message is what is reported: a complete stack must never be
+	// blamed for a device problem.
+	xpuUMD := func(t *testing.T, c *caseDirs, omit string) {
+		for _, lib := range []string{"libze_loader.so.1", "libze_intel_gpu.so.1", "libigc.so.2", "libigdgmm.so.12"} {
+			if lib != omit {
+				c.file(t, "umd/"+lib, "")
+			}
+		}
+		c.mkdir(t, "umd")
+	}
 	addExec("xpu-diag", execCase{
 		id: caseNoDevice, name: "xpu-smi reports no such device",
-		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30"},
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
 		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "")
 			c.file(t, "xpu.json", `{"errno": 3, "error": "device not found`+strings.ReplaceAll(canary, "\n", `\n`)+`"}`)
 			c.script(t, "xpu-smi", "/bin/cat "+c.dir+"/xpu.json\nexit 1")
 		},
 		want:   runner.VerdictError,
 		marker: `^XPU_DIAG_ERROR: device not found`,
+	})
+
+	// The Level Zero GPU driver is not in the image (nothing injects it: the
+	// device plugin grants /dev/dri only), so zeInit cannot succeed. xpu-smi
+	// dies without output; the Error must name the missing library, not just
+	// "no output", and never be a hardware Fail.
+	addExec("xpu-diag", execCase{
+		id: caseNoDevice, name: "Level Zero GPU driver missing from the image",
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
+		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "libze_intel_gpu.so.1")
+			c.script(t, "xpu-smi", "echo 'zeInit failed' >&2\nexit 1")
+		},
+		want:   runner.VerdictError,
+		marker: `^XPU_DIAG_ERROR: zeInit cannot succeed: .*libze_intel_gpu\.so\.1 \(Level Zero GPU driver`,
+	})
+
+	// Same fault, but xpu-smi reports it as its own error document instead of
+	// dying: the vendor's message is kept and the missing library is added.
+	addExec("xpu-diag", execCase{
+		id: caseNoDevice, name: "Level Zero loader missing, xpu-smi reports an error document",
+		env: map[string]string{"BURNIN_XPU_SMI_BIN": "{bin}/xpu-smi", "BURNIN_DURATION_SECONDS": "30",
+			"BURNIN_XPU_UMD_DIRS": "{dir}/umd"},
+		setup: func(t *testing.T, c *caseDirs) {
+			xpuUMD(t, c, "libze_loader.so.1")
+			c.file(t, "xpu.json", `{"errno": 3, "error": "no device"}`)
+			c.script(t, "xpu-smi", "/bin/cat "+c.dir+"/xpu.json\nexit 1")
+		},
+		want:   runner.VerdictError,
+		marker: `^XPU_DIAG_ERROR: zeInit cannot succeed: .*libze_loader\.so\.1 .*no device$`,
 	})
 }
 
