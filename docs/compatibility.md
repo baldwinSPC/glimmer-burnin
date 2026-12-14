@@ -18,10 +18,13 @@ is untested, not unsupported.
 | operator | CRD API version | envtest control plane (every PR) | kind (e2e) |
 |---|---|---|---|
 | v0.2.0, v0.2.1, v0.2.2 | `burnin.glimmer.ai/v1alpha1` | none | none |
-| v0.3.0 to v0.10.6 | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.36.2 (`setup-envtest@release-0.24 use 1.36.2`) | kind v0.30.0; the node image was kind's own default until it was pinned (see below) |
+| v0.3.0 to v0.10.4 | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.36.2 (`setup-envtest@release-0.24 use 1.36.2`) | kind v0.30.0; the node image was kind's own default until it was pinned (see below) |
+| after v0.10.4 (unreleased) | `burnin.glimmer.ai/v1alpha1` | Kubernetes 1.37.0 (`setup-envtest@release-0.25 use 1.37.0`) | kind v0.33.0 with node image `kindest/node:v1.37.0` (digest in `ci.yml`) |
 
-From the first release cut after this was added, CI pins the e2e node image:
-kind node image `kindest/node:v1.34.0` (digest in `ci.yml`). It is the image
+From the first release cut after this was added, CI pins the e2e node image
+(digest in `ci.yml`); the release after v0.10.4 pins
+kind node image `kindest/node:v1.37.0` under kind v0.33.0. Earlier tags pinned
+kind node image `kindest/node:v1.34.0`. That v1.34.0 image is what
 kind v0.30.0 ships by default, so no earlier release's e2e ran on anything
 else; the earlier rows are not pinned in their own `ci.yml`, so that is
 inferred from kind's release notes rather than recorded in the tag. A test

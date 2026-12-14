@@ -106,6 +106,9 @@ func stepHas(lines []string, start int, re *regexp.Regexp) bool {
 	return false
 }
 
+// Ubuntu interim releases that runner bases must never move to.
+var nonLTSUbuntu = []string{"24.10", "25.04", "25.10"}
+
 // Dependabot must not propose a base-distro major or a Go major/minor from a
 // FROM line: those need go.mod, every runner GO_IMAGE, the docs and the lint
 // GOTOOLCHAIN to move together, and a distro major is a hardware verification.
@@ -114,8 +117,9 @@ func TestDependabotDockerIgnores(t *testing.T) {
 		Updates []struct {
 			Ecosystem string `json:"package-ecosystem"`
 			Ignore    []struct {
-				Name  string   `json:"dependency-name"`
-				Types []string `json:"update-types"`
+				Name     string   `json:"dependency-name"`
+				Types    []string `json:"update-types"`
+				Versions []string `json:"versions"`
 			} `json:"ignore"`
 		} `json:"updates"`
 	}
@@ -141,11 +145,28 @@ func TestDependabotDockerIgnores(t *testing.T) {
 			for _, ty := range ig.Types {
 				got[ig.Name][ty] = true
 			}
+			for _, v := range ig.Versions {
+				got[ig.Name]["version:"+v] = true
+			}
 		}
 		for name, types := range want {
 			for _, ty := range types {
 				if !got[name][ty] {
 					t.Errorf("dependabot.yml updates[%d] (docker): missing ignore %s on %s", i, name, ty)
+				}
+			}
+		}
+		// Interim (non-LTS) Ubuntu releases: 24.04 -> 24.10 is a semver minor, so
+		// the major ignore above does not catch it. LTS tags must stay visible.
+		for _, name := range []string{"ubuntu", "library/ubuntu"} {
+			for _, v := range nonLTSUbuntu {
+				if !got[name]["version:"+v] {
+					t.Errorf("dependabot.yml updates[%d] (docker): %s does not ignore non-LTS %s", i, name, v)
+				}
+			}
+			for _, v := range []string{"24.04", "26.04"} {
+				if got[name]["version:"+v] {
+					t.Errorf("dependabot.yml updates[%d] (docker): %s ignores LTS %s", i, name, v)
 				}
 			}
 		}

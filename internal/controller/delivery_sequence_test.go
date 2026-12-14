@@ -103,6 +103,10 @@ func TestDeliverySequence_SurvivesRetryAndRestart(t *testing.T) {
 		BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
 		MaxAttempts: 2,
 		MaxAge:      forever,
+		// This test counts rounds of attempts; the default breaker opens on
+		// the fifth consecutive failure and parks the rest for a minute,
+		// which is not what it is about.
+		BreakerThreshold: -1,
 	}
 	h.r.Outbox = first
 	ctx, stop := context.WithCancel(context.Background())
@@ -129,6 +133,21 @@ func TestDeliverySequence_SurvivesRetryAndRestart(t *testing.T) {
 	waitFor(t, "both owed envelopes to be retried", func() bool {
 		attempts, _ := recv.snapshot()
 		return len(attempts) >= 4
+	})
+	// Both rounds must be SPENT before the pass: a pass that lands while an
+	// entry is still pending only re-points it, and nothing re-submits it
+	// afterwards. Wait for the outbox to say so; the attempt count is reached
+	// a moment before the entry settles. A spent entry is either kept as
+	// retryable (tracked) or already forgotten (untracked), so "spent" is
+	// "no longer pending".
+	waitFor(t, "both owed envelopes to be spent", func() bool {
+		for _, pd := range run.Status.PendingDeliveries {
+			key := outboxKey(run, "results", contract.Reason(pd.Reason), pd.Key)
+			if st, ok := first.Peek(key); ok && st == deliveryPending {
+				return false
+			}
+		}
+		return true
 	})
 	h.reconcile("run1")
 	waitFor(t, "a later pass to re-submit the spent round", func() bool {
