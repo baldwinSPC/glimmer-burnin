@@ -13,7 +13,10 @@
 //	   verdict about the hardware
 //	3  anything else: xpu-smi could not be run at all, a component never
 //	   reached a PASS/FAIL result, or the JSON could not be parsed — the
-//	   hardware is UNJUDGED
+//	   hardware is UNJUDGED. When xpu-smi produced nothing usable and a
+//	   Level Zero user-mode library is missing from the image, the reason
+//	   names it ("zeInit cannot succeed: ... libze_intel_gpu.so.1 ..."; see
+//	   umd.go)
 //
 // There is deliberately no exit 2 (Skip) path yet. XPU Manager's own component
 // result enum (xpum_diag_task_result_t) has no distinct "not applicable to
@@ -98,7 +101,8 @@ func run(stdout *os.File) int {
 		if runErr != nil {
 			reason = "xpu-smi diag: " + runErr.Error()
 		}
-		return finish(stdout, exitError, markerError, reason)
+		return finish(stdout, exitError, markerError,
+			explainNoResult(reason, umdSearchDirs(os.Getenv), out.String(), errOut.String()))
 	}
 
 	d := decide(out.Bytes())
@@ -110,6 +114,13 @@ func run(stdout *os.File) int {
 		metric("tests_passed", strconv.Itoa(d.Passed))
 		metric("tests_failed", strconv.Itoa(d.Failed))
 		metric("tests_incomplete", strconv.Itoa(d.Incomplete))
+	}
+
+	if d.Verdict == verdictError && d.Total == 0 {
+		// Nothing was measured. If the Level Zero user-mode stack is not in
+		// this image, say which part: that is the likely reason on a node
+		// whose device plugin grants /dev/dri and nothing else (umd.go).
+		d.Reason = explainNoResult(d.Reason, umdSearchDirs(os.Getenv), out.String(), errOut.String())
 	}
 
 	switch d.Verdict {

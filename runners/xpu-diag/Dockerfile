@@ -10,21 +10,29 @@
 # What this image contains and where each piece's licence comes from:
 #   - our source                              Apache-2.0
 #   - Intel XPU Manager (xpu-smi, DAEMONLESS)  MIT     (built from source, binary shipped)
-#   - LevelZero Loader (libze_loader)          MIT     (prebuilt .deb, binary shipped)
+#   - Level Zero loader (libze_loader)         MIT     (prebuilt .deb, binary shipped)
+#   - Level Zero GPU driver (libze_intel_gpu,  MIT     (prebuilt .deb, binary shipped)
+#     Intel compute-runtime)
+#   - Intel Graphics Compiler (libigc,         MIT     (prebuilt .deb, binary shipped; the
+#     libiga64)                                third-party notices for the LLVM and
+#                                               Khronos code inside it ship alongside)
+#   - Intel GMM library (libigdgmm)            MIT     (prebuilt .deb, binary shipped)
+#   - zlib, zstd (libz, libzstd)               Zlib / BSD-3-Clause (Debian trixie, copied
+#                                               unmodified: libigc links them)
 #   - grpc, metee, igsc                        Apache-2.0 (built-from-source BUILD-TIME
 #                                               dependencies of the xpumanager CMake
 #                                               build; not known to be linked into the
 #                                               DAEMONLESS xpu-smi binary specifically —
 #                                               see the licence note in the final stage)
-# Nothing here is NVIDIA- or AMD- licensed; there is no equivalent of the
-# "runner images ship no NVIDIA-licensed redistributable libraries" constraint
-# for this vendor, because unlike CUDA/DCGM, Intel's whole stack down to
-# XPU Manager itself is permissively licensed. See docs/dev/spike-intel-xpu-manager.md
-# point 1 for the verification this claim rests on and what is NOT yet verified
-# (whether the shipped GPU-specific Level Zero BACKEND — intel-level-zero-gpu,
-# also MIT, but tied to the installed driver version the way libcuda.so.1 is —
-# should be baked in or host-supplied; this Dockerfile takes the host-supplied
-# position, unverified, by analogy with every other vendor runner in this repo).
+# Nothing here is NVIDIA- or AMD- licensed, and nothing here is copyleft: every
+# Intel component above is MIT or Apache-2.0, and the compute-runtime release
+# this image takes has no libnl dependency (the Intel apt-repository builds
+# do, and libnl is LGPL-2.1 -- taking those would be a new maintainer decision,
+# see README.md "Licensing"). The GPU user-mode driver IS baked in, unlike the
+# NVIDIA runners' libcuda.so.1: Intel's Kubernetes GPU device plugin exposes
+# only /dev/dri device nodes and injects no user-mode library, and its README
+# says the user-mode driver inside the container must match the node's kernel
+# driver. See README.md "Level Zero user-mode driver" for the sources.
 #
 # The build stage below is adapted from Intel's own OFFICIAL build recipe
 # (builder/Dockerfile.builder-ubuntu22.04 and BUILDING.md in intel/xpumanager's
@@ -44,6 +52,12 @@ ARG GO_IMAGE=golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bc
 # safer" edit.
 ARG BUILDER_IMAGE=ubuntu:jammy-20220801@sha256:34fea4f31bf187bc915536831fd0afc9d214755bf700b5cdb1336c82516d154e
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
+# Stage that assembles the Level Zero user-mode driver root. Same Debian 13
+# (trixie) base as RUNTIME_IMAGE's distro, so the ldd check below resolves
+# libraries against the glibc and libstdc++ the final image will really run
+# with; it is also where libz and libzstd come from (distroless has neither).
+# The digest is the one the other trixie-based runners here already pin.
+ARG UMD_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 FROM ${BUILDER_IMAGE} AS xpumanager-build
 
@@ -189,6 +203,90 @@ RUN set -eu; \
     fi; \
     mkdir -p /out && install -m 0755 "${bin}" /out/xpu-smi
 
+# ── Level Zero user-mode driver ────────────────────────────────────────────
+# Intel's Kubernetes GPU device plugin hands a pod /dev/dri nodes and nothing
+# else, so the GPU user-mode driver (UMD) has to be IN this image, and it has
+# to match the node's kernel driver (KMD). Without libze_intel_gpu.so.1 the
+# Level Zero loader finds no driver and zeInit fails. Sources are in README.md.
+#
+# The set below is one compute-runtime release and the exact IGC / GMM /
+# loader builds ITS release notes name (intel/compute-runtime 26.44.40734.8:
+# intel-graphics-compiler v2.43.9, intel-gmmlib 22.10.2, level-zero v1.34.0),
+# not whatever the newest of each happens to be on build day. Bumping one means
+# bumping the set and re-running the hardware step; the NEO build is the one
+# that has to agree with the node's kernel driver (README.md).
+FROM ${UMD_IMAGE} AS umd
+
+ARG NEO_VERSION=26.44.40734.8
+ARG NEO_L0_URL=https://github.com/intel/compute-runtime/releases/download/26.44.40734.8/libze-intel-gpu1_26.44.40734.8-0_amd64.deb
+ARG GMM_URL=https://github.com/intel/compute-runtime/releases/download/26.44.40734.8/libigdgmm12_22.10.2_amd64.deb
+ARG IGC_URL=https://github.com/intel/intel-graphics-compiler/releases/download/v2.43.9/intel-igc-core-2_2.43.9+23453_amd64.deb
+ARG L0_LOADER_URL=https://github.com/oneapi-src/level-zero/releases/download/v1.34.0/libze1_1.34.0+u24.04_amd64.deb
+ARG L0_LICENSE_URL=https://raw.githubusercontent.com/oneapi-src/level-zero/v1.34.0/LICENSE
+# SHA-256 of each file fetched above, checked with `sha256sum -c` before dpkg
+# touches it. The first three are the values Intel publishes (the release's
+# ww44.sum for compute-runtime and gmm, the IGC release notes for IGC); the
+# loader and licence values are from files inspected when pinning. A mismatch
+# fails the build; it is never a reason to bypass the check.
+ARG NEO_L0_SHA256=9e0a335ffeee6d38974b275d074ef2a95c48ddddbd507af810418857278e8142
+ARG GMM_SHA256=053fceadb84a1d2f9a30a0d1bc9b16424b3f1a90cc49900fcd80aadcf25c8a4d
+ARG IGC_SHA256=552916f771d8ec69a04e88f7c5a760f29c9cb2302dbf721ebde2144eae94817f
+ARG L0_LOADER_SHA256=45210e4549cd965ad7b9f160eefe53cbcdba01af341bea7ac7ba0aedeeb613ba
+ARG L0_LICENSE_SHA256=f2e82047a47ca742088331ae2bc85b97949ed1e97dfa057cdafd03e8709fc0a2
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    apt-get install --no-install-recommends -y ca-certificates wget && \
+    rm -rf /var/lib/apt/lists/*
+
+# dpkg-deb -x unpacks without running maintainer scripts or resolving
+# dependencies (the final image has no dpkg); the closure is checked by ldd
+# below instead. IGC installs under /usr/local/lib, which is not on the glibc
+# default search path in the final image (no ld.so.conf there), so its
+# libraries move next to the others, in a directory both glibc and the Level
+# Zero loader's driver discovery search.
+RUN set -eu; mkdir /dl /umd; cd /dl; \
+    wget -q "${NEO_L0_URL}" -O neo-l0.deb && \
+    wget -q "${GMM_URL}" -O gmm.deb && \
+    wget -q "${IGC_URL}" -O igc.deb && \
+    wget -q "${L0_LOADER_URL}" -O loader.deb && \
+    wget -q "${L0_LICENSE_URL}" -O L0-LICENSE && \
+    echo "${NEO_L0_SHA256}  neo-l0.deb" | sha256sum -c - && \
+    echo "${GMM_SHA256}  gmm.deb" | sha256sum -c - && \
+    echo "${IGC_SHA256}  igc.deb" | sha256sum -c - && \
+    echo "${L0_LOADER_SHA256}  loader.deb" | sha256sum -c - && \
+    echo "${L0_LICENSE_SHA256}  L0-LICENSE" | sha256sum -c - && \
+    for d in neo-l0 gmm igc loader; do dpkg-deb -x "${d}.deb" /umd; done && \
+    mkdir -p /umd/usr/lib/x86_64-linux-gnu && \
+    mv /umd/usr/local/lib/libigc.so.2* /umd/usr/local/lib/libiga64.so.2* /umd/usr/lib/x86_64-linux-gnu/ && \
+    cp -L /usr/lib/x86_64-linux-gnu/libz.so.1 /usr/lib/x86_64-linux-gnu/libzstd.so.1 /umd/usr/lib/x86_64-linux-gnu/ && \
+    mkdir -p /umd/usr/share/licenses/intel-umd && \
+    cp /dl/L0-LICENSE /umd/usr/share/licenses/intel-umd/level-zero-LICENSE && \
+    cp /umd/usr/local/lib/igc2/NOTICES.txt /umd/usr/share/licenses/intel-umd/intel-graphics-compiler-NOTICES.txt && \
+    cp /umd/usr/share/doc/libze-intel-gpu1/copyright /umd/usr/share/licenses/intel-umd/compute-runtime-copyright && \
+    cp /umd/usr/share/doc/libigdgmm12/copyright /umd/usr/share/licenses/intel-umd/gmmlib-copyright && \
+    printf '%s\n' \
+      "compute-runtime ${NEO_VERSION} (libze-intel-gpu1)" \
+      "intel-graphics-compiler 2.43.9 (intel-igc-core-2)" \
+      "intel-gmmlib 22.10.2 (libigdgmm12)" \
+      "level-zero loader 1.34.0 (libze1)" \
+      > /umd/usr/share/licenses/intel-umd/VERSIONS.txt && \
+    rm -rf /umd/usr/local /umd/usr/share/doc /dl
+
+# Fail the build if the driver's dependency closure does not resolve against
+# this root plus the final image's glibc/libstdc++ family (Debian 13): a
+# missing library or a symbol version newer than that glibc would otherwise
+# only appear as a zeInit failure on a real node.
+RUN set -eu; \
+    for lib in libze_loader.so.1 libze_intel_gpu.so.1 libigc.so.2 libigdgmm.so.12; do \
+      [ -e "/umd/usr/lib/x86_64-linux-gnu/${lib}" ] || { echo "umd root is missing ${lib}" >&2; exit 1; }; \
+      out="$(LD_LIBRARY_PATH=/umd/usr/lib/x86_64-linux-gnu ldd "/umd/usr/lib/x86_64-linux-gnu/${lib}" 2>&1)"; \
+      echo "== ${lib}"; echo "${out}"; \
+      if echo "${out}" | grep -q 'not found'; then \
+        echo "refusing to build: ${lib} has an unresolved dependency" >&2; exit 1; \
+      fi; \
+    done
+
 # ── our wrapper ────────────────────────────────────────────────────────────
 FROM ${GO_IMAGE} AS wrapper-build
 WORKDIR /src
@@ -212,19 +310,14 @@ RUN CGO_ENABLED=0 go build -o /out/xpu-diag .
 # cc-debian13's glibc/libstdc++ cover xpu-smi's C++ runtime needs; it is the
 # same base dcgm-diag and memory-bw use for the same reason.
 #
-# NOT INCLUDED, and this is the load-bearing unverified assumption the spike
-# report names: the GPU-specific Level Zero backend (intel-level-zero-gpu /
-# compute-runtime) and the in-tree i915/xe kernel driver. Both are MIT and
-# COULD legally be baked in — unlike NVIDIA's CUDA userspace, nothing here is
-# licence-blocked — but the backend is tied to the exact installed driver
-# version the way libcuda.so.1 is, and the kernel driver can never be baked
-# into any container regardless of vendor. This image ships only the
-# vendor-neutral level-zero LOADER; the GPU backend is expected to be
-# supplied by the host, by analogy with every other accelerator runner in
-# this project. That analogy is exactly what needs checking on real hardware
-# before this assumption is trusted — see docs/dev/spike-intel-xpu-manager.md.
+# The Level Zero loader and the GPU user-mode driver ARE included (the `umd`
+# stage above), because nothing injects them: see that stage's comment. What
+# can never be baked in is the in-tree/DKMS kernel driver (i915 or xe), which
+# belongs to the node; the user-mode driver here has to be one that speaks to
+# the node's kernel driver (README.md says which).
 FROM ${RUNTIME_IMAGE}
 
+COPY --from=umd /umd/ /
 COPY --from=xpumanager-build /out/xpu-smi /usr/local/bin/xpu-smi
 COPY --from=wrapper-build /out/xpu-diag /usr/local/bin/xpu-diag
 
