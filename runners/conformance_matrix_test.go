@@ -1039,7 +1039,9 @@ var conformanceMatrix = map[string]conformance{
 		caseFewerDevices: {"common/device_fold_test.cc"},
 	}),
 	"thermal-soak-rocm": gpuRow(map[caseID][]string{
-		caseFewerDevices: {"common/device_fold_test.cc"},
+		caseFewerDevices:      {"common/device_fold_test.cc"},
+		caseTelemetryMissing:  {amdTelemetryMissingTest},
+		caseCounterUnreadable: {amdTelemetryUnreadableTest},
 	}),
 }
 
@@ -1049,6 +1051,18 @@ var conformanceMatrix = map[string]conformance{
 // that cannot be read at either end is omitted, never zeroed (a counter
 // unreadable).
 const amdRASTest = "common/amd_ras_test.cc:gpu_vram_bad_pages"
+
+// thermal-soak-rocm's soak (soak_core_rocm.h) reads gpu_metrics VR temperature
+// and rail power, the hwmon fan and the pp_dpm_fclk/socclk ladders through
+// amd_health.h (#663). amd_telemetry_test.cc drives those readers over
+// the kernel's own gpu_metrics layouts: a file or sensor that is not there is
+// Absent (the key is left out, a passively cooled part has no fan), and one
+// that cannot be parsed, or a table whose header states no unit, is Unknown and
+// never a number.
+const (
+	amdTelemetryMissingTest    = "thermal-soak-rocm/amd_telemetry_test.cc:no gpu_metrics file: both Absent"
+	amdTelemetryUnreadableTest = "thermal-soak-rocm/amd_telemetry_test.cc:an unparsable pwm1 is Unknown, never 0%"
+)
 
 // cxxRow is a C++/CUDA/HIP runner's row: what the host-side tests cover, and
 // every other required case a gap until the host harness runs it.

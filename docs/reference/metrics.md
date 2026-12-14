@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 868 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 877 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -1385,6 +1385,14 @@ CPUs whose cpufreq governor is performance. Gate GreaterThanOrEqual the platform
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `cpuPowerMaxW`
+
+peak CPU-core power from the amdgpu gpu_metrics table (average_cpu_power, or average_all_core_power on the v3 table); only the APU tables carry it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `cpuSoakThroughputFloorPct`
 
 the worst measurement window's completed kernel iterations across every worker, as a percentage of the best window's: 100 is a CPU that held its throughput for the whole soak, and a part that throttles or loses a core once hot reads lower
@@ -2328,6 +2336,22 @@ present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
+### `fclkMinMHz`
+
+lowest active data-fabric clock level sampled under load, from amdgpu pp_dpm_fclk's active-level marker
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `fclkRatedMHz`
+
+top level of the data-fabric clock ladder amdgpu pp_dpm_fclk lists; the ceiling fclkMinMHz is read against
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `fecCorrectedBitsDelta`
 
 bits the FEC corrected on received traffic over the window, summed over the ports read. Read through the ethtool statistics ioctl from the driver's own counter names (mlx5_core and bnxt_en), over the window set by FINGERPRINT_PROBE_PHY_WINDOW_SECONDS. n/a with no window, when no port could be read, when any port read lacks the figure on its driver (the ioctl does not carry every figure on every driver), or when a counter went backwards. Corrected bits are the FEC doing its job: compare with fleet peers or gate preFecBer, rather than Equal 0
@@ -2671,6 +2695,14 @@ spread of achievedTflops across the node's devices in one window of the same GEM
 - A cross-device spread, (best − worst) / best × 100.
 
 Emitted by: [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm)
+
+### `gfxPowerMaxW`
+
+peak graphics-rail power from the amdgpu gpu_metrics table (average_gfx_power); only the APU tables carry it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `gfxTarget`
 
@@ -5433,7 +5465,7 @@ highest commanded fan speed, as a percentage of the product's maximum, across th
 
 **Unit** `Pct` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
-Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `peakFmaThroughputTflops`
 
@@ -6432,6 +6464,38 @@ how many times the server end started perftest for a window during a soak: a lis
 
 Emitted by: [fabric-soak](runners.md#fabric-soak)
 
+### `socPowerMaxW`
+
+peak SoC-rail power from the amdgpu gpu_metrics table (average_soc_power); only the v2 APU table carries it
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socclkMinMHz`
+
+lowest active SoC clock level sampled under load, from amdgpu pp_dpm_socclk's active-level marker
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socclkRatedMHz`
+
+top level of the SoC clock ladder amdgpu pp_dpm_socclk lists; the ceiling socclkMinMHz is read against
+
+**Unit** `MHz` · **Use** Evidence (a threshold on it is refused) · **Across windows** Min · **Across ranks** Min
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
+### `socketPowerMaxW`
+
+peak socket power the amdgpu gpu_metrics table reports (curr_socket_power, or average_socket_power on the APU tables); the SMU's own figure, beside the hwmon power reading
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
+
 ### `streamArrayBasis`
 
 "fallback" when no L3 size was published and STREAM used a fixed 256 MiB array. A label
@@ -6791,6 +6855,14 @@ index of the device whose temp slope is the worst (lowest for a quantity that sh
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: the operator, internal/controller (trends across soak segments), not a runner.
+
+### `tempVrMaxC`
+
+peak voltage-regulator temperature, the hottest VR sensor the amdgpu gpu_metrics table reports (temperature_vrsoc, and on the attribute-stream tables every VR_TEMP_* rail); absent on tables whose header states no unit
+
+**Unit** `C` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
+
+Emitted by: [gpu-burn-rocm](runners.md#gpu-burn-rocm), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak-rocm](runners.md#thermal-soak-rocm)
 
 ### `testsWarned`
 

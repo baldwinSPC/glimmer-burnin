@@ -93,6 +93,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -498,6 +499,271 @@ inline ThrottleSample ReadThrottle(const std::filesystem::path &device) {
 		return s;
 	}
 	return ParseGpuMetrics(raw);
+}
+
+// ── gpu_metrics telemetry (#663) ────────────────────────────────────────────
+//
+// Beyond throttle status, gpu_metrics carries voltage-regulator temperatures and
+// per-rail power that hwmon does not expose. Only the revisions whose UNITS the
+// kernel header states are decoded; a figure whose unit is a guess is not a
+// measurement. From kgd_pp_interface.h (the same blob as gpu_metrics_upstream.h,
+// commit ad6eb088a508d927641c8a76d1ca7911dfb7c80b):
+//
+//   v1_4..v1_8 (MI300-class, smu_v13_0_6/12): "Temperature (Celsius)"
+//              temperature_vrsoc (u16) at offset 8; "Power (Watts)"
+//              curr_socket_power (u16) at offset 10. No fan field, no per-rail
+//              power, no fclk.
+//   v1_9       self-describing attributes, each carrying its unit in the
+//              encoding (AMDGPU_METRICS_UNIT_TEMP_1 = Celsius, POWER_1 = Watts).
+//              TEMPERATURE_VRSOC (id 2) and the VR_TEMP_* rails (ids 60..80)
+//              are VR temperatures; CURR_SOCKET_POWER (id 3) is socket power.
+//              An attribute whose unit is not the one expected is skipped.
+//   v2_4       "Power/Energy (unit: mW)": average_socket_power, _cpu_power,
+//              _soc_power, _gfx_power (u16) at 40, 42, 44, 46.
+//   v3_0       "[mW]": average_socket_power (u32) at 112, average_gfx_power
+//              (u32) at 124, average_all_core_power (u32, "sum of core power
+//              across all cores") at 132.
+//
+// v1_0..v1_3 and v2_0..v2_3 carry VR temperatures and power too, but their
+// header states no unit, so they are Unknown here, never a number. The offsets
+// are recomputed from the verbatim structs by amd_telemetry_test.cc. An all-ones
+// field is the driver's "not populated" marker and is left out, not zeroed.
+
+struct Telemetry {
+	State state = State::Unknown;  // Value: a revision decoded here was read
+	std::optional<double> vrTempMaxC;  // hottest VR sensor in this table
+	std::optional<double> socketPowerW;
+	std::optional<double> gfxPowerW;
+	std::optional<double> socPowerW;
+	std::optional<double> cpuPowerW;
+	std::string why;  // for Unknown
+};
+
+namespace detail {
+
+// enum amdgpu_metrics_attr_id / amdgpu_metrics_attr_unit values (the test pins
+// them to the upstream enums).
+constexpr int kAttrTemperatureVrsoc = 2;
+constexpr int kAttrCurrSocketPower = 3;
+constexpr int kAttrVrTempFirst = 60;  // AMDGPU_METRICS_ATTR_ID_VR_TEMP_VDDCR_SOCIO_A
+constexpr int kAttrVrTempLast = 80;   // AMDGPU_METRICS_ATTR_ID_VR_TEMP_VDDAN_075
+constexpr int kUnitTemp1 = 2;         // AMDGPU_METRICS_UNIT_TEMP_1, degrees Celsius
+constexpr int kUnitPower1 = 3;        // AMDGPU_METRICS_UNIT_POWER_1, watts
+
+inline void MaxInto(std::optional<double> *dst, double v) {
+	if (!*dst || v > **dst) *dst = v;
+}
+
+// Field reads one little-endian field and drops the all-ones marker.
+inline bool Field(const std::string &raw, size_t off, int width, double scale, std::optional<double> *dst) {
+	unsigned long long v = 0;
+	if (!ReadLE(raw, off, width, &v)) return false;
+	const unsigned long long ones = width == 8 ? ~0ULL : ((1ULL << (8 * width)) - 1);
+	if (v != ones) *dst = static_cast<double>(v) * scale;
+	return true;
+}
+
+inline bool TelemetryAttrStream(const std::string &raw, Telemetry *t) {
+	unsigned long long n = 0;
+	if (!ReadLE(raw, 4, 4, &n) || n > 4096) return false;
+	size_t off = 8;
+	static const int kTypeBytes[] = {1, 1, 2, 2, 4, 4, 8, 8};
+	for (unsigned long long i = 0; i < n; i++) {
+		unsigned long long enc = 0;
+		if (!ReadLE(raw, off, 8, &enc)) return false;
+		const int unit = static_cast<int>((enc >> 24) & 0xFF);
+		const int type = static_cast<int>((enc >> 20) & 0xF);
+		const int id = static_cast<int>((enc >> 10) & 0x3FF);
+		const unsigned long long inst = enc & 0x3FF;
+		if (type >= 8 || inst == 0) return false;
+		const int w = kTypeBytes[type];
+		const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(inst);
+		off += 8;
+		if (off + bytes > raw.size()) return false;
+		const bool signedType = (type % 2) == 1;
+		const bool vr = id == kAttrTemperatureVrsoc || (id >= kAttrVrTempFirst && id <= kAttrVrTempLast);
+		const bool power = id == kAttrCurrSocketPower;
+		if (!signedType && ((vr && unit == kUnitTemp1) || (power && unit == kUnitPower1))) {
+			for (unsigned long long k = 0; k < inst; k++) {
+				std::optional<double> v;
+				if (!Field(raw, off + k * w, w, 1.0, &v)) return false;
+				if (!v) continue;
+				if (vr) MaxInto(&t->vrTempMaxC, *v);
+				else MaxInto(&t->socketPowerW, *v);
+			}
+		}
+		off += bytes;
+	}
+	return off == raw.size();
+}
+
+}  // namespace detail
+
+// ParseGpuMetricsTelemetry decodes VR temperatures and rail power from a raw
+// gpu_metrics table. See the section comment for which revisions are read.
+inline Telemetry ParseGpuMetricsTelemetry(const std::string &raw) {
+	Telemetry t;
+	if (raw.size() < 4) {
+		t.why = "short";
+		return t;
+	}
+	unsigned long long size = 0;
+	detail::ReadLE(raw, 0, 2, &size);
+	const int format = static_cast<unsigned char>(raw[2]);
+	const int content = static_cast<unsigned char>(raw[3]);
+	const std::string rev = "rev" + std::to_string(format) + "." + std::to_string(content);
+	if (size != raw.size()) {
+		t.why = rev + "-size";
+		return t;
+	}
+	bool ok = false;
+	if (format == 1 && content == 9) {
+		ok = detail::TelemetryAttrStream(raw, &t);
+		if (!ok) t.why = rev + "-malformed";
+	} else if (format == 1 && content >= 4 && content <= 8) {
+		const detail::MetricsLayout *l = detail::FindLayout(format, content);
+		ok = l != nullptr && size == l->size && detail::Field(raw, 8, 2, 1.0, &t.vrTempMaxC) &&
+		     detail::Field(raw, 10, 2, 1.0, &t.socketPowerW);
+		if (!ok) t.why = rev + "-size";
+	} else if (format == 2 && content == 4) {
+		ok = size == 168 && detail::Field(raw, 40, 2, 1e-3, &t.socketPowerW) &&
+		     detail::Field(raw, 42, 2, 1e-3, &t.cpuPowerW) && detail::Field(raw, 44, 2, 1e-3, &t.socPowerW) &&
+		     detail::Field(raw, 46, 2, 1e-3, &t.gfxPowerW);
+		if (!ok) t.why = rev + "-size";
+	} else if (format == 3 && content == 0) {
+		ok = size == 264 && detail::Field(raw, 112, 4, 1e-3, &t.socketPowerW) &&
+		     detail::Field(raw, 124, 4, 1e-3, &t.gfxPowerW) && detail::Field(raw, 132, 4, 1e-3, &t.cpuPowerW);
+		if (!ok) t.why = rev + "-size";
+	} else {
+		t.why = rev + "-units-not-stated";
+	}
+	if (!ok) {
+		t = Telemetry{State::Unknown, {}, {}, {}, {}, {}, t.why};
+		return t;
+	}
+	t.state = State::Value;
+	return t;
+}
+
+// ReadGpuMetrics reads device/gpu_metrics ONCE and decodes both the throttle
+// state and the telemetry from it: reading the file asks the SMU for a fresh
+// table, so the soak should not do it twice per sample. A missing file on a
+// bound device is Absent for both.
+inline void ReadGpuMetrics(const std::filesystem::path &device, ThrottleSample *thr, Telemetry *tel) {
+	*thr = ThrottleSample{};
+	*tel = Telemetry{};
+	std::error_code ec;
+	if (device.empty() || !std::filesystem::is_directory(device, ec)) return;
+	const auto f = device / "gpu_metrics";
+	const bool exists = std::filesystem::exists(f, ec);
+	if (ec) return;
+	if (!exists) {
+		thr->state = State::Absent;
+		tel->state = State::Absent;
+		return;
+	}
+	std::string raw;
+	if (!detail::ReadAll(f, &raw)) {
+		thr->why = tel->why = "unreadable";
+		return;
+	}
+	*thr = ParseGpuMetrics(raw);
+	*tel = ParseGpuMetricsTelemetry(raw);
+}
+
+// ── hwmon fan and DPM clocks (#663) ─────────────────────────────────────────
+
+// FanReading is the fan's commanded level as a percentage of its maximum. The
+// kernel's amdgpu hwmon interface (docs.kernel.org/gpu/amdgpu/thermal.html)
+// documents pwm1 as the "pulse width modulation fan level (0-255)" and pwm1_max
+// as its maximum; the percentage is pwm1 / pwm1_max, with 255 when pwm1_max is
+// not there. A card with no pwm1 (a passively cooled OAM or an APU) is Absent.
+struct FanReading {
+	State state = State::Unknown;
+	double pct = 0;
+};
+
+inline FanReading ReadFanPct(const std::filesystem::path &hwmon) {
+	FanReading r;
+	std::error_code ec;
+	if (hwmon.empty() || !std::filesystem::is_directory(hwmon, ec)) return r;
+	const auto f = hwmon / "pwm1";
+	const bool exists = std::filesystem::exists(f, ec);
+	if (ec) return r;
+	if (!exists) {
+		r.state = State::Absent;
+		return r;
+	}
+	std::string body;
+	unsigned long long level = 0, max = 255;
+	if (!detail::ReadAll(f, &body) || !detail::ParseCount(body, &level)) return r;
+	const auto mf = hwmon / "pwm1_max";
+	if (std::filesystem::exists(mf, ec)) {
+		std::string mb;
+		if (!detail::ReadAll(mf, &mb) || !detail::ParseCount(mb, &max)) return r;
+	}
+	if (max == 0 || level > max) return r;
+	r.state = State::Value;
+	r.pct = 100.0 * static_cast<double>(level) / static_cast<double>(max);
+	return r;
+}
+
+// DpmReading is one pp_dpm_<clock> ladder: the level marked active ("1:
+// 1600Mhz *") and the ladder's top, in MHz. The kernel documents pp_dpm_fclk
+// ("Vega20 and later") and pp_dpm_socclk ("Vega10 and later") beside
+// pp_dpm_sclk; the soak's sclk reader already relies on the same active-level
+// marker. A file that is not there is Absent; one with no active level, or a
+// line that does not parse, is Unknown.
+struct DpmReading {
+	State state = State::Unknown;
+	double currentMHz = 0;
+	double topMHz = 0;
+};
+
+inline DpmReading ParseDpm(const std::string &text) {
+	DpmReading r;
+	bool active = false, any = false;
+	std::istringstream in(text);
+	std::string line;
+	while (std::getline(in, line)) {
+		while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
+		if (line.empty()) continue;
+		const auto colon = line.find(':');
+		if (colon == std::string::npos) return DpmReading{};
+		size_t i = colon + 1;
+		while (i < line.size() && line[i] == ' ') i++;
+		size_t j = i;
+		while (j < line.size() && std::isdigit(static_cast<unsigned char>(line[j]))) j++;
+		if (j == i) return DpmReading{};
+		const std::string unit = line.substr(j, 3);
+		if (unit != "Mhz" && unit != "MHz") return DpmReading{};
+		const double mhz = std::stod(line.substr(i, j - i));
+		any = true;
+		if (mhz > r.topMHz) r.topMHz = mhz;
+		if (line.back() == '*') {
+			active = true;
+			r.currentMHz = mhz;
+		}
+	}
+	if (!any || !active) return DpmReading{};
+	r.state = State::Value;
+	return r;
+}
+
+inline DpmReading ReadDpm(const std::filesystem::path &device, const char *file) {
+	std::error_code ec;
+	if (device.empty() || !std::filesystem::is_directory(device, ec)) return DpmReading{};
+	const auto f = device / file;
+	const bool exists = std::filesystem::exists(f, ec);
+	if (ec) return DpmReading{};
+	if (!exists) {
+		DpmReading r;
+		r.state = State::Absent;
+		return r;
+	}
+	std::string body;
+	if (!detail::ReadAll(f, &body)) return DpmReading{};
+	return ParseDpm(body);
 }
 
 // ThrottleAcc folds one device's samples over its window.
