@@ -5667,6 +5667,56 @@ var registry = map[string]Metric{
 		Aggregation:  AggMax,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	// Rack readings (#954): judged against the DEVICE'S OWN limits (a
+	// Sensor's Thresholds, a PowerSupply's LineInputStatus) or the site's.
+	"powerShelfPhaseImbalancePct": {
+		Name: "powerShelfPhaseImbalancePct", Unit: UnitPercent,
+		Description:  "the worst current imbalance between the phases of any power-shelf input circuit (PowerDistribution.Mains), over every sample of the redfish-oob window: the circuit's own UnbalancedCurrentPercent where it reports one, else (max-min)/mean of PolyPhaseCurrentAmps Line1-3. n/a where no shelf publishes its Mains or no circuit reports more than one phase (a single-phase feed has no imbalance). The limit is the site's: no platform publishes one",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"powerShelfVoltageImbalancePct": {
+		Name: "powerShelfVoltageImbalancePct", Unit: UnitPercent,
+		Description:  "the worst voltage imbalance between the phases of any power-shelf input circuit, over the redfish-oob window: the circuit's UnbalancedVoltagePercent, else (max-min)/mean of PolyPhaseVoltage line-to-neutral (else line-to-line) readings. A site limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"psuInputOutOfRange": {
+		Name: "psuInputOutOfRange", Unit: UnitNone,
+		Description:  "present power supplies (chassis PowerSubsystem, power-shelf PowerSupplies or legacy Power) whose line input the supply itself reports bad — LineInputStatus LossOfInput or OutOfRange, or a legacy LineInputVoltage outside every declared InputRanges window — the MOST in any sample. n/a where no supply reports LineInputStatus or a bounded legacy range: current PowerSupply InputRanges carry no voltage bounds to compare with",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"fanBelowLowerThreshold": {
+		Name: "fanBelowLowerThreshold", Unit: UnitNone,
+		Description:  "present fans whose reading was below their OWN LowerCritical or LowerFatal threshold (the Sensor a ThermalSubsystem Fan's SpeedPercent names, or a legacy Thermal fan's LowerThresholdCritical/Fatal), the MOST in any sample. n/a where no fan declares a lower threshold",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"sensorsBeyondThreshold": {
+		Name: "sensorsBeyondThreshold", Unit: UnitNone,
+		Description:  "chassis Sensors whose Reading was past their OWN critical or fatal threshold (below LowerCritical/LowerFatal or above UpperCritical/UpperFatal; a Disabled threshold is ignored), the MOST in any sample. Unlike sensorsCritical it does not wait for the BMC to change Health. n/a where no sensor declares such a threshold",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"chassisPowerMaxW": {
+		Name: "chassisPowerMaxW", Unit: UnitWatts,
+		Description:  "the highest single Chassis EnvironmentMetrics.PowerWatts reading in the redfish-oob window. Evidence: nested chassis (a rack holding trays) report overlapping totals, so no sum is taken and no limit is implied",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"trayCoolantSupplyTempMaxC": {
+		Name: "trayCoolantSupplyTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest supply (cold-plate inlet) temperature any chassis ThermalSubsystem CoolantConnector — a tray's own loop, not a CDU's — reported in the redfish-oob window. A site or rack-vendor limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"trayCoolantReturnTempMaxC": {
+		Name: "trayCoolantReturnTempMaxC", Unit: UnitCelsius,
+		Description:  "the hottest return (cold-plate outlet) temperature any chassis ThermalSubsystem CoolantConnector reported in the redfish-oob window. A site or rack-vendor limit",
+		Aggregation:  AggMax,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"fanUnhealthy": {
 		Name: "fanUnhealthy", Unit: UnitNone,
 		Description:  "present fans (ThermalSubsystem/Fans, or legacy Thermal.Fans) whose Status.Health was Warning or Critical, the MOST in any sample",
@@ -5773,7 +5823,7 @@ var registry = map[string]Metric{
 	// gates through <metric>Conformant. Distinct versions, sorted.
 	"psuFirmwareVersions": {
 		Name: "psuFirmwareVersions", Unit: UnitNone,
-		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply",
+		Description:  "distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, a power shelf's PowerDistribution.PowerSupplies, or the deprecated Power.PowerSupplies; a supply reachable two ways counted once), sorted. A label. n/a when any present supply reports none, or there is no supply",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

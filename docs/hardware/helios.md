@@ -58,7 +58,7 @@ Thresholdless with `spec.baseline: true`; `spec.preflight: {}` on every run.
 
 | Step | Kind(s) | Scope | Source | Duration | Expected |
 |---|---|---|---|---|---|
-| H2.1 rack at rest, out of band | `redfish-oob` (site build) | Node, off-node pod | `config/samples/redfish-oob.yaml` | 10 min | leak detectors and CDUs found and OK |
+| H2.1 rack at rest, out of band | `redfish-oob` (site build) | Node, off-node pod | `config/samples/redfish-oob.yaml` | 10 min | leak detectors and CDUs found and OK; `psuInputOutOfRange`, `fanBelowLowerThreshold`, `sensorsBeyondThreshold` 0 or n/a |
 | H2.2 trays at rest | `fingerprint-probe`, `host-health` | Rack | `fingerprint-probe.yaml`, `node-acceptance.yaml` | about 15 min per wave | 72 GPUs; the per-tray count read, not assumed |
 | H2.3 host and storage | `memory-stress`, `disk-io` | Rack | `node-acceptance.yaml`, `disk-io.yaml` | about 15 min per wave | |
 | H2.4 scale-out fabric | `ib-write-bw` with `pairSchedule: {pattern: AllPairs}`; `tcp-baseline` | Pair | [pair-matrix.md](../pair-matrix.md) | 153 pairs | whether the Pensando NICs expose verbs is itself a finding |

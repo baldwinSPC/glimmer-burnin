@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 909 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 917 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -996,6 +996,14 @@ Emitted by: [host-health](runners.md#host-health)
 ThermalEquipment/CDUs members whose Status.Health was Warning or Critical, the MOST in any sample of the redfish-oob window
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `chassisPowerMaxW`
+
+the highest single Chassis EnvironmentMetrics.PowerWatts reading in the redfish-oob window. Evidence: nested chassis (a rack holding trays) report overlapping totals, so no sum is taken and no limit is implied
+
+**Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -2359,6 +2367,14 @@ symbol errors per bit received over the measurement on the WORST exercised port:
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
 Emitted by: [fabric-bw](runners.md#fabric-bw), [fabric-soak](runners.md#fabric-soak), [gpudirect-rdma](runners.md#gpudirect-rdma), [ib-write-bw](runners.md#ib-write-bw), [nccl](runners.md#nccl)
+
+### `fanBelowLowerThreshold`
+
+present fans whose reading was below their OWN LowerCritical or LowerFatal threshold (the Sensor a ThermalSubsystem Fan's SpeedPercent names, or a legacy Thermal fan's LowerThresholdCritical/Fatal), the MOST in any sample. n/a where no fan declares a lower threshold
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `fanUnhealthy`
 
@@ -5845,6 +5861,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 
+### `powerShelfPhaseImbalancePct`
+
+the worst current imbalance between the phases of any power-shelf input circuit (PowerDistribution.Mains), over every sample of the redfish-oob window: the circuit's own UnbalancedCurrentPercent where it reports one, else (max-min)/mean of PolyPhaseCurrentAmps Line1-3. n/a where no shelf publishes its Mains or no circuit reports more than one phase (a single-phase feed has no imbalance). The limit is the site's: no platform publishes one
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
 ### `powerShelfPowerPeakW`
 
 the highest total of every power shelf's PowerDistributionMetrics.PowerWatts reading in one sample, over the window. Evidence; the timed readings are the power-shelf.jsonl artifact, which the operator lines up with a Group pulse run (rackPulseShelfPeakW). Omitted when the service has shelves but no reading was read; n/a when it has no power shelf
@@ -5858,6 +5882,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 PowerEquipment/PowerShelves members whose Status.Health was Warning or Critical, the MOST in any sample
 
 **Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `powerShelfVoltageImbalancePct`
+
+the worst voltage imbalance between the phases of any power-shelf input circuit, over the redfish-oob window: the circuit's UnbalancedVoltagePercent, else (max-min)/mean of PolyPhaseVoltage line-to-neutral (else line-to-line) readings. A site limit
+
+**Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -5903,7 +5935,7 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `psuFirmwareVersions`
 
-distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, or the deprecated Power.PowerSupplies), sorted. A label. n/a when any present supply reports none, or there is no supply
+distinct PowerSupply.FirmwareVersion values of the present power supplies (PowerSubsystem.PowerSupplies, a power shelf's PowerDistribution.PowerSupplies, or the deprecated Power.PowerSupplies; a supply reachable two ways counted once), sorted. A label. n/a when any present supply reports none, or there is no supply
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5922,6 +5954,14 @@ Emitted by: the operator, pkg/verdict (manifest conformance), not a runner.
 the worst spread of output power across the delivering supplies of one power subsystem, (max-min)/mean x 100, over every sample of the redfish-oob window. n/a where no subsystem has two supplies reporting OutputPowerWatts
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `psuInputOutOfRange`
+
+present power supplies (chassis PowerSubsystem, power-shelf PowerSupplies or legacy Power) whose line input the supply itself reports bad — LineInputStatus LossOfInput or OutOfRange, or a legacy LineInputVoltage outside every declared InputRanges window — the MOST in any sample. n/a where no supply reports LineInputStatus or a bounded legacy range: current PowerSupply InputRanges carry no voltage bounds to compare with
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -6585,6 +6625,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 BMC event-log entries with Severity Warning that appeared during the redfish-oob window
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `sensorsBeyondThreshold`
+
+chassis Sensors whose Reading was past their OWN critical or fatal threshold (below LowerCritical/LowerFatal or above UpperCritical/UpperFatal; a Disabled threshold is ignored), the MOST in any sample. Unlike sensorsCritical it does not wait for the BMC to change Health. n/a where no sensor declares such a threshold
+
+**Unit** none · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [redfish-oob](runners.md#redfish-oob)
 
@@ -7297,6 +7345,22 @@ the selected transparent hugepage mode: always, madvise or never. A label; compa
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `trayCoolantReturnTempMaxC`
+
+the hottest return (cold-plate outlet) temperature any chassis ThermalSubsystem CoolantConnector reported in the redfish-oob window. A site or rack-vendor limit
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
+
+### `trayCoolantSupplyTempMaxC`
+
+the hottest supply (cold-plate inlet) temperature any chassis ThermalSubsystem CoolantConnector — a tray's own loop, not a CDU's — reported in the redfish-oob window. A site or rack-vendor limit
+
+**Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 ### `uefiBoot`
 

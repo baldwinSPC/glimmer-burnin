@@ -108,14 +108,15 @@ v1_14_0, SoftwareInventory v1_15_0, LogEntry v1_22_0):
 
 | class | path | metrics |
 |---|---|---|
-| power | `Chassis/*/PowerSubsystem` (`PowerSupplies`, `PowerSupplyRedundancy`, `PowerSupplies/*/Metrics.OutputPowerWatts`); legacy `Chassis/*/Power` only where PowerSubsystem is absent | `psuCount` (Min), `psuUnhealthy`, `psuRedundancyDegraded`, `psuImbalancePct` |
-| power shelves | `PowerEquipment/PowerShelves/*` (PowerDistribution, `EquipmentType: PowerShelf`), and each shelf's `Metrics.PowerWatts` | `powerShelfUnhealthy`, `powerShelfPowerPeakW` (Evidence; the highest per-sample sum across shelves, `n/a` with no shelves) |
-| thermal | `Chassis/*/ThermalSubsystem/Fans`; legacy `Thermal.Fans` / `Thermal.Temperatures` | `fanUnhealthy` |
-| sensors | `Chassis/*/Sensors/*` | `sensorsCritical`, `inletTempMaxC` (PhysicalContext `Intake`) |
+| power | `Chassis/*/PowerSubsystem` (`PowerSupplies`, `PowerSupplyRedundancy`, `PowerSupplies/*/Metrics.OutputPowerWatts` and `.InputVoltage`, `LineInputStatus`, `FirmwareVersion`); the shelves' own `PowerShelves/*/PowerSupplies` and `PowerSupplyRedundancy`; legacy `Chassis/*/Power` only where PowerSubsystem is absent. A supply reachable by two paths is counted once | `psuCount` (Min), `psuUnhealthy`, `psuRedundancyDegraded`, `psuImbalancePct`, `psuInputOutOfRange`; each supply's `FirmwareVersion` feeds `psuFirmwareVersions`, under component firmware |
+| power shelves | `PowerEquipment/PowerShelves/*` (PowerDistribution, `EquipmentType: PowerShelf`), each shelf's `Metrics.PowerWatts`, and its input circuits `Mains/*` (Circuit) | `powerShelfUnhealthy`, `powerShelfPowerPeakW` (Evidence; the highest per-sample sum across shelves, `n/a` with no shelves), `powerShelfPhaseImbalancePct`, `powerShelfVoltageImbalancePct` |
+| thermal | `Chassis/*/ThermalSubsystem/Fans` and the Sensor each fan's `SpeedPercent.DataSourceUri` names; `ThermalSubsystem/ThermalMetrics` (intake); legacy `Thermal.Fans` / `Thermal.Temperatures` | `fanUnhealthy`, `fanBelowLowerThreshold` |
+| chassis power | `Chassis/*/EnvironmentMetrics.PowerWatts` | `chassisPowerMaxW` (Evidence; the highest single chassis, never a sum, since chassis nest) |
+| sensors | `Chassis/*/Sensors/*` | `sensorsCritical`, `sensorsBeyondThreshold`, `inletTempMaxC` (PhysicalContext `Intake`, or ThermalMetrics `TemperatureSummaryCelsius.Intake`) |
 | leaks | `ThermalSubsystem/LeakDetection` (2023.2), `CoolingUnit.LeakDetection`, `Chassis.LeakDetectors`, `LeakDetection.LeakDetectors`, de-duplicated | `leakDetectorCount` (Min), `leakDetectorsTriggered`, `leakDetectorFaults` |
-| CDUs and coolant | `ThermalEquipment/CDUs/*` and their Primary/Secondary `CoolantConnectors`; `ThermalSubsystem/CoolantConnectors` | `cduUnhealthy`, `coolantFlowMinLpm` (Min), `coolantDeltaTMaxC`, `coolantSupplyTempMaxC` |
+| CDUs and coolant | `ThermalEquipment/CDUs/*` and their Primary/Secondary `CoolantConnectors`; `ThermalSubsystem/CoolantConnectors` | `cduUnhealthy`, `coolantFlowMinLpm` (Min), `coolantDeltaTMaxC`, `coolantSupplyTempMaxC`; the chassis (tray) connectors alone: `trayCoolantSupplyTempMaxC`, `trayCoolantReturnTempMaxC` (cold-plate inlet and outlet) |
 | firmware | `UpdateService/FirmwareInventory/*` read at both ends of the window and unioned | `redfishFirmwareInventory`, `redfishFirmwareComponents`, `redfishFirmwareInventoryUnstable` (Evidence) |
-| component firmware | `PowerSupply.FirmwareVersion` of each present supply; `PowerDistribution.FirmwareVersion` of each shelf; FirmwareInventory entries whose `RelatedItem` is a `Switch` or whose Id/Name names an `NVSwitch` (InfoROM entries excluded) or a `CPLD` | `psuFirmwareVersions`, `powerShelfFirmwareVersions`, `nvswitchFirmwareVersions`, `cpldFirmwareVersions` — distinct versions, sorted; labels a manifest gates (`<metric>Conformant`), `n/a` when any member of the class reports none |
+| component firmware | `PowerSupply.FirmwareVersion` of each present supply, by every power path above and counted once; `PowerDistribution.FirmwareVersion` of each shelf; FirmwareInventory entries whose `RelatedItem` is a `Switch` or whose Id/Name names an `NVSwitch` (InfoROM entries excluded) or a `CPLD` | `psuFirmwareVersions`, `powerShelfFirmwareVersions`, `nvswitchFirmwareVersions`, `cpldFirmwareVersions` — distinct versions, sorted; labels a manifest gates (`<metric>Conformant`), `n/a` when any member of the class reports none |
 | event logs | `{Managers,Systems,Chassis}/*/LogServices/*/Entries`, at both ends | `selCriticalNew`, `selWarningNew` — entries absent at the start, by identity rather than the BMC's clock |
 | coverage | — | `redfishSamples`, `redfishSampleFailures`, `redfishOffHostLinks`, `redfishVersion`, `redfishOemVendors` |
 
@@ -123,6 +124,46 @@ Each shelf reading is also written, timestamped, to a `power-shelf.jsonl`
 artifact (`{"t":unix ms,"shelf":host+@odata.id,"w":watts}`, at most 2000
 lines). The operator lines it up with a pulse-mode power-swing's step window
 in the same run (power-swing README, "Rack alignment").
+
+A second artifact, `rack-oob.jsonl`, carries one line per sample on the same
+pod clock: `t` and whichever of `phaseImbalancePct`, `psuInputMinV`,
+`fanMinRpm`, `coolantFlowMinLpm`, `coolantSupplyMaxC` and `chassisPowerMaxW`
+that sample read (at most 1000 lines). It is evidence for a person lining a
+supply sag, a phase swing or a flow drop up with the load step that caused it;
+nothing consumes it into a verdict.
+
+## Rack readings (#954): whose limit each gate uses
+
+| metric | limit | source |
+|---|---|---|
+| `psuInputOutOfRange` | the supply's own `LineInputStatus` (`LossOfInput`, `OutOfRange`); legacy `LineInputVoltage` against its declared `InputRanges` Min/MaxVoltage | [PowerSupply v1_8_0](https://redfish.dmtf.org/schemas/v1/PowerSupply.v1_8_0.json) (current `InputRanges` carry no voltage bounds), [Power v1_7_3](https://redfish.dmtf.org/schemas/v1/Power.v1_7_3.json) |
+| `fanBelowLowerThreshold` | the fan Sensor's own `Thresholds.LowerCritical` / `LowerFatal` (strictly below; `Activation: Disabled` ignored); legacy `LowerThresholdCritical` / `LowerThresholdFatal` | [Fan v1_6_0](https://redfish.dmtf.org/schemas/v1/Fan.v1_6_0.json), [Sensor v1_14_0](https://redfish.dmtf.org/schemas/v1/Sensor.v1_14_0.json), [Thermal v1_7_3](https://redfish.dmtf.org/schemas/v1/Thermal.v1_7_3.json) |
+| `sensorsBeyondThreshold` | each Sensor's own Lower/Upper Critical and Fatal thresholds, so a coolant-flow, temperature or voltage sensor that publishes one is judged by it | [Sensor v1_14_0](https://redfish.dmtf.org/schemas/v1/Sensor.v1_14_0.json) |
+| `powerShelfPhaseImbalancePct`, `powerShelfVoltageImbalancePct` | site-set. The circuit's own `UnbalancedCurrentPercent` / `UnbalancedVoltagePercent` (Circuit v1_5_0) where reported, else (max-min)/mean of `PolyPhaseCurrentAmps` / `PolyPhaseVoltage` (never smaller than the max-deviation-from-mean definition) | [Circuit v1_10_0](https://redfish.dmtf.org/schemas/v1/Circuit.v1_10_0.json) (no formula given) |
+| `coolantFlowMinLpm`, `coolantDeltaTMaxC`, `coolantSupplyTempMaxC`, `trayCoolant*` | site-set (the CDU or rack vendor's design figures) | [CoolantConnector v1_5_0](https://redfish.dmtf.org/schemas/v1/CoolantConnector.v1_5_0.json) |
+
+**GB300 NVL72 figures.** NVIDIA's
+[NVL72 AI factory reference architecture](https://docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/components.html)
+publishes the rack's power build: "8 power shelves of 33 kW, with each shelf
+having six 5.5 kW PSUs", a "full rack requiring up to 142 kW", 18 compute
+trays. So `psuCount` on a rack manager that publishes every shelf's supplies is
+48, and a shelf's `PowerWatts` above 33000 or a rack total above 142000 is past
+the rated build (evidence; `powerShelfPowerPeakW` is not a gate). It publishes
+no power-shelf input window, phase imbalance limit, fan floor, or CDU flow or
+temperature limit: all **unpublished**. The shelf vendors' datasheets (six 5.5 kW
+supplies, 33 kW, 50 V out, in every case) disagree on the input window, so
+none is built in; they are listed for whoever sets a site gate, and the
+narrowest is the conservative one:
+
+| source | three-phase wye (L-L unless noted) | three-phase delta | single phase |
+|---|---|---|---|
+| [Lenovo GB300 NVL72 technical specifications](https://pubs.lenovo.com/gb300-nvl72/server_specifications_technical) | 311-528 VAC, 60 A | 180-305 VAC | — |
+| [Vertiv PowerDirect 3000 33 kW datasheet](https://www.vertiv.com/4a861a/globalassets/shared/vertiv-powerdirect-3000-33kw-nvidia-gb200-gb300-nvl72_datasheet_global_english.pdf) | 311-457 VAC (3P+N+PE), 45-65 Hz | 180-260 VAC (3P+PE) | 176-305 VAC |
+| [Supermicro 33 kW power shelf datasheet](https://www.supermicro.com/datasheet/datasheet_33kW_Power_Shelf.pdf) | 346-480 V L-L (200-277 V L-N), 50/60 Hz | — | — |
+
+Vertiv's and Supermicro's shelves both state a Redfish northbound interface;
+which resources they publish (Mains, PowerSupplies, LineInputStatus) is
+unconfirmed until one is read.
 
 Counts of unhealthy parts are the worst sample (Max); present-part counts and
 the flow are floors (Min). "Unhealthy" is `Status.Health` Warning or Critical;
@@ -156,6 +197,13 @@ and nothing here assumes an answer:
   read and `redfishFirmwareInventoryUnstable` exist for that.
 
 ## Not yet
+
+- **Rack-manager mode** (#954): one read per RACK. Today a rack manager is
+  read by pointing `spec.redfish.endpoint` at it without `{node}`, so every
+  tray's pod reads the same service; the shelf artifact names shelves by host
+  so the operator counts each once, but the reads repeat. A Rack-scope
+  redfish-oob (one pod per rack, an endpoint templated by rack, companion to a
+  Rack or Group load test) is operator work not done yet.
 
 - Ending the companion early when its anchor fails early: it reads for the
   anchor's full planned window.

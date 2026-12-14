@@ -16,8 +16,9 @@ import (
 )
 
 // The fixtures are DMTF's own Redfish mockups (BSD-3-Clause, see
-// testdata/dmtf/README.md), served unmodified by a TLS test server. No test
-// here reaches anything but that server.
+// testdata/dmtf/README.md), served unmodified by a TLS test server, with this
+// project's own rack fixtures (testdata/rack/README.md) served in front of them
+// where a file exists there. No test here reaches anything but that server.
 
 const (
 	testUser = "burnin"
@@ -31,6 +32,7 @@ type mockBMC struct {
 	t      *testing.T
 	srv    *httptest.Server
 	dir    string
+	over   string // testdata/rack/<mockup>: our fixtures, checked first
 	mu     sync.Mutex
 	gets   map[string]int
 	mutate func(path string, nth int, doc map[string]any) // nth is 1-based per path
@@ -39,7 +41,7 @@ type mockBMC struct {
 
 func newMockBMC(t *testing.T, mockup string) *mockBMC {
 	t.Helper()
-	m := &mockBMC{t: t, dir: filepath.Join("testdata", "dmtf", mockup), gets: map[string]int{}}
+	m := &mockBMC{t: t, dir: filepath.Join("testdata", "dmtf", mockup), over: filepath.Join("testdata", "rack", mockup), gets: map[string]int{}}
 	m.srv = httptest.NewTLSServer(http.HandlerFunc(m.serve))
 	t.Cleanup(m.srv.Close)
 	return m
@@ -59,7 +61,10 @@ func (m *mockBMC) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel := strings.Trim(strings.TrimPrefix(r.URL.Path, "/redfish/v1"), "/")
-	body, err := os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(rel), "index.json"))
+	body, err := os.ReadFile(filepath.Join(m.over, filepath.FromSlash(rel), "index.json"))
+	if err != nil {
+		body, err = os.ReadFile(filepath.Join(m.dir, filepath.FromSlash(rel), "index.json"))
+	}
 	if err != nil {
 		http.NotFound(w, r)
 		return
