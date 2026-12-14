@@ -95,6 +95,10 @@ helm-lint: ## Lint and render the chart.
 licenses: ## Enforce the licence policy over the whole Go module graph.
 	go run ./hack/licensecheck
 
+.PHONY: docs-licenses
+docs-licenses: ## Licence-check the docs build tools (needs `make docs-site` first).
+	.venv-docs/bin/python -B hack/docsite/licensecheck.py
+
 .PHONY: vulncheck
 vulncheck: ## Report vulnerabilities in code paths this project actually reaches.
 	go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...

@@ -14,7 +14,10 @@
 #
 # These are build-time tools, never shipped: the site is HTML, CSS and
 # JavaScript from mkdocs (BSD-2-Clause) and mkdocs-material (MIT). Two
-# transitive dependencies, certifi and pathspec, are MPL-2.0.
+# transitive dependencies, certifi and pathspec, are MPL-2.0: allowed for the
+# docs build only (CLAUDE.md, decided 2026-12-13) and checked by
+# hack/docsite/licensecheck.py, which fails on any other licence outside
+# hack/licenses-allowed.txt.
 babel==2.19.0 \
     --hash=sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b \
     --hash=sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27

@@ -10,6 +10,11 @@
 # graph — including one arriving transitively, which is the case nobody sees —
 # would impose terms this project cannot meet.
 #
+# One exception lives outside this file on purpose: MPL-2.0 is allowed for the
+# docs-site build tools certifi and pathspec (docs/requirements.txt), which are
+# never shipped. hack/docsite/licensecheck.py names them; MPL-2.0 is NOT an
+# allowed licence for anything this list governs.
+#
 # Adding a line here is a licensing decision, not a build fix. Each one carries
 # the reason it is safe.
 
