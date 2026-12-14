@@ -808,6 +808,73 @@ var registry = map[string]Metric{
 		Combination:  CombineMax,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// AMD gpu_metrics telemetry, hwmon fan and DPM fabric/SoC clocks (#663).
+	// Evidence: they explain a thermal or clock verdict and do not decide one.
+	// Which gpu_metrics table carries which field, and its stated unit, is in
+	// runners/common/amd_health.h.
+	"tempVrMaxC": {
+		Name: "tempVrMaxC", Unit: UnitCelsius,
+		Description:  "peak voltage-regulator temperature, the hottest VR sensor the amdgpu gpu_metrics table reports (temperature_vrsoc, and on the attribute-stream tables every VR_TEMP_* rail); absent on tables whose header states no unit",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socketPowerMaxW": {
+		Name: "socketPowerMaxW", Unit: UnitWatts,
+		Description:  "peak socket power the amdgpu gpu_metrics table reports (curr_socket_power, or average_socket_power on the APU tables); the SMU's own figure, beside the hwmon power reading",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gfxPowerMaxW": {
+		Name: "gfxPowerMaxW", Unit: UnitWatts,
+		Description:  "peak graphics-rail power from the amdgpu gpu_metrics table (average_gfx_power); only the APU tables carry it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socPowerMaxW": {
+		Name: "socPowerMaxW", Unit: UnitWatts,
+		Description:  "peak SoC-rail power from the amdgpu gpu_metrics table (average_soc_power); only the v2 APU table carries it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"cpuPowerMaxW": {
+		Name: "cpuPowerMaxW", Unit: UnitWatts,
+		Description:  "peak CPU-core power from the amdgpu gpu_metrics table (average_cpu_power, or average_all_core_power on the v3 table); only the APU tables carry it",
+		Aggregation:  AggMax,
+		Combination:  CombineMax,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fclkMinMHz": {
+		Name: "fclkMinMHz", Unit: UnitMegahertz,
+		Description:  "lowest active data-fabric clock level sampled under load, from amdgpu pp_dpm_fclk's active-level marker",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"fclkRatedMHz": {
+		Name: "fclkRatedMHz", Unit: UnitMegahertz,
+		Description:  "top level of the data-fabric clock ladder amdgpu pp_dpm_fclk lists; the ceiling fclkMinMHz is read against",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socclkMinMHz": {
+		Name: "socclkMinMHz", Unit: UnitMegahertz,
+		Description:  "lowest active SoC clock level sampled under load, from amdgpu pp_dpm_socclk's active-level marker",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"socclkRatedMHz": {
+		Name: "socclkRatedMHz", Unit: UnitMegahertz,
+		Description:  "top level of the SoC clock ladder amdgpu pp_dpm_socclk lists; the ceiling socclkMinMHz is read against",
+		Aggregation:  AggMin,
+		Combination:  CombineMin,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"tempAtMinClockC": {
 		Name: "tempAtMinClockC", Unit: UnitCelsius,
 		Description:  "the temperature recorded at the sample where the SM clock was lowest; it exists to attribute a clock shortfall to heat or to a power-delivery wedge, and its value depends on which single sample happened to be the minimum — so it explains a verdict rather than deciding one",

@@ -238,6 +238,9 @@ func healthyCard() map[string]*string {
 		"hwmon/hwmon0/temp3_input":    str("65000\n"),
 		"hwmon/hwmon0/power1_average": str("300000000\n"),
 		"pp_dpm_sclk":                 str("0: 500Mhz\n1: 2100Mhz *\n"),
+		"hwmon/hwmon0/pwm1":           str("128\n"),
+		"pp_dpm_fclk":                 str("0: 1200Mhz\n1: 1600Mhz *\n"),
+		"pp_dpm_socclk":               str("0: 500Mhz *\n1: 1143Mhz\n"),
 		"ras/umc_err_count":           str("ue: 0\nce: 0\n"),
 		"ras/gfx_err_count":           str("ue: 0\nce: 0\n"),
 		"ras/gpu_vram_bad_pages":      str(""),
@@ -366,7 +369,9 @@ func rocmSoakCases(r rocmSoak) []hostCase {
 			setup:  healthy,
 			during: soakRASRiseAfter(4 * time.Second),
 			want:   []runner.Verdict{runner.VerdictFail}, marker: `^` + m + `_FAIL: `,
-			positive: []string{"ecc_errors"},
+			// The #663 evidence beside it: the card's fan and fclk/socclk
+			// ladders are read and reported.
+			positive: []string{"ecc_errors", "peak_fan_speed_pct", "fclkMinMHz", "fclkRatedMHz", "socclkMinMHz", "socclkRatedMHz"},
 		},
 	)
 	if r.dir == "power-swing-rocm" {
