@@ -140,11 +140,11 @@ Known gaps, left unknown on purpose (each entry's `Notes` says why):
 
 - Per-GPU power for B300, GB200 and GB300: the primary sources give only
   system or rack power, or an architecture-wide maximum.
-- B200 power is PSU-dependent. The HGX B200 datasheet says "configurable up to
-  1000 W" per GPU, and the DGX B200 user guide says 1,000 W per GPU with five
-  PSUs and 800 W with three or four. `MaxPowerW` records 800 W, the figure every
-  supported configuration provides. The Blackwell Ultra blog's "up to 1,200W"
-  for "Blackwell" names no SKU and is not used.
+- B200 power: `MaxPowerW` is 1,000 W, the HGX B200 datasheet's "configurable up
+  to 1000 W" per GPU, matched by the DGX B200 user guide with five PSUs. The
+  guide caps a DGX B200 at 800 W per GPU with three or four PSUs, a system
+  policy recorded in `Notes`, not as the part's maximum. The Blackwell Ultra
+  blog's "up to 1,200W" for "Blackwell" names no SKU and is not used.
 - Host PCIe for B200 and GB200: the sources disagree (the Blackwell architecture
   is Gen 6; the DGX B200 host is Gen5 CPUs and Gen5 switches), so it is read from
   the device. NVLink support for the RTX PRO 6000 Workstation Edition: no

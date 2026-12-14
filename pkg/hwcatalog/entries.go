@@ -248,7 +248,7 @@ var entries = []Entry{
 		LinkCount:           ds(18, srcNVLinkPage+": fifth generation, 18 links per GPU"),
 		LinkRateGBps:        dv(100, srcHGX+": 1.8 TB/s GPU-to-GPU over 18 links = 100 GB/s per link"),
 		AggregateLinkGBps:   ds(1800, srcHGX+", HGX B200: NVLink GPU-to-GPU bandwidth 1.8 TB/s"),
-		MaxPowerW:           dv(800, srcDGXB200UG+": the maximum power per GPU is 1,000 W with five PSUs and 800 W with three or four; the lower, which holds in every supported PSU configuration, is recorded (see Notes)"),
+		MaxPowerW:           ds(1000, srcHGXB200PCF+": max thermal design power per individual GPU, configurable up to 1000 W; "+srcDGXB200UG+": 1,000 W per GPU with five PSUs"),
 		PeakFP64Tflops:      dv(37.0, srcHGX+", HGX B200: FP64/FP64 Tensor Core 296 TFLOPS over 8 GPUs"),
 		PeakTF32Tflops:      dv(1125.0, srcHGX+", HGX B200: TF32 Tensor Core 18 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
 		PeakBF16Tflops:      dv(2250.0, srcHGX+", HGX B200: FP16/BF16 Tensor Core 36 PFLOPS sparse over 8 GPUs, halved"+hgxHalf),
@@ -259,10 +259,9 @@ var entries = []Entry{
 			GPUsPerNode: ds(8, srcHGX+", HGX B200: 8x NVIDIA Blackwell SXM"),
 			Topology:    ds("NVLink 5 Switch, 1.8 TB/s GPU-to-GPU", srcHGX+", HGX B200"),
 		},
-		Notes: "Max power is a system policy, not one part figure, so the catalog records the conservative value. " +
-			"The HGX B200 PCF summary (" + srcHGXB200PCF + ") gives the max thermal design power per individual GPU as configurable up to 1000 W; " +
-			"the DGX B200 User Guide (" + srcDGXB200UG + ") gives the maximum power per GPU nvidia-smi reports on that system as 1,000 W with five PSUs and 800 W with three or four. " +
-			"MaxPowerW is 800 W, the figure every supported PSU configuration provides: a gate built on it can be too strict on a fully powered board, never too lax on a reduced one. " +
+		Notes: "MaxPowerW is the highest board power the sources allow: the HGX B200 PCF summary's \"configurable up to 1000 W\" per GPU, which the DGX B200 User Guide matches with five PSUs. " +
+			"The guide also caps the maximum power per GPU nvidia-smi reports on a DGX B200 at 800 W with three or four PSUs: a system power-supply policy, not a part figure. " +
+			"A check of a device's power limit against this catalog must not expect 1,000 W on such a system; clockprobe's powerLimitCatalogPct uses DefaultPowerW, which is not catalogued for B200, so it reads n/a. " +
 			"The Blackwell Ultra blog's table 2 gives \"Up to 1,200W\" for \"Blackwell\" without naming the SKU (it is likely GB200's) and is not used. " +
 			"The shipped default limit is not stated: read it from the device. " +
 			"The host PCIe generation is unknown: the blog's architecture table says Gen 6 for \"Blackwell\", but the DGX B200 guide names only Gen5 CPUs and Gen5 PCIe switches on the CPU tray, " +
