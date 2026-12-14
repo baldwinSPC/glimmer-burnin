@@ -53,24 +53,33 @@ func MemoryStressGates() []contract.Threshold {
 }
 
 // PCIeLinkGates is fingerprint-probe's baseline-free gate set for degraded PCIe
-// links: per device class (GPU and accelerator, NIC, NVMe, other), the count
-// of links trained below the width or speed expected of them Equal 0, and the
-// count of links that could not be judged Equal 0. Expected is the lower of the
-// device's own maximum and its slot's, both read from the device, so no
-// baseline is involved.
+// links, per device class, each Equal 0 and Required:
 //
-// All Required, and that is the decision, not a default left alone: the runner
-// never declares either count n/a, an unreadable link is counted unknown so the
-// gate FAILS on it, and a PCI tree it could not list omits both, which fails
-// too. A platform overrides one class at a time
-// (config/samples/fingerprint-probe.yaml lists the overrides), never all.
+//   - GPU and accelerator: pcieGpuLinksDegraded, which judges WIDTH only, and
+//     pcieGpuLinksUnknown. A GPU lowers its link speed at idle, and the probe
+//     reads the link once, at idle, so speed is reported
+//     (pcieGpuLinkSpeedBelowExpected) and gated under load by pcie-link-soak's
+//     pcieLinkDowngrades instead.
+//   - NIC and NVMe: pcie<Class>LinksDegraded, width and speed, and
+//     pcie<Class>LinksUnknown. ASPM's L0s and L1 keep the trained speed, and
+//     neither class is documented to retrain slower at idle.
+//   - Other: NOT gated. Platform-internal functions report odd or unreadable
+//     link figures on healthy hosts; both counts are reported, and gating them
+//     is an opt-in documented in config/samples/fingerprint-probe.yaml.
+//
+// Expected is the lower of the device's own maximum and its slot's, both read
+// from the hardware, so no baseline is involved. Required is the decision, not
+// a default left alone: the runner never declares these counts n/a, an
+// unreadable link is counted unknown so the gate FAILS on it, and a PCI tree it
+// could not list omits them, which fails too.
 func PCIeLinkGates() []contract.Threshold {
 	var out []contract.Threshold
-	for _, class := range []string{"Gpu", "Nic", "Nvme", "Other"} {
-		out = append(out,
-			contract.Threshold{Metric: "pcie" + class + "LinksDegraded", Comparison: contract.EQ, Value: "0"},
-			contract.Threshold{Metric: "pcie" + class + "LinksUnknown", Comparison: contract.EQ, Value: "0"},
-		)
+	for _, m := range []string{
+		"pcieGpuLinksDegraded", "pcieGpuLinksUnknown",
+		"pcieNicLinksDegraded", "pcieNicLinksUnknown",
+		"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown",
+	} {
+		out = append(out, contract.Threshold{Metric: m, Comparison: contract.EQ, Value: "0"})
 	}
 	return out
 }

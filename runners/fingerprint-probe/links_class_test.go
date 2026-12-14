@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/verdict"
 )
 
 // fakeLink is one end of a PCIe link as sysfs shows it. An empty field is a
@@ -96,17 +98,21 @@ func link(w, s int) fakeLink {
 
 var testClasses = []struct {
 	name, class, degradedKey, unknownKey string
+	widthOnly                            bool // GPUs: speed is idle evidence, not judged here
 }{
-	{"gpu", "0x030200", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown"},
-	{"accelerator", "0x120000", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown"},
-	{"nic", "0x020000", "pcieNicLinksDegraded", "pcieNicLinksUnknown"},
-	{"nvme", "0x010802", "pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown"},
-	{"other", "0x010700", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown"},
+	{"gpu", "0x030200", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown", true},
+	{"accelerator", "0x120000", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown", true},
+	{"nic", "0x020000", "pcieNicLinksDegraded", "pcieNicLinksUnknown", false},
+	{"nvme", "0x010802", "pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", false},
+	{"other", "0x010700", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown", false},
 }
 
 // Every class, every case: a link below what device and slot allow is
 // degraded, a link held down only by its slot is not, and a link that cannot
-// be read is counted unknown and never passes as zero.
+// be read is counted unknown and never passes as zero. For the GPU class a
+// case about SPEED alone (speedOnly) is neither degraded nor unknown: a GPU's
+// link speed drops at idle, so it is evidence here and judged under load by
+// pcie-link-soak.
 func TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks(t *testing.T) {
 	gen5x16 := link(16, 5)
 	cases := []struct {
@@ -115,13 +121,14 @@ func TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks(t *testing.T) {
 		port               *fakeLink
 		degraded, unknown  string
 		detail, unknownWhy string
+		speedOnly          bool
 	}{
 		{name: "trained narrow in a full slot",
 			dev:  fakeLink{curW: "8", maxW: "16", curS: gen(5), maxS: gen(5)},
 			port: &gen5x16, degraded: "1", unknown: "0", detail: "x8/x16 32/32 GT/s"},
 		{name: "trained slow in a full slot",
 			dev:  fakeLink{curW: "16", maxW: "16", curS: gen(3), maxS: gen(5)},
-			port: &gen5x16, degraded: "1", unknown: "0", detail: "x16/x16 8/32 GT/s"},
+			port: &gen5x16, degraded: "1", unknown: "0", detail: "x16/x16 8/32 GT/s", speedOnly: true},
 		{name: "slot-limited: Gen5 x16 card at Gen4 x8 in a Gen4 x8 slot",
 			dev:  fakeLink{curW: "8", maxW: "16", curS: gen(4), maxS: gen(5)},
 			port: &fakeLink{curW: "8", maxW: "8", curS: gen(4), maxS: gen(4)}, degraded: "0", unknown: "0"},
@@ -133,17 +140,17 @@ func TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks(t *testing.T) {
 			dev: gen5x16, degraded: "0", unknown: "0"},
 		{name: "current speed unreadable",
 			dev:  fakeLink{curW: "16", maxW: "16", curS: "Unknown", maxS: gen(5)},
-			port: &gen5x16, degraded: "0", unknown: "1", unknownWhy: "unreadable current speed"},
+			port: &gen5x16, degraded: "0", unknown: "1", unknownWhy: "unreadable current speed", speedOnly: true},
 		{name: "current width reads 0",
 			dev:  fakeLink{curW: "0", maxW: "16", curS: gen(5), maxS: gen(5)},
 			port: &gen5x16, degraded: "0", unknown: "1", unknownWhy: "unreadable current width"},
 		{name: "slot cap unreadable",
 			dev:  gen5x16,
 			port: &fakeLink{curW: "16", maxW: "16", curS: gen(5)}, degraded: "0", unknown: "1",
-			unknownWhy: "max speed"},
+			unknownWhy: "max speed", speedOnly: true},
 		{name: "one link file missing",
 			dev:  fakeLink{curW: "16", maxW: "16", curS: gen(5)},
-			port: &gen5x16, degraded: "0", unknown: "1", unknownWhy: "unreadable max speed"},
+			port: &gen5x16, degraded: "0", unknown: "1", unknownWhy: "unreadable max speed", speedOnly: true},
 	}
 	for _, cl := range testClasses {
 		for _, tc := range cases {
@@ -151,6 +158,9 @@ func TestEveryClassCountsDegradedSlotLimitedAndUnreadableLinks(t *testing.T) {
 				f := newFakePCI(t)
 				bdf := f.add(cl.class, tc.dev, tc.port)
 				got := f.read()
+				if cl.widthOnly && tc.speedOnly {
+					tc.degraded, tc.unknown, tc.detail, tc.unknownWhy = "0", "0", "", ""
+				}
 				if got[cl.degradedKey] != tc.degraded || got[cl.unknownKey] != tc.unknown {
 					t.Fatalf("%s = %q, %s = %q; want %s and %s", cl.degradedKey, got[cl.degradedKey],
 						cl.unknownKey, got[cl.unknownKey], tc.degraded, tc.unknown)
@@ -243,9 +253,57 @@ func TestDegradedAndUnknownAreCountedSeparately(t *testing.T) {
 	gen5x16 := link(16, 5)
 	f := newFakePCI(t)
 	f.add("0x030200", fakeLink{curW: "8", maxW: "16", curS: gen(5), maxS: gen(5)}, &gen5x16)
-	f.add("0x030200", fakeLink{curW: "16", maxW: "16", curS: "Unknown", maxS: gen(5)}, &gen5x16)
+	f.add("0x030200", fakeLink{curW: "Unknown", maxW: "16", curS: gen(5), maxS: gen(5)}, &gen5x16)
 	f.add("0x030200", gen5x16, &gen5x16)
 	expect(t, f.read(), map[string]string{
 		"pcieGpuLinksDegraded": "1", "pcieGpuLinksUnknown": "1", "pcieLinksDegraded": "1", "pcieLinksUnknown": "1",
 	})
+}
+
+// The decision this class rule exists for: a GPU whose link dropped to Gen1 at
+// idle in a Gen5 slot PASSES (its speed is reported, not gated), and a GPU that
+// trained at reduced width FAILS, whatever its speed.
+func TestAnIdleDownshiftedGPUPassesAndANarrowGPUFails(t *testing.T) {
+	gen5x16 := link(16, 5)
+	f := newFakePCI(t)
+	idle := f.add("0x030200", fakeLink{curW: "16", maxW: "16", curS: gen(1), maxS: gen(5)}, &gen5x16)
+	got := f.read()
+	expect(t, got, map[string]string{
+		"pcieGpuLinksDegraded": "0", "pcieGpuLinksUnknown": "0", "pcieGpuLinkSpeedBelowExpected": "1",
+	})
+	if d := got["pcieGpuLinkSpeedDetail"]; !strings.Contains(d, idle+" gpu 2.5/32 GT/s") {
+		t.Errorf("pcieGpuLinkSpeedDetail = %q, want the idle GPU with current/expected speed", d)
+	}
+	if d, ok := got["pcieLinkDetail"]; ok {
+		t.Errorf("pcieLinkDetail = %q for a GPU that is only idle", d)
+	}
+
+	f = newFakePCI(t)
+	narrow := f.add("0x030200", fakeLink{curW: "8", maxW: "16", curS: gen(1), maxS: gen(5)}, &gen5x16)
+	got = f.read()
+	expect(t, got, map[string]string{"pcieGpuLinksDegraded": "1", "pcieGpuLinksUnknown": "0"})
+	if d := got["pcieLinkDetail"]; !strings.Contains(d, narrow+" gpu x8/x16 2.5/32 GT/s") {
+		t.Errorf("pcieLinkDetail = %q, want the narrow GPU", d)
+	}
+}
+
+// An "other" device that is degraded is counted and named, and the default
+// gates do not judge it: the reference gate set has no Other entry.
+func TestADegradedOtherDeviceIsReportedNotGated(t *testing.T) {
+	gen5x16 := link(16, 5)
+	f := newFakePCI(t)
+	bdf := f.add("0x010700", fakeLink{curW: "4", maxW: "8", curS: gen(3), maxS: gen(4)}, &gen5x16)
+	got := f.read()
+	expect(t, got, map[string]string{
+		"pcieOtherLinksDegraded": "1", "pcieGpuLinksDegraded": "0", "pcieNicLinksDegraded": "0",
+		"pcieNvmeLinksDegraded": "0", "pcieGpuLinksUnknown": "0", "pcieNicLinksUnknown": "0", "pcieNvmeLinksUnknown": "0",
+	})
+	if d := got["pcieLinkDetail"]; !strings.Contains(d, bdf+" other x4/x8 8/16 GT/s") {
+		t.Errorf("pcieLinkDetail = %q", d)
+	}
+	for _, th := range verdict.PCIeLinkGates() {
+		if strings.HasPrefix(th.Metric, "pcieOther") {
+			t.Errorf("the default gates judge %s; the other class is reported, gated only by opt-in", th.Metric)
+		}
+	}
 }

@@ -705,6 +705,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"pcieOtherLinksUnknown":         {UnitNone, ThresholdUseAcceptance},
 		"pcieLinksUnknown":              {UnitNone, ThresholdUseAcceptance},
 		"pcieLinkUnknownDetail":         {UnitNone, ThresholdUseEvidence},
+		"pcieGpuLinkSpeedBelowExpected": {UnitNone, ThresholdUseEvidence},
+		"pcieGpuLinkSpeedDetail":        {UnitNone, ThresholdUseEvidence},
 		"ethPortCount":                  {UnitNone, ThresholdUseAcceptance},
 		"ethPortsDown":                  {UnitNone, ThresholdUseAcceptance},
 		"ethPortSpeedMinGbps":           {UnitGigabitsPerSecond, ThresholdUseAcceptance},

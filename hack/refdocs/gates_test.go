@@ -323,7 +323,8 @@ func equalSets(a, b []string) bool {
 // TestEveryGeneratedProfileCarriesThePCIeLinkGates holds the committed
 // `burnin profile generate` goldens to the degraded-PCIe-link decision: per
 // class, fail closed. Every generated profile carries a fingerprint-probe test
-// gating each class's degraded and unknown counts Equal 0, Required, as soon as
+// gating the GPU (width only), NIC and NVMe degraded and unknown counts Equal 0,
+// Required, as soon as
 // fingerprint-probe has a default image. Until it has one the generator leaves
 // the test out (it would stop the run at plan time asking for an image), and
 // this test fails if a golden carries a fingerprint-probe test anyway, or one
@@ -331,7 +332,10 @@ func equalSets(a, b []string) bool {
 // profile as if the image were published.
 func TestEveryGeneratedProfileCarriesThePCIeLinkGates(t *testing.T) {
 	want := verdict.PCIeLinkGates()
-	for _, class := range []string{"Gpu", "Nic", "Nvme", "Other"} {
+	if slices.ContainsFunc(want, func(th contract.Threshold) bool { return strings.HasPrefix(th.Metric, "pcieOther") }) {
+		t.Error("verdict.PCIeLinkGates gates the other class, which is reported and gated only by opt-in")
+	}
+	for _, class := range []string{"Gpu", "Nic", "Nvme"} {
 		for _, m := range []string{"pcie" + class + "LinksDegraded", "pcie" + class + "LinksUnknown"} {
 			if !slices.ContainsFunc(want, func(th contract.Threshold) bool {
 				return th.Metric == m && th.Comparison == contract.EQ && th.Value == "0" &&

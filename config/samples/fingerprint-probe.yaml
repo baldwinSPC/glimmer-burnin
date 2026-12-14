@@ -42,34 +42,42 @@ spec:
     # evaluated there; a reading that came back nonzero fails the node.
     # api/v1alpha1/faultgates_test.go shows each one trips and passes.
     #
-    # Degraded PCIe links, PER CLASS, FAIL CLOSED. A link is degraded when
-    # it trained below the width or the speed expected of it, and expected is
-    # the lower of the device's own maximum and its slot's: a card that
-    # trained x8 in an x16 slot is degraded, a card in an x8 slot at x8 is
-    # not. A link the probe could not read is counted in the class's
-    # *LinksUnknown, and these gates fail on it rather than passing it.
-    # These are Required on purpose: neither count is ever n/a, and both are
-    # 0 on a node with no device of the class. pcieLinkDetail and
-    # pcieLinkUnknownDetail name each device by PCI address.
+    # Degraded PCIe links, PER CLASS, FAIL CLOSED. Expected is the lower of
+    # the device's own maximum and its slot's: a card that trained x8 in an
+    # x16 slot is degraded, a card in an x8 slot at x8 is not. A link the
+    # probe could not read is counted in the class's *LinksUnknown, and these
+    # gates fail on it rather than passing it. Required on purpose: neither
+    # count is ever n/a, and both are 0 on a node with no device of the
+    # class. pcieLinkDetail and pcieLinkUnknownDetail name each device by PCI
+    # address.
     #
-    # Per-class overrides. Change one class's pair, never the others:
-    #   - GPUs that downshift their link speed at idle to save power read
-    #     degraded at idle. Judge them under load with pcie-link-soak
-    #     (pcieLinkDowngrades) and remove the pcieGpuLinksDegraded gate
-    #     here; keep pcieGpuLinksUnknown.
-    #   - A class with a known, accepted unreadable device: raise that
-    #     class's *LinksUnknown value to the count you accept, or remove it,
-    #     and say why beside it.
-    #   - To judge every class alike, gate pcieLinksDegraded and
-    #     pcieLinksUnknown Equal 0 instead of the eight below.
+    # GPUs and accelerators: WIDTH only, plus unknown. A GPU lowers its link
+    # speed at idle, and this probe reads the link once, at idle, so its speed
+    # is reported (pcieGpuLinkSpeedBelowExpected, pcieGpuLinkSpeedDetail) but
+    # not gated here. GPU link SPEED is gated UNDER LOAD by the pcie-link-soak
+    # test in config/samples/pcie-link-soak.yaml (pcieLinkDowngrades Equal 0),
+    # which reads the link while a copy is in flight. Run the two together:
+    # this test for width, that one for speed.
     - {metric: pcieGpuLinksDegraded, comparison: Equal, value: "0"}
     - {metric: pcieGpuLinksUnknown, comparison: Equal, value: "0"}
+    # NICs and NVMe: width AND speed, plus unknown. ASPM's low-power states
+    # (L0s, L1) keep the trained speed, and neither class is documented to
+    # retrain slower at idle.
     - {metric: pcieNicLinksDegraded, comparison: Equal, value: "0"}
     - {metric: pcieNicLinksUnknown, comparison: Equal, value: "0"}
     - {metric: pcieNvmeLinksDegraded, comparison: Equal, value: "0"}
     - {metric: pcieNvmeLinksUnknown, comparison: Equal, value: "0"}
-    - {metric: pcieOtherLinksDegraded, comparison: Equal, value: "0"}
-    - {metric: pcieOtherLinksUnknown, comparison: Equal, value: "0"}
+    # Other classes (storage HBAs, USB and SATA controllers, chipset and SoC
+    # functions): REPORTED, NOT GATED by default. Platform-internal functions
+    # report odd or unreadable link figures on healthy hosts, so a default
+    # gate would fail good nodes. Opt in, once you have seen the counts read
+    # 0 on healthy nodes of the platform:
+    # - {metric: pcieOtherLinksDegraded, comparison: Equal, value: "0"}
+    # - {metric: pcieOtherLinksUnknown, comparison: Equal, value: "0"}
+    #
+    # Per-class overrides change one class's pair and leave the rest alone.
+    # A class with a known, accepted unreadable device: raise that class's
+    # *LinksUnknown value to the count you accept and say why beside it.
     # A DIMM that trained below its own rated speed.
     - metric: dimmsBelowRatedSpeed
       comparison: Equal

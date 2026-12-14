@@ -251,7 +251,7 @@ func TestIssue950GatesAreShipped(t *testing.T) {
 		`redfish-oob.yaml: BurnInTest "bmc-oob"`:                    {"cduUnhealthy", "powerShelfUnhealthy"},
 		`fingerprint-probe.yaml: BurnInTest "fingerprint-probe"`: {
 			"pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieNicLinksDegraded", "pcieNicLinksUnknown",
-			"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown",
+			"pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown",
 			"dimmsBelowRatedSpeed", "gpuVbiosMixed", "nicFirmwareMixed",
 			"nvmeFirmwareMixed", "fecUncorrectableBlocksDelta", "opticAlarms",
 		},

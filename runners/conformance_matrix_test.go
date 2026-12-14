@@ -500,20 +500,21 @@ var conformanceMatrix = map[string]conformance{
 					"pcieLinksDegraded", "pcieLinksUnknown"},
 			},
 			{
-				// A GPU whose link speed reads "Unknown": the link is
-				// counted unknown, which the default gate fails on, and
-				// the degraded count is a measured 0 rather than an n/a a
+				// A GPU whose link width reads 0 (the GPU class judges
+				// width; its idle speed is evidence): the link is counted
+				// unknown, which the default gate fails on, and the
+				// degraded count is a measured 0 rather than an n/a a
 				// RequiredIfMeasurable gate would skip.
-				id: caseCounterUnreadable, name: "a GPU's PCIe link speed unreadable",
+				id: caseCounterUnreadable, name: "a GPU's PCIe link width unreadable",
 				env: map[string]string{"FINGERPRINT_PROBE_SYSFS": "{dir}/sys"},
 				setup: func(t *testing.T, c *caseDirs) {
 					dev := "sys/bus/pci/devices/0000:3b:00.0/"
 					c.file(t, dev+"class", "0x030200\n")
 					c.file(t, dev+"vendor", "0x10de\n")
 					c.file(t, dev+"device", "0x2330\n")
-					c.file(t, dev+"current_link_width", "16\n")
+					c.file(t, dev+"current_link_width", "0\n")
 					c.file(t, dev+"max_link_width", "16\n")
-					c.file(t, dev+"current_link_speed", "Unknown\n")
+					c.file(t, dev+"current_link_speed", "32.0 GT/s PCIe\n")
 					c.file(t, dev+"max_link_speed", "32.0 GT/s PCIe\n")
 				},
 				want: runner.VerdictPass,

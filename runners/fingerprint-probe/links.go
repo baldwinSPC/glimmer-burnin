@@ -87,21 +87,41 @@ type pcieClass struct {
 	degradedKey, unknownKey string
 	speedKey                string // speed below the device's own maximum: evidence
 	core                    bool   // also covered by the upstream, AER and expected-width metrics
+	// widthOnly: the degraded count judges width alone, and only the width
+	// figures can make a link unknown. Speed is still read and reported (see
+	// gpuIdleSpeed), but is not judged here.
+	widthOnly bool
 }
+
+// GPUs and accelerators lower their PCIe link speed when idle to save power
+// (NVIDIA documents the link generation dropping at idle and rising under
+// load; the PCIe Base Specification permits any component to change link speed
+// autonomously, which Link Control 2's Hardware Autonomous Speed Disable bit
+// exists to switch off). fingerprint-probe reads the link once, at idle, so a
+// GPU's speed here is not a fault: the GPU class is judged on WIDTH, which does
+// not move at idle, and its speed is gated under load by pcie-link-soak
+// (pcieLinkDowngrades), which reads the link while a copy is in flight.
+// pcieGpuLinkSpeedBelowExpected and pcieGpuLinkSpeedDetail report the idle
+// speed as evidence.
 
 var pcieClasses = []pcieClass{
 	// Display (0x03xx) and processing accelerators (0x12xx): every GPU and
 	// accelerator, whichever it is.
-	{"gpu", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieGpuLinkSpeedBelowMax", true},
-	{"nic", "pcieNicLinksDegraded", "pcieNicLinksUnknown", "pcieNicLinkSpeedBelowMax", true},
+	{"gpu", "pcieGpuLinksDegraded", "pcieGpuLinksUnknown", "pcieGpuLinkSpeedBelowMax", true, true},
+	// NICs and NVMe controllers are judged on width and speed: ASPM's L0s and
+	// L1 are low-power link states that keep the trained speed, and neither
+	// class is documented to retrain to a lower speed at idle the way GPUs are.
+	{"nic", "pcieNicLinksDegraded", "pcieNicLinksUnknown", "pcieNicLinkSpeedBelowMax", true, false},
 	// 0x0108 is a non-volatile memory controller; 0x010802 is NVMe.
-	{"nvme", "pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieNvmeLinkSpeedBelowMax", true},
+	{"nvme", "pcieNvmeLinksDegraded", "pcieNvmeLinksUnknown", "pcieNvmeLinkSpeedBelowMax", true, false},
 	// Everything else with a link: storage HBAs, DPUs and FPGAs that present
 	// as something other than a NIC, USB and SATA controllers. Bridges and
 	// ports (0x06xx) are not counted: a port is the other end of a device's
 	// link, read as that device's slot cap, and an empty root port has no link
-	// to train.
-	{"other", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown", "pcieOtherLinkSpeedBelowMax", false},
+	// to train. Reported, NOT gated by default: platform-internal functions
+	// (chipset and SoC devices, devices parked in a low-power state) report
+	// link figures that are odd or unreadable on healthy hosts.
+	{"other", "pcieOtherLinksDegraded", "pcieOtherLinksUnknown", "pcieOtherLinkSpeedBelowMax", false, false},
 }
 
 // pcieClassOf returns the index into pcieClasses for a sysfs class value, or
@@ -157,6 +177,9 @@ type linkVerdict struct {
 	curGT, expGT float64
 	why          string // for linkUnknown and linkNone: what could not be read, or why there is no link
 	own          pcieLink
+	// speedKnown and speedBelow: current speed against the expected speed,
+	// whether or not the class judges speed.
+	speedKnown, speedBelow bool
 }
 
 // assessLink judges one device's link. It never returns linkOK or linkDegraded
@@ -173,7 +196,7 @@ type linkVerdict struct {
 //     instead: those are PCI Express parts;
 //   - a function on a root bus, with no upstream port, whose own capability
 //     reads zero: an integrated endpoint, whose link registers are reserved.
-func assessLink(dir string, mayBeConventional bool) linkVerdict {
+func assessLink(dir string, mayBeConventional, widthOnly bool) linkVerdict {
 	if _, err := os.Lstat(filepath.Join(dir, "physfn")); err == nil {
 		return linkVerdict{state: linkNone, why: "virtual function"}
 	}
@@ -213,13 +236,15 @@ func assessLink(dir string, mayBeConventional bool) linkVerdict {
 		v.state, v.why = linkNone, "integrated endpoint: no link capability"
 		return v
 	}
-	var missing []string
+	var widthMissing, speedMissing []string
 	for _, m := range []struct {
 		ok   bool
 		name string
-	}{{okCW, "current width"}, {okMW, "max width"}, {okCS, "current speed"}, {okMS, "max speed"}} {
+		to   *[]string
+	}{{okCW, "current width", &widthMissing}, {okMW, "max width", &widthMissing},
+		{okCS, "current speed", &speedMissing}, {okMS, "max speed", &speedMissing}} {
 		if !m.ok {
-			missing = append(missing, m.name)
+			*m.to = append(*m.to, m.name)
 		}
 	}
 	v.expW, v.expGT = l.maxW, l.maxGT
@@ -227,26 +252,40 @@ func assessLink(dir string, mayBeConventional bool) linkVerdict {
 		bw, okBW := parseLinkWidth(readTrim(filepath.Join(up, "max_link_width")))
 		bs, okBS := parseLinkSpeed(readTrim(filepath.Join(up, "max_link_speed")))
 		if !okBW {
-			missing = append(missing, filepath.Base(up)+" max width")
+			widthMissing = append(widthMissing, filepath.Base(up)+" max width")
 		} else if bw < v.expW {
 			v.expW = bw
 		}
 		if !okBS {
-			missing = append(missing, filepath.Base(up)+" max speed")
+			speedMissing = append(speedMissing, filepath.Base(up)+" max speed")
 		} else if bs < v.expGT {
 			v.expGT = bs
 		}
+	}
+	v.speedKnown = len(speedMissing) == 0
+	v.speedBelow = v.speedKnown && v.curGT < v.expGT
+	missing := widthMissing
+	if !widthOnly {
+		missing = append(missing, speedMissing...)
 	}
 	if len(missing) > 0 {
 		v.state, v.why = linkUnknown, "unreadable "+strings.Join(missing, ", ")
 		return v
 	}
-	if v.curW < v.expW || v.curGT < v.expGT {
+	if v.curW < v.expW || (!widthOnly && v.speedBelow) {
 		v.state = linkDegraded
 	} else {
 		v.state = linkOK
 	}
 	return v
+}
+
+// speedText is "cur/expected GT/s", or "speed unreadable".
+func (v linkVerdict) speedText() string {
+	if !v.speedKnown {
+		return "speed unreadable"
+	}
+	return trimFloat(v.curGT) + "/" + trimFloat(v.expGT) + " GT/s"
 }
 
 func pcieLinks(sysfs string, cfg linkConfig) []kv {
@@ -260,7 +299,7 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		for _, c := range pcieClasses {
 			out = append(out, kv{c.speedKey, notAvailable})
 		}
-		out = append(out, kv{"pcieUpstreamLinksDegraded", notAvailable},
+		out = append(out, kv{"pcieGpuLinkSpeedBelowExpected", notAvailable}, kv{"pcieUpstreamLinksDegraded", notAvailable},
 			kv{"pcieDevicesAerFatal", notAvailable}, kv{"pcieDevicesAerNonfatal", notAvailable},
 			kv{"pcieAerCorrectableTotal", notAvailable})
 		if cfg.widths != nil {
@@ -272,7 +311,8 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 	type tally struct{ degraded, unknown, speed, speedUnknown int }
 	tallies := make([]tally, len(pcieClasses))
 	var out []kv
-	var detail, unknownDetail, upDetail, aerDetail, expDetail []string
+	var detail, unknownDetail, upDetail, aerDetail, expDetail, gpuSpeedDetail []string
+	gpuSpeedBelow, gpuSpeedUnknown := 0, 0
 	upDegraded, upUnknown := 0, 0
 	aerFatal, aerNonfatal, aerUnknown := 0, 0, 0
 	var aerCor int64
@@ -287,12 +327,22 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		c := pcieClasses[ci]
 		t := &tallies[ci]
 
-		v := assessLink(dir, !c.core || isDisplay(class))
+		v := assessLink(dir, !c.core || isDisplay(class), c.widthOnly)
+		if c.widthOnly && v.state != linkNone {
+			switch {
+			case !v.speedKnown:
+				gpuSpeedUnknown++
+			case v.speedBelow:
+				gpuSpeedBelow++
+				d := fmt.Sprintf("%s %s %s", e.Name(), c.label, v.speedText())
+				gpuSpeedDetail = append(gpuSpeedDetail, d)
+				logf("fingerprint-probe: PCIe link speed below expected at idle, not gated (pcie-link-soak judges it under load): %s (current/expected)", d)
+			}
+		}
 		switch v.state {
 		case linkDegraded:
 			t.degraded++
-			d := fmt.Sprintf("%s %s x%d/x%d %s/%s GT/s", e.Name(), c.label,
-				v.curW, v.expW, trimFloat(v.curGT), trimFloat(v.expGT))
+			d := fmt.Sprintf("%s %s x%d/x%d %s", e.Name(), c.label, v.curW, v.expW, v.speedText())
 			detail = append(detail, d)
 			logf("fingerprint-probe: PCIe link degraded: %s (current/expected)", d)
 		case linkUnknown:
@@ -371,6 +421,7 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		totalDegraded += t.degraded
 		totalUnknown += t.unknown
 	}
+	out = append(out, kv{"pcieGpuLinkSpeedBelowExpected", countOrNA(gpuSpeedBelow, gpuSpeedUnknown)})
 	out = append(out, kv{"pcieLinksDegraded", strconv.Itoa(totalDegraded)},
 		kv{"pcieLinksUnknown", strconv.Itoa(totalUnknown)},
 		kv{"pcieUpstreamLinksDegraded", countOrNA(upDegraded, upUnknown)},
@@ -390,7 +441,8 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		key   string
 		items []string
 	}{{"pcieLinkDetail", detail}, {"pcieLinkUnknownDetail", unknownDetail}, {"pcieUpstreamDetail", upDetail},
-		{"pcieAerDetail", aerDetail}, {"pcieExpectedWidthDetail", expDetail}} {
+		{"pcieAerDetail", aerDetail}, {"pcieExpectedWidthDetail", expDetail},
+		{"pcieGpuLinkSpeedDetail", gpuSpeedDetail}} {
 		if len(d.items) > 0 {
 			sort.Strings(d.items)
 			out = append(out, kv{d.key, joinLimited(d.items)})

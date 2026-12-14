@@ -3868,19 +3868,32 @@ var registry = map[string]Metric{
 	// Link width, link speed and port state from fingerprint-probe (#718, #724).
 	// Same rules as the platform block below: no expectation held by the runner.
 	// The per-class link counts FAIL CLOSED: a device whose link cannot be read
-	// is counted in pcie<Class>LinksUnknown, which the default gate fails on,
+	// is counted in pcie<Class>LinksUnknown, which the default gate fails on
+	// (GPU, NIC, NVMe; GPU judges width only, Other is reported, not gated),
 	// and the degraded count stays a number rather than becoming an n/a a
 	// RequiredIfMeasurable gate would skip. Both are omitted when the PCI tree
 	// cannot be listed at all.
 	"pcieGpuLinksDegraded": {
 		Name: "pcieGpuLinksDegraded", Unit: UnitNone,
-		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the WIDTH expected of them: the lower of the device's own max_link_width and the slot's. Width only: a GPU lowers its link speed at idle and the probe reads at idle, so speed is reported in pcieGpuLinkSpeedBelowExpected and gated under load by pcie-link-soak's pcieLinkDowngrades. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no GPU. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported reading and the two are independent",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"pcieGpuLinkSpeedBelowExpected": {
+		Name: "pcieGpuLinkSpeedBelowExpected", Unit: UnitNone,
+		Description:  "GPU and accelerator links whose current speed is below the lower of the device's and the slot's maximum, read at idle. Evidence, not a gate: a GPU lowers its link speed when idle, so a healthy node reads nonzero. GPU link speed is gated under load by pcie-link-soak (pcieLinkDowngrades). n/a when a GPU's speed could not be read and none is below",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieGpuLinkSpeedDetail": {
+		Name: "pcieGpuLinkSpeedDetail", Unit: UnitNone,
+		Description:  "the first GPUs counted by pcieGpuLinkSpeedBelowExpected: PCI address, class and current/expected speed in GT/s. A label; omitted when none",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"pcieGpuLinksUnknown": {
 		Name: "pcieGpuLinksUnknown", Unit: UnitNone,
-		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
+		Description:  "GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width, or the slot's maximum width, was missing or unreadable (a link reading 0 lanes included); speed figures do not count, since GPU speed is not judged here. Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -3928,13 +3941,13 @@ var registry = map[string]Metric{
 	},
 	"pcieOtherLinksDegraded": {
 		Name: "pcieOtherLinksDegraded", Unit: UnitNone,
-		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieOtherLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
+		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. NOT gated by default: platform-internal functions report odd link figures on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"pcieOtherLinksUnknown": {
 		Name: "pcieOtherLinksUnknown", Unit: UnitNone,
-		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
+		Description:  "PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). NOT gated by default: platform-internal functions can read unknown on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -3946,7 +3959,7 @@ var registry = map[string]Metric{
 	},
 	"pcieLinksDegraded": {
 		Name: "pcieLinksDegraded", Unit: UnitNone,
-		Description:  "the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below the width or speed expected of them, device and slot taken together. The default gates are per class; gate this only to judge every class alike",
+		Description:  "the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below what device and slot allow (width only for GPUs). Includes the ungated other class; the default gates are per class",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseAcceptance,
 	},

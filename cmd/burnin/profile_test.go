@@ -236,8 +236,8 @@ func TestEveryGeneratedProfileCarriesThePCIeLinkGates(t *testing.T) {
 	pcieLinkProbeAvailable = func() bool { return true }
 	t.Cleanup(func() { pcieLinkProbeAvailable = saved })
 	want := verdict.PCIeLinkGates()
-	if len(want) != 8 {
-		t.Fatalf("PCIeLinkGates has %d gates, want degraded and unknown for four classes", len(want))
+	if len(want) != 6 {
+		t.Fatalf("PCIeLinkGates has %d gates, want degraded and unknown for GPU, NIC and NVMe", len(want))
 	}
 	for _, name := range platformNames() {
 		out, err := generateProfiles(name, "", 0)

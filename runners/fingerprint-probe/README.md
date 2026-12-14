@@ -182,12 +182,14 @@ which count an unreadable link as unknown (below).
   (`max_link_width`, `max_link_speed`) and the maximum of the port it hangs off
   (the slot). A Gen5 x16 card in a Gen4 x8 slot at Gen4 x8 is not degraded; at
   x4 it is.
-  - `pcie<Class>LinksDegraded` counts links below the expected width or speed.
+  - `pcie<Class>LinksDegraded` counts links below the expected width or speed,
+    except for `Gpu`, which judges WIDTH only (below).
   - `pcie<Class>LinksUnknown` counts links that could not be judged: any of
     the four device figures or the slot's two maxima missing, unreadable, `0`
-    lanes or an unknown speed. These are never folded into an `n/a`; the
-    sample gates both counts `Equal 0`, `Required`, so an unreadable link
-    fails the node.
+    lanes or an unknown speed (for `Gpu`, the width figures only). These are
+    never folded into an `n/a`; the sample gates both counts `Equal 0`,
+    `Required`, for `Gpu`, `Nic` and `Nvme`, so an unreadable link fails the
+    node.
   - `pcieLinksDegraded` and `pcieLinksUnknown` are the sums over the classes.
   - `pcieLinkDetail` names each degraded device as
     `<BDF> <class> x<cur>/x<expected> <cur>/<expected> GT/s`, and
@@ -201,10 +203,25 @@ which count an unreadable link as unknown (below).
     no link files is unknown.
   - Both counts are `0` on a node with no device of a class, and are omitted
     when `/sys/bus/pci/devices` cannot be listed.
-  - A GPU that downshifts its link speed at idle reads degraded here. Judge
-    such GPUs under load with `pcie-link-soak` (`pcieLinkDowngrades`) and drop
-    the `pcieGpuLinksDegraded` gate for that platform, keeping
-    `pcieGpuLinksUnknown`; the sample lists the per-class overrides.
+  - **GPU speed is not judged here.** GPUs lower their link speed when idle
+    (the `nvidia-smi` documentation says the current PCIe generation and width
+    "may be reduced when the GPU is not in use"; the PCIe Base Specification
+    lets any component change speed autonomously, which Link Control 2's
+    Hardware Autonomous Speed Disable bit exists to turn off). This probe reads
+    the link once, at idle, so `pcieGpuLinksDegraded` is width only, and the
+    idle speed is reported as `pcieGpuLinkSpeedBelowExpected` and
+    `pcieGpuLinkSpeedDetail` (`<BDF> gpu <cur>/<expected> GT/s`). GPU link
+    speed is gated under load by `pcie-link-soak` (`pcieLinkDowngrades`); the
+    two samples are meant to run together.
+  - **NIC and NVMe are judged on width and speed.** ASPM's low-power states
+    (L0s, L1; PCIe Base Specification, Active State Power Management) save
+    power without changing the trained speed, and no NIC or NVMe
+    documentation found describes retraining slower at idle the way GPUs do.
+    The specification still permits it, so a part that does would read
+    degraded here; override that class's gate for the platform and say why.
+  - **Other is reported, not gated** by default: chipset and SoC functions
+    report odd or unreadable link figures on healthy hosts. The sample shows
+    the opt-in gates.
   - `pcie<Class>LinkSpeedBelowMax` is speed below the device's own maximum,
     ignoring the slot. It is evidence only.
 - **Upstream port.** The bridge a device hangs off is found from its sysfs

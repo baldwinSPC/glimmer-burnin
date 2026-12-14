@@ -36,8 +36,8 @@ func TestHealthyLinksReadAsZeroDegraded(t *testing.T) {
 		"pcieGpuLinksUnknown": "0", "pcieNicLinksUnknown": "0", "pcieNvmeLinksUnknown": "0",
 		"pcieOtherLinksUnknown": "0", "pcieLinksUnknown": "0",
 		"pcieGpuLinkSpeedBelowMax": "0", "pcieNicLinkSpeedBelowMax": "0", "pcieNvmeLinkSpeedBelowMax": "0",
-		"pcieOtherLinkSpeedBelowMax": "0",
-		"ethPortCount":               "1", "ethPortsDown": "0", "ethPortSpeedMinGbps": "400",
+		"pcieOtherLinkSpeedBelowMax": "0", "pcieGpuLinkSpeedBelowExpected": "0",
+		"ethPortCount": "1", "ethPortsDown": "0", "ethPortSpeedMinGbps": "400",
 		"fabricLinkPortCount": "1", "fabricLinkPortsNotActive": "0", "fabricLinkPortsNotLinkUp": "0",
 		"fabricLinkRateMinGbps": "400", "fabricLinkWidthMin": "4",
 		// The deprecated names ride along, equal, on a node with an InfiniBand port.
@@ -60,13 +60,15 @@ func TestDegradedLinksShowEveryFault(t *testing.T) {
 	got := links(t, "degraded", "400")
 	expect(t, got, map[string]string{
 		// One GPU at x8 of x16; the other is at full width but Gen1 of Gen5
-		// in a Gen5 slot. Both are below what device and slot allow.
-		"pcieGpuLinksDegraded": "2", "pcieGpuLinksUnknown": "0", "pcieGpuLinkSpeedBelowMax": "2",
-		"pcieNicLinksDegraded": "0", "pcieNicLinksUnknown": "0", "pcieNicLinkSpeedBelowMax": "0",
+		// in a Gen5 slot, which is how a GPU idles: width is judged, speed
+		// is evidence.
+		"pcieGpuLinksDegraded": "1", "pcieGpuLinksUnknown": "0", "pcieGpuLinkSpeedBelowMax": "2",
+		"pcieGpuLinkSpeedBelowExpected": "2",
+		"pcieNicLinksDegraded":          "0", "pcieNicLinksUnknown": "0", "pcieNicLinkSpeedBelowMax": "0",
 		// The NVMe device exposes no link files: unknown, not healthy. Its
 		// degraded count is a plain 0, and the unknown count fails the gate.
 		"pcieNvmeLinksDegraded": "0", "pcieNvmeLinksUnknown": "1", "pcieNvmeLinkSpeedBelowMax": "n/a",
-		"pcieLinksDegraded": "2", "pcieLinksUnknown": "1",
+		"pcieLinksDegraded": "1", "pcieLinksUnknown": "1",
 		"ethPortCount": "2", "ethPortsDown": "1", "ethPortSpeedMinGbps": "100",
 		"fabricLinkPortCount": "2", "fabricLinkPortsNotActive": "1", "fabricLinkPortsNotLinkUp": "1",
 		"fabricLinkRateMinGbps": "100", "fabricLinkWidthMin": "2",
@@ -76,8 +78,11 @@ func TestDegradedLinksShowEveryFault(t *testing.T) {
 		"portsBelowExpectedSpeed": "4",
 	})
 	if d := got["pcieLinkDetail"]; !strings.Contains(d, "0000:3b:00.0 gpu x8/x16 16/32 GT/s") ||
-		!strings.Contains(d, "0000:3c:00.0 gpu x16/x16 2.5/32 GT/s") {
-		t.Errorf("pcieLinkDetail = %q, want it to name both GPUs with current/expected width and speed", d)
+		strings.Contains(d, "0000:3c:00.0") {
+		t.Errorf("pcieLinkDetail = %q, want the x8 GPU with current/expected width and speed, and not the idle one", d)
+	}
+	if d := got["pcieGpuLinkSpeedDetail"]; !strings.Contains(d, "0000:3c:00.0 gpu 2.5/32 GT/s") {
+		t.Errorf("pcieGpuLinkSpeedDetail = %q, want the idle GPU's speed", d)
 	}
 	if d := got["pcieLinkUnknownDetail"]; !strings.Contains(d, "0000:86:00.0 nvme no link attributes") {
 		t.Errorf("pcieLinkUnknownDetail = %q, want it to name the NVMe device", d)

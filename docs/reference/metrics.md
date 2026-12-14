@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 876 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 878 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -5233,6 +5233,14 @@ the first devices counted by pcieLinksBelowExpectedWidth, with the width they tr
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieGpuLinkSpeedBelowExpected`
+
+GPU and accelerator links whose current speed is below the lower of the device's and the slot's maximum, read at idle. Evidence, not a gate: a GPU lowers its link speed when idle, so a healthy node reads nonzero. GPU link speed is gated under load by pcie-link-soak (pcieLinkDowngrades). n/a when a GPU's speed could not be read and none is below
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
 ### `pcieGpuLinkSpeedBelowMax`
 
 GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links whose current speed is below the device's own maximum, ignoring the slot. Evidence, not a gate: pcieGpuLinksDegraded is the gate and accounts for the slot. n/a when a device's speed could not be read and none is below
@@ -5241,9 +5249,17 @@ GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) lin
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
+### `pcieGpuLinkSpeedDetail`
+
+the first GPUs counted by pcieGpuLinkSpeedBelowExpected: PCI address, class and current/expected speed in GT/s. A label; omitted when none
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
 ### `pcieGpuLinksDegraded`
 
-GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links trained below the WIDTH expected of them: the lower of the device's own max_link_width and the slot's. Width only: a GPU lowers its link speed at idle and the probe reads at idle, so speed is reported in pcieGpuLinkSpeedBelowExpected and gated under load by pcie-link-soak's pcieLinkDowngrades. Gate Equal 0 together with pcieGpuLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no GPU. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported reading and the two are independent
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5251,7 +5267,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieGpuLinksUnknown`
 
-GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
+GPU and accelerator (display 0x03xx and processing-accelerator 0x12xx class) links that could not be judged: the current or maximum width, or the slot's maximum width, was missing or unreadable (a link reading 0 lanes included); speed figures do not count, since GPU speed is not judged here. Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5355,7 +5371,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieLinksDegraded`
 
-the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below the width or speed expected of them, device and slot taken together. The default gates are per class; gate this only to judge every class alike
+the sum of pcieGpuLinksDegraded, pcieNicLinksDegraded, pcieNvmeLinksDegraded and pcieOtherLinksDegraded: PCIe links below what device and slot allow (width only for GPUs). Includes the ungated other class; the default gates are per class
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5427,7 +5443,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieOtherLinksDegraded`
 
-PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. Gate Equal 0 together with pcieOtherLinksUnknown Equal 0. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
+PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links trained below the width or the speed expected of them. Expected is the lower of the device's own maximum (max_link_width, max_link_speed: LnkCap) and the cap of the port it hangs off (the slot), so a card in a narrower or slower slot is not degraded at the slot's width or speed. NOT gated by default: platform-internal functions report odd link figures on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Always a number when the PCI tree was read: 0 on a node with no device of the class. A link that downshifts its speed at idle to save power reads degraded here; judge such a class under load with pcie-link-soak and drop this gate for it. Reads sysfs with no driver; host-health's pcieLinkWidthDeficit is the driver-reported GPU reading and the two are independent
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -5435,7 +5451,7 @@ Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
 
 ### `pcieOtherLinksUnknown`
 
-PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). Gate Equal 0: an unjudged link FAILS rather than passing as not degraded. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
+PCIe devices of every other class except bridges and ports (storage HBAs, DPUs and FPGAs that are not network class, USB and SATA controllers) links that could not be judged: the current or maximum width or speed, or the slot's maximum, was missing or unreadable (a link reading 0 lanes or an unknown speed included). NOT gated by default: platform-internal functions can read unknown on healthy hosts. Gate Equal 0 (opt-in) only after it reads 0 on healthy nodes of the platform. Not counted: a virtual function (it shares its physical function's link), a display or other-class function the kernel shows no link files for (conventional PCI), and an integrated endpoint on a root bus whose capability reads zero. pcieLinkUnknownDetail names each
 
 **Unit** none · **Use** Acceptance · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 

@@ -125,7 +125,7 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 |---|---|
 | Stress | `pcie-link-soak` (both vendors): host-to-device and device-to-host copies on every device for the whole window. `memory-bw`/`memory-bw-rocm` h2d/d2h (short). `gpudirect-rdma` (NIC to GPU). `gpudirect-storage` (NVMe to GPU, NVIDIA). |
 | Telemetry | pcie-link-soak: speed and width at both ends of each link, read while a copy is in flight, and AER at both ends. `host-health` (idle, or run-scoped under `faultWatch`): AER counters, NVIDIA PCIe replay, link width and generation deficit. NVML link gen/width and replay in the soak and around memory-bw. `fingerprint-probe` (one-shot): link width current vs max for GPU, NIC, NVMe and upstream ports, plus per-device AER. dcgm-diag: replay counter every 5 s. |
-| Gates | Runner and sample (`pcie-link-soak`): `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares`. Sample: `pcieReplayErrors` (host-health), `pcieAerFatal`, `pcieLinkWidthDeficit`, `pcie<Class>LinksDegraded` and `pcie<Class>LinksUnknown` per class (fingerprint-probe), `h2d`/`d2h` floors. |
+| Gates | Runner and sample (`pcie-link-soak`): `pcieLinkDowngrades`, `pcieAerUncorrectable`, `pcieCopyMiscompares`. Sample: `pcieReplayErrors` (host-health), `pcieAerFatal`, `pcieLinkWidthDeficit`, `pcie<Class>LinksDegraded` and `pcie<Class>LinksUnknown` for GPU (width only), NIC and NVMe (fingerprint-probe), `h2d`/`d2h` floors. |
 | Recorded | AER correctable totals, dcgm-diag replay delta, gen deficit, pcie-link-soak bandwidth floor and correctable rate (calibrate, then gate). |
 | Gaps | Retimers and PCIe switches are visible only as upstream ports; nothing reads switch-port counters beyond AER. Hardware runs (#942). |
 
