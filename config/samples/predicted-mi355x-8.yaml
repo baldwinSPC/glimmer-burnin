@@ -63,9 +63,22 @@ spec:
     # NO THRESHOLD on deviceToDeviceBandwidthGBs: whether the runner counts a
     # device-local copy's bytes once or twice against the 8 TB/s figure is
     # not established, so no floor can be derived from the spec.
-    # NO THRESHOLD on peerReadBandwidthGBs / peerWriteBandwidthGBs: the ROCm
-    # runner has no peer-copy path, so with eight devices it leaves the peer
-    # keys unreported and any gate would fail closed (#667).
+    # Worst cell of memory-bw-rocm's all-pairs hipMemcpyPeer matrix (#667).
+    # MI355X GPU brochure: 7 x 144 GB/s links,
+    # "144 GB/s bidirectional bandwidth between each GPU".
+    # A UBB is a full mesh with ONE link per pair,
+    # so the worst pair's peak is 72 GB/s per direction; 50% is 36, the same
+    # predicted per-link floor the runner applies to each cell itself
+    # (peer_matrix.h). RequiredIfMeasurable: one device, or no pair with peer
+    # access, is declared n/a by the runner.
+    - metric: peerReadBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "36"
+      applicability: RequiredIfMeasurable
+    - metric: peerWriteBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "36"
+      applicability: RequiredIfMeasurable
   resources:
     limits:
       amd.com/gpu: "8"
