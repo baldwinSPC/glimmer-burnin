@@ -22,7 +22,7 @@ func TestAToolThatNeverReturnsIsEndedByTheBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	out, err := runHarness([]string{bin, "--local-multi-gpu"}, nil, 300*time.Millisecond)
+	out, err := runHarness([]string{bin, "--local-multi-gpu"}, nil, 300*time.Millisecond, nil)
 	if took := time.Since(start); took > 10*time.Second {
 		t.Fatalf("the bound did not end the tool: it ran %s", took)
 	}

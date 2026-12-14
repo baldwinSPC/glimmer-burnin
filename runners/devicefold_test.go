@@ -95,7 +95,7 @@ func TestEveryAcceleratorRunnerIteratesDevicesOrSaysWhyNot(t *testing.T) {
 		"rvs-diag":          "rvs runs `device: all` and enumerates every device itself; the wrapper holds each module's per-device results against gpup's roster and fails closed on a device that went silent, and reports devices_visible rather than claiming deviceCount",
 		"host-health":       "a node-wide, read-only probe: NVML per GPU already, loads nothing, reports devices_visible rather than claiming deviceCount",
 		"fingerprint-probe": "READS ABOUT accelerators over sysfs and never opens one",
-		"nccl":              "one rank per pod is the measurement at Pair and Group scope; Node scope over all visible devices is its own design (P0.2)",
+		"nccl":              "every visible device is a rank of the collective at every scope (#677): the clique spans the devices itself, the wrapper passes the driver's GPU count as --local-devices and a CUDA runtime that sees a different count is exit 3, and the Go wrapper fails a node short of BURNIN_EXPECTED_ACCELERATORS through the shared acceleratorShortfall",
 		"hpl-mxp-rocm":      "the collective over every allocated accelerator IS the measurement: one MPI rank per render node the pod was given, budget read from BURNIN_RESOURCE_LIMITS and refused (exit 3) when it differs from what is visible, and a node short of BURNIN_EXPECTED_ACCELERATORS failed (exit 1) through the shared Go acceleratorShortfall; the solve is one number for the whole grid, and the per-node power and temperature are already the worst device",
 		"gpudirect-rdma":    "a Pair kind: one endpoint per pod IS the measurement",
 		"ib-write-bw":       "no accelerator; RDMA verbs over the wire",
