@@ -1038,9 +1038,17 @@ var conformanceMatrix = map[string]conformance{
 		caseCounterUnreadable: {amdRASTest},
 		caseFaultMidWindow:    {amdRASTest},
 	}),
+	// #677: the clique engine itself — every collective at every scope, the
+	// ragged-clique refusal, every soak batch read back — is driven on the host
+	// by hostharness_ncclrocm_clique_test.go; the data patterns that turn a
+	// corrupted, misrouted or missing chunk into a miscompare are the shared
+	// collective.h's, proven against reference collectives in
+	// common/collective/collective_test.cc.
 	"nccl-rocm": gpuRow(map[caseID][]string{
 		caseCounterUnreadable: {amdRASTest},
-		caseFaultMidWindow:    {amdRASTest},
+		caseFaultMidWindow:    {amdRASTest, "hostharness_ncclrocm_clique_test.go:TestRcclPairSoakSnapshotsAndStops"},
+		caseFewerDevices: {"common/device_fold_test.cc",
+			"hostharness_ncclrocm_clique_test.go:TestRcclPairRaggedCliqueIsRefusedEverywhere"},
 	}),
 	"p2p-link-soak": gpuRow(map[caseID][]string{
 		caseFewerDevices: {"common/device_fold_test.cc"},

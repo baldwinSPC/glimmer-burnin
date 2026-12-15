@@ -1,6 +1,6 @@
 # Runner image for the "nccl" TestKind on AMD accelerators — selected per node
 # via spec.runner.imagesByVendor ({vendor: amd}), never as a kind of its own.
-# It runs an N-rank RCCL all-reduce across the fabric and reports bus bandwidth,
+# It runs an N-rank RCCL collective across the fabric and reports bus bandwidth,
 # the same measurand the NVIDIA image reports under the same metric name.
 #
 # ── ONE ROCm LINE FOR EVERY -rocm IMAGE ──────────────────────────────────────
@@ -84,6 +84,7 @@ RUN set -eu; \
 
 COPY rccl_pair.cc collective_bw.h rccl_transport.h fabric_counters.h /src/
 COPY --from=common device_fold.h gfx_offload.h amd_health.h amd_ras.h /src/
+COPY --from=common collective/collective.h /src/collective/
 # rccl_pair is host code: it launches no kernel of its own, so there is no
 # offload list to compile or check here (no --offload-arch, no check_offload.sh).
 # The device code that matters is RCCL's, asserted per target above;

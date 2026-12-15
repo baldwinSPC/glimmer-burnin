@@ -17,7 +17,7 @@ import (
 
 // Every device a rank, a selectable collective at every scope, a soak with
 // periodic emission, and every rank's own readings (#677). The C++ half is
-// tested by collective/collective_test.cc and by the host harness
+// tested by runners/common/collective/collective_test.cc and by the host harness
 // (runners/hostharness_ncclpair_test.go); this is the wrapper's half.
 
 // captureStdout runs f with os.Stdout redirected and returns what it printed.
