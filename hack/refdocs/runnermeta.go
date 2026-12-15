@@ -1084,6 +1084,8 @@ var operatorDerived = func() map[string]string {
 		"throughputSlopePctPerHour":            "internal/controller (trends across soak segments)",
 		"throughputSlopeState":                 "internal/controller (trends across soak segments)",
 		"throughputSlopeWorstDeviceIndex":      "internal/controller (trends across soak segments)",
+		"referenceDriftDevices":                "internal/controller (per-device reference drift across soak segments)",
+		"referenceDriftWorstDeviceIndex":       "internal/controller (per-device reference drift across soak segments)",
 		"loadDutyPct":                          "internal/controller (soak continuity watchdog)",
 		"maxLoadGapS":                          "internal/controller (soak continuity watchdog)",
 		"thermalCyclesCompleted":               "internal/controller (thermal cycling)",

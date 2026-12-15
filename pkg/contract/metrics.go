@@ -3726,6 +3726,30 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The same check per device (#763). referenceDigest is one value per node,
+	// so a node whose digest moved says only THAT some device computed a
+	// different answer. The runner also prints each device's own digest, and
+	// the operator compares those per device across segments of the same seed
+	// and names the device. Evidence: the gate stays referenceDrift, which
+	// already moves when any one device's digest does.
+	"referenceDeviceDigests": {
+		Name: "referenceDeviceDigests", Unit: UnitNone,
+		Description:  "each device's own 52-bit reference digest for this window, as index:digest pairs joined by commas in device order (the same value as reference_digest in that device's per-device.json row). Printed only when every planned device produced one, as referenceDigest is; the operator compares it per device across segments of the same seed (referenceDriftDevices). Identifiers, with no order a threshold could use",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"referenceDriftDevices": {
+		Name: "referenceDriftDevices", Unit: UnitNone,
+		Description:  "per device, how many segments its own reference digest differed from its digest in the previous clean segment of the same seed, as index:count pairs joined by commas, for every device the operator has compared at least once. Derived by the operator from referenceDeviceDigests; absent until one per-device comparison has run",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"referenceDriftWorstDeviceIndex": {
+		Name: "referenceDriftWorstDeviceIndex", Unit: UnitNone,
+		Description:  "index of the device whose own reference digest drifted in the most segments (ties go to the lowest index), from referenceDriftDevices. An identifier, with no order a threshold could use; absent while no device has drifted",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	// Operator-side trends across a segmented soak. A soak that holds clock and
 	// throughput for hours and then slides is a part that is degrading, and a floor
 	// on the worst window only fires once it has slid far enough. These are

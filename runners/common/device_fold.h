@@ -929,6 +929,36 @@ inline unsigned long long combineReferenceDigests(const std::vector<unsigned lon
   return h & kReferenceDigestMask;
 }
 
+// deviceReferenceDigest is ONE device's digest as it is reported: the raw
+// 64-bit accumulator mixed and cut to 52 bits, so it is an exact integer in a
+// float64 (per-device.json's values) and in the metric pipeline. Mixing first
+// keeps every bit of the accumulator in the reported value. The node digest
+// above is still folded from the raw accumulators, so its value is unchanged.
+inline unsigned long long deviceReferenceDigest(unsigned long long raw) {
+  return mixReferenceWord(raw) & kReferenceDigestMask;
+}
+
+// DeviceDigest is one device's index and raw reference accumulator.
+struct DeviceDigest {
+  int index;
+  unsigned long long raw;
+};
+
+// printDeviceReferenceDigests writes reference_device_digests=<idx>:<digest>,…
+// in device order, each digest from deviceReferenceDigest. The node digest
+// says THAT a node computed a different answer; this says WHICH device did,
+// and the operator compares it per device across segments of the same seed
+// (referenceDriftDevices). Printed under the same rule as the node digest:
+// only when every planned device produced one.
+inline void printDeviceReferenceDigests(std::FILE *out, const std::vector<DeviceDigest> &devs) {
+  if (devs.empty()) return;
+  std::fprintf(out, "reference_device_digests=");
+  for (std::size_t i = 0; i < devs.size(); ++i) {
+    std::fprintf(out, "%s%d:%llu", i == 0 ? "" : ",", devs[i].index, deviceReferenceDigest(devs[i].raw));
+  }
+  std::fprintf(out, "\n");
+}
+
 // parseReferenceDigest reads the carried value. Strict: plain decimal digits
 // within 52 bits and nothing else, because a value that is silently misread
 // would turn a drift check into a coin flip. Unset or empty is "nothing

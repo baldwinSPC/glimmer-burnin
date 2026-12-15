@@ -6,6 +6,7 @@ package runners
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,7 @@ func init() {
 			cases = append(cases, pulseSIGTERMAfterSnapshot())
 		}
 		cases = append(cases, mixedECCCases(r.marker)...)
+		cases = append(cases, cudaPerDeviceReference(r.marker))
 		registerHostRunner(hostRunner{
 			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env, cases: cases,
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, iterations, miscompares)...)
@@ -275,28 +277,37 @@ func with(over map[string]*string) map[string]*string {
 // it out: class/drm/card0 → the PCI device's drm/card0, whose device entry
 // leads back to the PCI device. It returns a setup for a hostCase.
 func amdCard(card map[string]*string) func(*testing.T, *caseDirs) {
+	return amdCardsAt(card, soakBus)
+}
+
+// amdCardsAt is amdCard for a board: the same card at each address, as
+// card0, card1, … in the order given.
+func amdCardsAt(card map[string]*string, buses ...string) func(*testing.T, *caseDirs) {
 	return func(t *testing.T, c *caseDirs) {
 		t.Helper()
 		sys := filepath.Join(c.dir, "sys")
-		dev := filepath.Join(sys, "bus", "pci", "devices", soakBus)
-		for rel, body := range card {
-			if body == nil {
-				continue
-			}
-			writeFile(t, filepath.Join(dev, rel), *body)
-		}
-		if err := os.MkdirAll(filepath.Join(dev, "drm", "card0"), 0o755); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.MkdirAll(filepath.Join(sys, "class", "drm"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(filepath.Join("..", ".."), filepath.Join(dev, "drm", "card0", "device")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join("..", "..", "bus", "pci", "devices", soakBus, "drm", "card0"),
-			filepath.Join(sys, "class", "drm", "card0")); err != nil {
-			t.Fatal(err)
+		for i, bus := range buses {
+			name := "card" + strconv.Itoa(i)
+			dev := filepath.Join(sys, "bus", "pci", "devices", bus)
+			for rel, body := range card {
+				if body == nil {
+					continue
+				}
+				writeFile(t, filepath.Join(dev, rel), *body)
+			}
+			if err := os.MkdirAll(filepath.Join(dev, "drm", name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("..", ".."), filepath.Join(dev, "drm", name, "device")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join("..", "..", "bus", "pci", "devices", bus, "drm", name),
+				filepath.Join(sys, "class", "drm", name)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -426,7 +437,7 @@ func init() {
 			// The image bakes in its offload list; the stand-in device is gfx942.
 			defines:   []string{`BURNIN_BUILT_TARGETS="gfx942"`},
 			shimExtra: rocmSoakShimExtra,
-			cases:     rocmSoakCases(r),
+			cases:     append(rocmSoakCases(r), rocmPerDeviceReference(r.marker)),
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, r.iterations, r.miscompares)...)
 	}
 }

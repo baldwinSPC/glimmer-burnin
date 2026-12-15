@@ -1443,7 +1443,8 @@ func TestAliasesReturnsACopy(t *testing.T) {
 // digest kept as the exact integer the runner printed (a 52-bit value, so a
 // float64 holds it, but the stored string is what a golden gate compares).
 func TestParse_SoakReferenceKeys(t *testing.T) {
-	out := "gpu_name=NVIDIA GB10\nsoak_seconds=900\nreference_seed=2654435761\nreference_digest=4503599627370495\nreference_checked=1\nreference_drift=0\nTHERMAL_SOAK_PASS\n"
+	out := "gpu_name=NVIDIA GB10\nsoak_seconds=900\nreference_seed=2654435761\nreference_digest=4503599627370495\nreference_checked=1\nreference_drift=0\n" +
+		"reference_device_digests=0:3766761081052045,1:4503599627370495\nTHERMAL_SOAK_PASS\n"
 	got := Parse("thermal-soak", out, 0)
 	if len(got.InvalidNames) != 0 {
 		t.Fatalf("invalid names: %v", got.InvalidNames)
@@ -1453,6 +1454,8 @@ func TestParse_SoakReferenceKeys(t *testing.T) {
 		"referenceSeed":    "2654435761",
 		"referenceChecked": "1",
 		"referenceDrift":   "0",
+		// Per device (#763): the pairs arrive as printed, digits intact.
+		"referenceDeviceDigests": "0:3766761081052045,1:4503599627370495",
 	} {
 		if got.Metrics[k] != want {
 			t.Errorf("%s = %q, want %q (metrics %v)", k, got.Metrics[k], want, got.Metrics)

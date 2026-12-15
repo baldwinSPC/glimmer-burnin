@@ -348,6 +348,33 @@ practical on an unsegmented run (seed 0, the original operands). `burnin run`
 executes a soak as one process with the original operands, so it reports
 `referenceDigest` only.
 
+#### Which device? (`referenceDeviceDigests`, `referenceDriftWorstDeviceIndex`)
+
+`referenceDigest` is one value per node, combined across its devices in device
+order, so when it moves it says only that *some* device computed a different
+answer. The runner therefore also prints each device's own 52-bit digest, as
+`referenceDeviceDigests` (`0:<digest>,1:<digest>,…`, in device order) and as
+`reference_digest` in that device's `per-device.json` row. It is printed under
+the same rule as the node digest: only when every planned device produced one.
+The node digest's value is unchanged, so a golden recorded from an earlier image
+still applies.
+
+On a segmented soak the operator compares each device's digest with the same
+device's digest in the segment the runner compared against (the last clean
+segment of the same seed), and keeps two evidence metrics:
+
+| Metric | Meaning |
+|---|---|
+| `referenceDriftDevices` | `index:count` per compared device: how many segments its own digest differed |
+| `referenceDriftWorstDeviceIndex` | the device with the most drifted segments (ties to the lowest index); absent while none has drifted |
+
+The gate stays `referenceDrift`, which already moves when any one device's digest
+does; these name the device. A device present in only one of the two segments is
+not compared, and a segment whose list does not parse on either side (an image
+older than this, for instance) adds nothing. On bare metal, where `burnin run`
+runs every segment at seed 0, the per-device values are directly comparable
+across segments and against a per-device golden for one model, driver and image.
+
 ### Is it sliding? (`…SlopePctPerHour`)
 
 For each clean segment the operator reads every device's throughput, peak

@@ -1144,6 +1144,9 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k,
 	}
 	r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostDiffs);
 	r.values["nonfinite_count"] = static_cast<double>(d.hostNonfinite);
+	// This device's own cross-segment reference digest (52 bits, so the double
+	// holds it exactly); the node digest folds every device's into one.
+	if (d.referenceKnown) r.values["reference_digest"] = static_cast<double>(devices::deviceReferenceDigest(d.referenceDigest));
 
 	// Duty-cycle evidence. swing_transitions is wall clock alone, so it is a
 	// real count once cycling ran at all; the other two are present only when
@@ -1924,12 +1927,17 @@ inline Measurement run(const Keys &k, const std::vector<devices::FoldRule> &fold
 	// part's arithmetic.
 	{
 		std::vector<unsigned long long> digests;
+		std::vector<devices::DeviceDigest> perDevice;
 		for (const auto &d : ctxs) {
-			if (d.referenceKnown) digests.push_back(d.referenceDigest);
+			if (d.referenceKnown) {
+				digests.push_back(d.referenceDigest);
+				perDevice.push_back({d.index, d.referenceDigest});
+			}
 		}
 		if (!digests.empty() && digests.size() == ctxs.size()) {
 			devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests),
 			                              segmentSeed, haveCarriedDigest, carriedDigest);
+			devices::printDeviceReferenceDigests(stdout, perDevice);
 		}
 	}
 

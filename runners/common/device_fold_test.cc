@@ -739,6 +739,28 @@ void testReferenceDigest() {
   check(render(false, 0) == "reference_seed=5\nreference_digest=77\n", "nothing carried: digest only, no vacuous drift=0");
   check(render(true, 77) == "reference_seed=5\nreference_digest=77\nreference_checked=1\nreference_drift=0\n", "a match is checked with no drift");
   check(render(true, 78) == "reference_seed=5\nreference_digest=77\nreference_checked=1\nreference_drift=1\n", "a mismatch is drift");
+
+  // Per device (#763): each device's own digest, so a drift can be named.
+  check(deviceReferenceDigest(~0ULL) <= kReferenceDigestMask, "a device digest fits 52 bits");
+  check(deviceReferenceDigest(1) != deviceReferenceDigest(2), "a device digest separates neighbours");
+  check(deviceReferenceDigest(1ULL << 63) != deviceReferenceDigest(0),
+        "a device digest keeps the accumulator's high bits, which a plain 52-bit cut would drop");
+  auto renderDevices = [&](const std::vector<DeviceDigest> &devs) {
+    std::FILE *f = std::tmpfile();
+    if (f == nullptr) return std::string("tmpfile failed");
+    printDeviceReferenceDigests(f, devs);
+    std::rewind(f);
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    buf[n] = '\0';
+    std::fclose(f);
+    return std::string(buf);
+  };
+  check(renderDevices({}).empty(), "no devices: no per-device line, never an empty value");
+  const std::string two = renderDevices({{0, 1}, {3, 2}});
+  const std::string want = "reference_device_digests=0:" + std::to_string(deviceReferenceDigest(1)) + ",3:" +
+                           std::to_string(deviceReferenceDigest(2)) + "\n";
+  check(two == want, "per-device digests are index:digest in device order");
+  check(combineReferenceDigests({1, 2}) == a, "the node digest is still folded from the raw accumulators");
 }
 
 }  // namespace
