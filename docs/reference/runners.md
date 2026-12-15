@@ -37,7 +37,7 @@ One section per runner directory. Every runner speaks the same contract — an e
 | [memory-retention](#memory-retention) | `memory-retention` | — | Writes 0xFF then 0x00 into host memory, holds it untouched, then verifies it, catching DRAM bit-fade that continuous-access stress testing refreshes away. |
 | [memory-stress](#memory-stress) | `memory-stress` | any | Runs stressapptest over most of host memory, per NUMA node where possible, with EDAC sampling, catching DIMM and memory-controller faults under heavy access. |
 | [nccl](#nccl) | `nccl` | nvidia | Runs a selectable NCCL collective across two nodes, a group of nodes, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and catching transport fallbacks and data corruption. |
-| [nccl-rocm](#nccl-rocm) | `nccl` | amd | Runs an RCCL all-reduce across two nodes or a group over a requested socket or RDMA transport, or a chosen collective across a node's GPUs, measuring bus bandwidth and checking correctness. |
+| [nccl-rocm](#nccl-rocm) | `nccl` | amd | Runs a selectable RCCL collective across two nodes, a group of nodes over a requested socket or RDMA transport, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and checking per-rank data patterns. |
 | [node-cycle](#node-cycle) | `node-cycle` | — | Performs one disruptive action per pod (BMC power cycle, systemd reboot, or repeated link flap) to catch parts that fail to re-enumerate or retrain afterwards. |
 | [p2p-link-soak](#p2p-link-soak) | `p2p-link-soak` | — | Round-robins verified `cudaMemcpyPeerAsync` traffic over every directed GPU pair of the node for the whole window, to catch NVLink or PCIe peer links that corrupt data in flight or fault under sustained load |
 | [p2p-link-soak-rocm](#p2p-link-soak-rocm) | `p2p-link-soak` | amd | Round-robins verified `hipMemcpyPeerAsync` traffic over every directed GPU pair of the node for the whole window, to catch XGMI or PCIe peer links that corrupt data in flight or fault under sustained load |
@@ -1998,7 +1998,7 @@ The kind's parser renames these keys (`pkg/runner`):
 
 ## nccl-rocm
 
-Runs an RCCL all-reduce across two nodes or a group over a requested socket or RDMA transport, or a chosen collective across a node's GPUs, measuring bus bandwidth and checking correctness. [README](../../runners/nccl-rocm/README.md)
+Runs a selectable RCCL collective across two nodes, a group of nodes over a requested socket or RDMA transport, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and checking per-rank data patterns. [README](../../runners/nccl-rocm/README.md)
 
 | | |
 |---|---|
@@ -2013,8 +2013,7 @@ Runs an RCCL all-reduce across two nodes or a group over a requested socket or R
 **Fail (exit 1)** when:
 
 - Fewer HIP devices are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach
-- The cross-node all-reduce returns an element not equal to the total rank count, at any swept size or soak batch
-- The Node-scope collective returns any element differing from its expected value on any device
+- The collective returns any element differing from its senders' pattern (`wrong_count` &gt; 0) on a device this rank drove, at any swept size or soak batch
 - An otherwise passing run sees an amdgpu RAS uncorrectable or deferred count rise on a device it drove
 
 **Skip (exit 2)** when:
@@ -2025,7 +2024,7 @@ Runs an RCCL all-reduce across two nodes or a group over a requested socket or R
 
 - A `BURNIN_*` or `NCCL_PAIR_*` integer variable is malformed, or `BURNIN_NCCL_EXPECT_TRANSPORT` is unknown
 - `BURNIN_EXPECTED_ACCELERATORS` is malformed
-- The message-size sweep or `BURNIN_VARIANT_COLLECTIVE` is invalid
+- The message-size sweep or `BURNIN_VARIANT_COLLECTIVE` is invalid, or a reduction spans more ranks than its data pattern can sum exactly
 - `BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`
 - `BURNIN_NCCL_TRANSPORT` is not socket or rdma, or the requested transport fails its pre-flight
 - `hipGetDeviceCount` fails for a reason other than no device
@@ -2049,6 +2048,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_NCCL_EXPECT_TRANSPORT` | `spec.runner.env` |
 | `BURNIN_NCCL_MODE` | `spec.runner.env` |
 | `BURNIN_NCCL_SIZES` | `spec.runner.env` |
+| `BURNIN_NCCL_SNAPSHOT_SECONDS` | `spec.runner.env` |
 | `BURNIN_NCCL_TRANSPORT` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_PEER_HOST` | the operator (reserved) |

@@ -1,6 +1,9 @@
 // collective.h — the per-collective arithmetic, buffer sizing, clique
-// numbering, data patterns and run-length rules of nccl_pair.cu, at every
-// scope.
+// numbering, data patterns and run-length rules of both vendors' collective
+// harnesses, at every scope: runners/nccl's nccl_pair.cu (NCCL) and
+// runners/nccl-rocm's rccl_pair.cc (RCCL, which declares the same C API). One
+// copy, in runners/common, so a mixed fleet is measured and judged by the same
+// rules on both vendors.
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright the Glimmer authors.
@@ -8,9 +11,10 @@
 // Host-only and free of CUDA and NCCL, so the part of this that decides a
 // VERDICT is unit-tested on any machine with no GPU (collective_test.cc, which
 // runners/cxxtests_test.go compiles and runs under `make test`). This project
-// has no multi-GPU node, so this header and the host harness
-// (runners/hostharness_ncclpair_test.go) are the only places the >2-rank
-// collectives are exercised before real hardware — see issues #406 and #677.
+// has no multi-GPU node, so this header and the host harnesses
+// (runners/hostharness_ncclpair_test.go, runners/hostharness_ncclrocm_test.go)
+// are the only places the >2-rank collectives are exercised before real
+// hardware — see issues #406 and #677.
 //
 // WHAT THIS HEADER DOES NOT DECIDE. Whether a run happens at all — Node vs
 // Pair vs Group, and whether the node has enough devices — lives in main.go,
@@ -192,7 +196,7 @@ inline BufferPlan PlanBuffers(Collective c, size_t totalCount, int nranks) {
 //
 // Global rank numbering is rank-major: process rank r's local device i is
 // global rank r*perRank + i, which keeps each node's devices contiguous in the
-// ring. runners/nccl-rocm/collective_bw.h numbers its clique identically.
+// ring. rccl_pair.cc numbers its clique with this same function.
 inline int GlobalRank(int rank, int local, int perRank) { return rank * perRank + local; }
 inline int TotalRanks(int nranks, int perRank) { return nranks * perRank; }
 

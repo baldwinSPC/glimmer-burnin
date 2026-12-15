@@ -5,11 +5,9 @@
 //
 // Plain C++17, no framework, no HIP, no RCCL, no hardware.
 //
-// The scaling factor is the thing worth testing hardest, because it is the one
-// number that must agree across TWO runners and TWO vendors: a Spark pair and a
-// Halo pair report busBandwidthGBs under the same TestKind onto the same
-// dashboard axis, and a factor that differed would make that axis meaningless
-// while every individual run looked fine.
+// The collective arithmetic (factors, plans, data patterns, soak rules) is the
+// shared runners/common/collective/collective.h, tested once in
+// collective_test.cc beside it; this file tests what is nccl-rocm's own.
 
 #include "collective_bw.h"
 
@@ -31,31 +29,27 @@ void check(bool ok, const char *what) {
 	}
 }
 
-void testBusBandwidthFactor() {
-	// The value that matters most here: a Pair. Two ranks means factor 1, so
-	// busbw == algbw, and this is the rank count every Halo pair will run.
-	check(busBandwidthFactor(2) == 1.0, "n=2 gives factor exactly 1");
-	check(busBandwidth(6.4, 2) == 6.4, "at n=2 bus bandwidth equals algorithm bandwidth");
-
-	// 2*(n-1)/n for the group cases.
-	check(busBandwidthFactor(4) == 1.5, "n=4 gives 1.5");
-	check(busBandwidthFactor(8) == 1.75, "n=8 gives 1.75");
-
-	// This is rccl-tests' formula verbatim; spot-check it against the source
-	// arithmetic rather than trusting the shape.
+// The factors themselves are collective.h's and are tested in
+// runners/common/collective/collective_test.cc. What is pinned here is that the
+// header this runner includes gives rccl-tests' answers, verified against
+// rccl-tests' own sources: src/all_reduce.cu, "double factor =
+// ((double)(2*(nranks - 1)))/((double)nranks);", and src/sendrecv.cu, "double
+// factor = 1;".
+void testSharedFactors() {
+	check(BusBandwidthScale(Collective::AllReduce, 2) == 1.0, "a Pair's all-reduce factor is exactly 1");
+	check(BusBandwidth(Collective::AllReduce, 6.4, 2) == 6.4, "so a Pair's busbw equals its algbw");
 	for (int n = 2; n <= 16; n++) {
-		const double want = (2.0 * (n - 1)) / static_cast<double>(n);
-		check(busBandwidthFactor(n) == want, "matches 2*(n-1)/n for every rank count");
+		check(BusBandwidthScale(Collective::AllReduce, n) == (2.0 * (n - 1)) / static_cast<double>(n),
+		      "all-reduce matches rccl-tests' 2*(n-1)/n");
+		check(BusBandwidthScale(Collective::SendRecv, n) == 1.0, "send/recv matches rccl-tests' factor of 1");
 	}
-
-	// THE ONE-RANK TRAP. The factor is genuinely zero, so a one-rank run would
-	// report busbw=0.00 on perfectly healthy hardware and fail any floor gate
-	// forever. The runner refuses nranks < 2; this pins the arithmetic that
-	// makes that refusal necessary.
-	check(busBandwidthFactor(1) == 0.0, "n=1 gives zero — a collective of one crosses nothing");
-	check(busBandwidth(999.0, 1) == 0.0, "no algorithm bandwidth rescues a one-rank bus figure");
-	check(busBandwidthFactor(0) == 0.0, "zero ranks is zero, not a division by zero");
-	check(busBandwidthFactor(-1) == 0.0, "a negative rank count does not produce a figure");
+	for (Collective c : {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter,
+	                     Collective::AllToAll, Collective::SendRecv}) {
+		check(BusBandwidthScale(c, 1) == 0.0, "a collective of one crosses nothing, so the runner refuses it");
+	}
+	Collective c = Collective::AllReduce;
+	check(ParseCollective("sendrecv", &c) && c == Collective::SendRecv,
+	      "the shared vocabulary includes sendrecv, so an AMD node accepts every collective an NVIDIA one does");
 }
 
 void testAlgBandwidth() {
@@ -148,74 +142,6 @@ void testSweepAxis() {
 	check(SweepMetricLines({{1000, 1, 1}}).empty(), "a size with no family name gets no line");
 }
 
-void testParseCollective() {
-	Collective c;
-	check(ParseCollective("", &c) && c == Collective::AllReduce, "empty string is the default, AllReduce");
-	check(ParseCollective("allreduce", &c) && c == Collective::AllReduce, "\"allreduce\" parses");
-	check(ParseCollective("allgather", &c) && c == Collective::AllGather, "\"allgather\" parses");
-	check(ParseCollective("reducescatter", &c) && c == Collective::ReduceScatter, "\"reducescatter\" parses");
-	check(ParseCollective("alltoall", &c) && c == Collective::AllToAll, "\"alltoall\" parses");
-	check(!ParseCollective("AllReduce", &c), "case-sensitive: refused, not silently accepted");
-	check(!ParseCollective("broadcast", &c), "an unimplemented collective is refused");
-	for (Collective want : {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter, Collective::AllToAll}) {
-		Collective got;
-		check(ParseCollective(CollectiveName(want), &got) && got == want, "CollectiveName round-trips through ParseCollective");
-	}
-}
-
-// THE CROSS-VENDOR INVARIANT: these magic numbers must be the SAME ones
-// runners/nccl/collective/collective.h's BusBandwidthScale is tested against
-// — a Spark pair and a Halo pair report busBandwidthGBs onto the same fleet
-// axis, so the two vendors' scaling formulas must never quietly diverge.
-void testBusBandwidthScale() {
-	for (int n : {2, 3, 4, 8, 16}) {
-		check(BusBandwidthScale(Collective::AllReduce, n) == busBandwidthFactor(n),
-		      "AllReduce's scale is exactly busBandwidthFactor's own answer, not a second formula");
-	}
-	check(BusBandwidthScale(Collective::AllGather, 2) == 0.5, "AllGather at n=2 is (n-1)/n = 0.5");
-	check(BusBandwidthScale(Collective::ReduceScatter, 4) == 0.75, "ReduceScatter at n=4 is 0.75");
-	check(BusBandwidthScale(Collective::AllToAll, 8) == 0.875, "AllToAll at n=8 is 7/8");
-	for (Collective c : {Collective::AllReduce, Collective::AllGather, Collective::ReduceScatter, Collective::AllToAll}) {
-		check(BusBandwidthScale(c, 1) == 0.0, "every collective's scale is 0 at n=1 — nothing crosses the interconnect");
-	}
-}
-
-void testPlanBuffers() {
-	{
-		BufferPlan p = PlanBuffers(Collective::AllReduce, 1024, 4);
-		check(p.SendCount == 1024 && p.RecvCount == 1024 && p.BufElements == 1024, "AllReduce plan is the swept count everywhere");
-	}
-	{
-		BufferPlan p = PlanBuffers(Collective::AllGather, 1024, 4);
-		check(p.SendCount == 256 && p.RecvCount == 1024 && p.RecvCount == p.SendCount * 4,
-		      "AllGather: send is total/nranks, recv is exactly send*nranks");
-	}
-	{
-		BufferPlan p = PlanBuffers(Collective::ReduceScatter, 1024, 4);
-		check(p.RecvCount == 256 && p.SendCount == p.RecvCount * 4, "ReduceScatter is AllGather's inverse");
-	}
-	{
-		BufferPlan p = PlanBuffers(Collective::AllToAll, 1024, 4);
-		check(p.ChunkCount == 256 && p.SendCount == 1024 && p.RecvCount == 1024, "AllToAll reconstructs both buffers from the chunk");
-	}
-	{
-		BufferPlan p = PlanBuffers(Collective::AllGather, 3, 8);
-		check(p.SendCount >= 1, "a tiny message still gets at least one element per rank, never zero");
-	}
-}
-
-void testSeedAndExpect() {
-	for (int rank = 0; rank < 8; ++rank) {
-		check(SeedForAllGather(rank) == ExpectedAllGatherSegment(rank), "AllGather: seeded value equals the expected gathered segment");
-	}
-	for (int i = 0; i < 4; ++i) {
-		for (int j = 0; j < 4; ++j) {
-			check(SeedForAllToAll(i, j) == ExpectedAllToAllChunk(i, j), "AllToAll: sender i's seed for peer j equals receiver j's expectation from i");
-		}
-	}
-	check(SeedForAllToAll(1, 2) != SeedForAllToAll(2, 1), "a chunk and its transpose are distinguishable");
-}
-
 void testDecideNodeScope() {
 	for (int devs : {0, 1}) {
 		NodeScopeDecision d = DecideNodeScope(devs);
@@ -232,53 +158,6 @@ void testDecideNodeScope() {
 	      "unknown node count: the reason claims nothing about nodes");
 	check(DecideNodeScope(1, 4).Reason.find("only one node in scope") == std::string::npos,
 	      "four nodes in scope: the reason does not claim one");
-}
-
-// simulateAllToAll and testSeedPlanMustMatchUsePlan mirror
-// runners/nccl/collective/collective_test.cc's own — see that file for the
-// full rationale. The bug they pin as a negative control was fixed in BOTH
-// vendors' runLocalMultiGpu at once (rccl_pair.cc's AllToAll seeding is now
-// deferred into the per-size sweep loop, same as nccl_pair.cu's), so this
-// test exists here too rather than being asserted on only one side of a
-// duplicated implementation.
-std::size_t simulateAllToAll(int devices, const BufferPlan &seedPlan, const BufferPlan &usePlan) {
-	std::vector<std::vector<float>> sendBufs(devices, std::vector<float>(seedPlan.BufElements, 0.0f));
-	for (int i = 0; i < devices; ++i) {
-		for (int j = 0; j < devices; ++j) {
-			const float v = SeedForAllToAll(i, j);
-			const std::size_t base = static_cast<std::size_t>(j) * seedPlan.ChunkCount;
-			for (std::size_t k = 0; k < seedPlan.ChunkCount && base + k < sendBufs[i].size(); ++k) {
-				sendBufs[i][base + k] = v;
-			}
-		}
-	}
-	std::size_t wrong = 0;
-	for (int receiver = 0; receiver < devices; ++receiver) {
-		for (int sender = 0; sender < devices; ++sender) {
-			const float expect = ExpectedAllToAllChunk(sender, receiver);
-			const std::size_t base = static_cast<std::size_t>(receiver) * usePlan.ChunkCount;
-			for (std::size_t k = 0; k < usePlan.ChunkCount && base + k < sendBufs[sender].size(); ++k) {
-				if (sendBufs[sender][base + k] != expect) ++wrong;
-			}
-		}
-	}
-	return wrong;
-}
-
-void testSeedPlanMustMatchUsePlan() {
-	const int devices = 4;
-	const BufferPlan maxPlan = PlanBuffers(Collective::AllToAll, 32 * 1024 * 1024, devices);
-	const BufferPlan smallPlan = PlanBuffers(Collective::AllToAll, 256 * 1024 / 4, devices);
-	check(smallPlan.ChunkCount < maxPlan.ChunkCount,
-	      "precondition: a realistic small sweep size has a strictly smaller chunk than the max");
-
-	const std::size_t buggyWrong = simulateAllToAll(devices, /*seedPlan=*/maxPlan, /*usePlan=*/smallPlan);
-	check(buggyWrong > 0, "seeding at maxPlan and reading at a smaller plan DOES miscompare — the bug this test pins");
-
-	check(simulateAllToAll(devices, /*seedPlan=*/smallPlan, /*usePlan=*/smallPlan) == 0,
-	      "seeding and reading with the SAME plan produces zero miscompares");
-	check(simulateAllToAll(devices, /*seedPlan=*/maxPlan, /*usePlan=*/maxPlan) == 0,
-	      "the same holds at the largest size, where the bug was invisible");
 }
 
 void testPlanRankDevices() {
@@ -317,7 +196,7 @@ void testRanks() {
 	          GlobalRank(2, 7, 8) == 23,
 	      "global ranks are rank-major and cover 0..N-1 exactly once");
 	// The 24-rank bus factor is the formula's, not a per-node one.
-	check(busBandwidthFactor(TotalRanks(3, 8)) == (2.0 * 23) / 24.0, "busbw scales by the TOTAL rank count");
+	check(BusBandwidthScale(Collective::AllReduce, TotalRanks(3, 8)) == (2.0 * 23) / 24.0, "busbw scales by the TOTAL rank count");
 
 	DevicesAgreement a = AgreeDevicesPerRank({8, 8, 8});
 	check(a.ok && a.perRank == 8, "equal counts agree");
@@ -325,30 +204,6 @@ void testRanks() {
 	check(!a.ok && a.why.find("8,4,8") != std::string::npos, "a ragged clique is refused, naming every count");
 	check(!AgreeDevicesPerRank({}).ok, "no reports is not agreement");
 	check(!AgreeDevicesPerRank({0, 0}).ok, "zero devices everywhere is not agreement");
-}
-
-void testRunMode() {
-	RunMode m = RunMode::Soak;
-	check(ParseRunMode("", &m) && m == RunMode::Sweep, "unset is the sweep, the behaviour before soak existed");
-	check(ParseRunMode("sweep", &m) && m == RunMode::Sweep, "sweep parses");
-	check(ParseRunMode("soak", &m) && m == RunMode::Soak, "soak parses");
-	check(!ParseRunMode("Soak", &m) && !ParseRunMode("burn", &m),
-	      "an unrecognised mode is refused, never read as a five-second sweep");
-
-	check(StopVote(0.0, 60) == 0 && StopVote(59.9, 60) == 0, "before the duration a rank votes to continue");
-	check(StopVote(60.0, 60) == 1 && StopVote(3600.0, 60) == 1, "at or past it, to stop");
-	check(StopVote(0.0, 0) == 1, "a zero duration stops at the first vote");
-}
-
-void testSoakStats() {
-	SoakStats s;
-	check(!s.any && s.iterations == 0, "an empty soak observed nothing");
-	s.observe(48.0, 48.0);
-	s.observe(47.5, 47.5);
-	s.observe(12.0, 12.0);  // the warm-link sag a soak exists to find
-	s.observe(48.1, 48.1);
-	check(s.iterations == 4, "every batch counts");
-	check(s.minBusBw == 12.0 && s.minAlgBw == 12.0, "the WORST batch is kept, not the mean or the last");
 }
 
 void testTransport() {
@@ -378,20 +233,13 @@ void testTransport() {
 
 int main() {
 	testTransport();
-	testBusBandwidthFactor();
+	testSharedFactors();
 	testAlgBandwidth();
 	testSweep();
 	testSweepAxis();
-	testParseCollective();
-	testBusBandwidthScale();
-	testPlanBuffers();
-	testSeedAndExpect();
 	testDecideNodeScope();
-	testSeedPlanMustMatchUsePlan();
 	testPlanRankDevices();
 	testRanks();
-	testRunMode();
-	testSoakStats();
 	if (failures > 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

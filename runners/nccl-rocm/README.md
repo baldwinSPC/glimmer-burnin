@@ -1,4 +1,4 @@
-# nccl-rocm — all-reduce bus bandwidth for AMD accelerators
+# nccl-rocm — collective bus bandwidth for AMD accelerators
 
 The AMD runner image for the **`nccl`** TestKind (Pair and Group scope). Not a
 kind of its own: a profile selects it per node with `imagesByVendor`.
@@ -122,6 +122,44 @@ drive card 0 and call it the node. Absent (bare metal) drives every visible
 device. Zero visible is exit 3 on a rank (a skip would strand its peers) and
 stays a skip at Node scope.
 
+## Collectives and data patterns, at every scope (#677)
+
+`BURNIN_VARIANT_COLLECTIVE` picks the collective at Node, Pair and Group scope
+alike: `allreduce` (default), `allgather`, `reducescatter`, `alltoall`, or
+`sendrecv`, a ring in which global rank g sends to g+1 and receives from g-1.
+Anything else is exit 3 on every rank, before the rendezvous.
+
+Which collective, how its buffers are sized, its bus-bandwidth factor, the data
+each global rank writes and what each must read back, the soak's bookkeeping
+and the stop vote all come from **`runners/common/collective/collective.h`**,
+the same header the NVIDIA image's `nccl_pair.cu` compiles. It is one copy in
+the shared tree (the Dockerfile takes it with `COPY --from=common`), so both
+vendors measure and judge a collective by the same rules.
+
+- **Factors** (nccl-tests' and rccl-tests' own): all-reduce `2(n-1)/n`;
+  all-gather, reduce-scatter and all-to-all `(n-1)/n`; send/recv `1`
+  (rccl-tests `src/sendrecv.cu`, `double factor = 1;`). `n` is the global rank
+  count.
+- **Data.** Every global rank writes a pattern keyed on its own global rank and
+  on the element index; every rank checks every element on each of its own
+  devices against what the sender(s) must have written there. Reductions are
+  exact integers below 2^24, so the sum is exact in any order RCCL reduces in;
+  a run whose rank count could overflow that (about 7,800 ranks) is refused
+  with exit 3. Receive buffers are zeroed before each timed launch and soak
+  batch, and no pattern value is zero, so a collective that wrote nothing is a
+  miscompare. The patterns are proven against reference collectives in
+  `collective_test.cc` beside the header.
+- **RCCL calls.** One `ncclGroupStart`/`ncclGroupEnd` per launch across every
+  local device. RCCL's
+  [API reference](https://rocm.docs.amd.com/projects/rccl/en/latest/api-reference/api-library.html)
+  says concurrent `ncclSend`/`ncclRecv` "must be fused within a
+  ncclGroupStart / ncclGroupEnd section", and that `ncclCommInitRank` "must be
+  called by different threads/processes or use ncclGroupStart/ncclGroupEnd".
+  All-to-all is composed from a send and a receive per peer, as on NVIDIA.
+  RCCL also declares a native `ncclAllToAll` (that page marks it deprecated in
+  favour of `ncclAlltoAll`); it is not used, so both vendors put the same
+  traffic on the fabric.
+
 ## Duration: sweep or soak
 
 `BURNIN_NCCL_MODE`:
@@ -132,6 +170,11 @@ stays a skip at Node scope.
   until the duration is spent, every batch checked for correctness.
   Adds `minBusBandwidthGBs` (the **worst** batch — the soak's gate) and
   `iterationsCompleted`. `busBandwidthGBs` keeps meaning the sweep's peak.
+  Every `BURNIN_NCCL_SNAPSHOT_SECONDS` (default 15, the NVIDIA image's
+  variable and default) it prints a snapshot — `heartbeatSeq`, `elapsed_s`,
+  `iterations_completed`, `wrong_count` and `minBusBandwidthGBs` so far — so a
+  soak cut short at its deadline still leaves its evidence; the final lines
+  overwrite every snapshot.
 
 **Every rank stops together.** Each rank votes after every size and every batch,
 and the votes are MAX-reduced over the clique, so all ranks launch the same
@@ -163,9 +206,8 @@ many devices HIP reports — never the mere absence of those variables.
   Halo (one iGPU per box) this is the ONLY path this runner's shipped hardware
   ever takes.
 - **Two or more devices runs the collective**, joined via `ncclCommInitAll`,
-  over the collective named by the `collective` variant axis
-  (`BURNIN_VARIANT_COLLECTIVE`) — `allreduce` by default, or `allgather`,
-  `reducescatter`, `alltoall`.
+  over the collective named by the `collective` variant axis — the same engine
+  and the same five collectives as Pair and Group scope (above).
 
 This is aimed at a **different** AMD SKU than the rest of this file: a
 multi-GPU-per-box part (MI300X-class), which is what AMD's CVF gates intra-node
@@ -209,18 +251,20 @@ the readiness listener is on a **different port** from the bootstrap listener.
 
 ## Verdicts
 
-**Pass (0)** — the collective ran across every rank and every element equalled
-the rank count.
+**Pass (0)** — the collective ran across every rank and every element on every
+device this rank drove equalled what the senders' patterns say it must.
 
-**Fail (1)** — **incorrect data only.** An all-reduce that ran fast and summed
-wrong is the one hardware verdict this runner returns from a measurement. The
+**Fail (1)** — **incorrect data only.** A collective that ran fast and moved,
+summed or routed wrong is the one hardware verdict this runner returns from a
+measurement. The
 other Fail is decided before anything launches: the node is known (`BURNIN_EXPECTED_ACCELERATORS`, from its fingerprint) to carry more accelerators than this pod can see — `ExpectedHardwareAbsent`, decided before anything launches.
 
 **Error (3)** — bootstrap failure, HIP/RCCL API failure, fewer than two ranks,
 no size producing a timed result (at every scope), an allocation budget that
 does not match the visible devices, ranks disagreeing on their device count, a
-requested transport that is not available, or an unrecognised
-`BURNIN_NCCL_MODE`/`BURNIN_NCCL_TRANSPORT`. Hardware unjudged, retry available.
+requested transport that is not available, a reduction over more ranks than the
+data pattern can sum exactly, or an unrecognised
+`BURNIN_VARIANT_COLLECTIVE`/`BURNIN_NCCL_MODE`/`BURNIN_NCCL_TRANSPORT`. Hardware unjudged, retry available.
 
 **Skip (2)** — a Node-scope invocation with fewer than two devices — every
 Strix Halo box, one iGPU each. When the operator reports `BURNIN_RUN_NODE_COUNT=1` the reason leads with "only one node in scope for a collective; nothing to pair with". That count only changes the wording; the decision is still the device count. A Pair or Group test over one node is refused at plan time as an `Error` (a misconfigured run), not skipped.
@@ -256,9 +300,15 @@ module figures yet.
 
 - **NOT VERIFIED ON HARDWARE.** The bandwidth arithmetic, sweep selection,
   budget, rank arithmetic, soak bookkeeping and transport pre-flight are
-  unit-tested without a GPU (`collective_bw_test.cc`, `rccl_transport_test.cc`)
-  and the output is held to the parser by `runners/ncclrocm_metricnames_test.go`;
-  the HIP/RCCL path is compile-verified only. Multi-GPU ranks, the RDMA
+  unit-tested without a GPU (`collective_bw_test.cc`, `rccl_transport_test.cc`,
+  `runners/common/collective/collective_test.cc`) and the output is held to the
+  parser by `runners/ncclrocm_metricnames_test.go`. The real `rccl_pair.cc` is
+  built against stand-in HIP and RCCL headers and run on the host
+  (`runners/hostharness_ncclrocm_clique_test.go`): every collective at Node
+  scope, two and three processes over loopback with several devices each, the
+  ragged-clique refusal and the soak's snapshots. The stand-in moves no data,
+  so that proves every element is read back, not that RCCL moves it right; the
+  HIP/RCCL calls themselves are compile-verified only, by the image build. Multi-GPU ranks, the RDMA
   transport and soak mode need MI300X-class multi-node hardware with an RDMA
   fabric, which this project does not have — and an image built for gfx942/950
   (#876). Tracked in issue #320. The Node-scope `>=2`-device

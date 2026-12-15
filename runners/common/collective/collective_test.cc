@@ -10,9 +10,9 @@
 //   c++ -std=c++17 -Wall -Wextra -o /tmp/collective_test collective_test.cc && /tmp/collective_test
 //
 // runners/cxxtests_test.go does exactly that under `make test`. It lives in
-// this subdirectory, sibling to collective.h, rather than beside nccl_pair.cu
-// and main.go, because a directory holding a Go package cannot also hold a
-// .cc file.
+// runners/common/collective/, sibling to collective.h, because both vendors'
+// collective runners (runners/nccl's nccl_pair.cu and runners/nccl-rocm's
+// rccl_pair.cc) take the header from the shared tree.
 //
 // THE REFERENCE COLLECTIVES BELOW are plain C++ models of what NCCL does to
 // the buffers (a sum, a gather, a scatter, an exchange, a ring shift). They

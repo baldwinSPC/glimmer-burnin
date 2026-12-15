@@ -12,8 +12,11 @@ import (
 // rcclStandIn stands in for <rccl/rccl.h> on the host harness. It is NOT a
 // collective library: a collective returns success and moves no data, so the
 // runner's own result check finds every receive buffer wrong and the run
-// Fails — it can never manufacture a passing collective. Behaviour from the
-// environment, read at call time:
+// Fails — it can never manufacture a passing collective. It does check what a
+// real communicator would refuse: a rank or point-to-point peer outside the
+// clique is ncclInvalidArgument, so a send/recv ring or all-to-all addressed
+// to a rank that does not exist fails here as it would on hardware. Behaviour
+// from the environment, read at call time:
 //
 //	FAKE_RCCL_INIT          ok (default) | system-error: communicator init
 //	                        fails as it does when RCCL finds no usable network
@@ -33,7 +36,7 @@ typedef enum { ncclSuccess = 0, ncclUnhandledCudaError = 1, ncclSystemError = 2,
                ncclInvalidArgument = 4, ncclInvalidUsage = 5, ncclRemoteError = 6 } ncclResult_t;
 typedef enum { ncclInt32 = 2, ncclFloat = 7 } ncclDataType_t;
 typedef enum { ncclSum = 0, ncclMax = 2 } ncclRedOp_t;
-struct ncclComm { int rank; };
+struct ncclComm { int rank; int nranks; };
 typedef ncclComm *ncclComm_t;
 typedef struct { char internal[128]; } ncclUniqueId;
 
@@ -42,8 +45,9 @@ inline bool initFails() {
   const char *v = std::getenv("FAKE_RCCL_INIT");
   return v != nullptr && std::strcmp(v, "system-error") == 0;
 }
-inline ncclResult_t collective() {
+inline ncclResult_t collective(ncclComm_t c, int peer) {
   if (cudashim::driverMissing()) return ncclUnhandledCudaError;
+  if (c == nullptr || peer < -1 || peer >= c->nranks) return ncclInvalidArgument;
   static std::atomic<long> n{0};
   const char *after = std::getenv("FAKE_RCCL_REMOTE_AFTER");
   if (after != nullptr && *after != '\0' && ++n >= std::strtol(after, nullptr, 10)) return ncclRemoteError;
@@ -56,6 +60,7 @@ inline const char *ncclGetErrorString(ncclResult_t r) {
     case ncclSuccess: return "no error";
     case ncclSystemError: return "unhandled system error (run with NCCL_DEBUG=INFO for details)";
     case ncclRemoteError: return "remote process exited or there was a network error";
+    case ncclInvalidArgument: return "invalid argument";
     default: return "harness stand-in RCCL error";
   }
 }
@@ -66,29 +71,30 @@ inline ncclResult_t ncclGetUniqueId(ncclUniqueId *id) {
 }
 inline ncclResult_t ncclCommInitAll(ncclComm_t *comms, int n, const int *) {
   if (rcclshim::initFails()) return ncclSystemError;
-  for (int i = 0; i < n; i++) comms[i] = new ncclComm{i};
+  for (int i = 0; i < n; i++) comms[i] = new ncclComm{i, n};
   return ncclSuccess;
 }
-inline ncclResult_t ncclCommInitRank(ncclComm_t *c, int, ncclUniqueId, int rank) {
+inline ncclResult_t ncclCommInitRank(ncclComm_t *c, int n, ncclUniqueId, int rank) {
   if (rcclshim::initFails()) return ncclSystemError;
-  *c = new ncclComm{rank};
+  if (rank < 0 || rank >= n) return ncclInvalidArgument;
+  *c = new ncclComm{rank, n};
   return ncclSuccess;
 }
 inline ncclResult_t ncclCommDestroy(ncclComm_t c) { delete c; return ncclSuccess; }
 inline ncclResult_t ncclGroupStart() { return ncclSuccess; }
 inline ncclResult_t ncclGroupEnd() { return ncclSuccess; }
-inline ncclResult_t ncclAllReduce(const void *, void *, size_t, ncclDataType_t, ncclRedOp_t, ncclComm_t,
-                                  cudaStream_t) { return rcclshim::collective(); }
-inline ncclResult_t ncclAllGather(const void *, void *, size_t, ncclDataType_t, ncclComm_t, cudaStream_t) {
-  return rcclshim::collective();
+inline ncclResult_t ncclAllReduce(const void *, void *, size_t, ncclDataType_t, ncclRedOp_t, ncclComm_t c,
+                                  cudaStream_t) { return rcclshim::collective(c, -1); }
+inline ncclResult_t ncclAllGather(const void *, void *, size_t, ncclDataType_t, ncclComm_t c, cudaStream_t) {
+  return rcclshim::collective(c, -1);
 }
-inline ncclResult_t ncclReduceScatter(const void *, void *, size_t, ncclDataType_t, ncclRedOp_t, ncclComm_t,
-                                      cudaStream_t) { return rcclshim::collective(); }
-inline ncclResult_t ncclSend(const void *, size_t, ncclDataType_t, int, ncclComm_t, cudaStream_t) {
-  return rcclshim::collective();
+inline ncclResult_t ncclReduceScatter(const void *, void *, size_t, ncclDataType_t, ncclRedOp_t, ncclComm_t c,
+                                      cudaStream_t) { return rcclshim::collective(c, -1); }
+inline ncclResult_t ncclSend(const void *, size_t, ncclDataType_t, int peer, ncclComm_t c, cudaStream_t) {
+  return rcclshim::collective(c, peer);
 }
-inline ncclResult_t ncclRecv(void *, size_t, ncclDataType_t, int, ncclComm_t, cudaStream_t) {
-  return rcclshim::collective();
+inline ncclResult_t ncclRecv(void *, size_t, ncclDataType_t, int peer, ncclComm_t c, cudaStream_t) {
+  return rcclshim::collective(c, peer);
 }
 `
 
@@ -99,7 +105,7 @@ func init() {
 	buses := []string{busA, busB}
 	sys := amdSysfsTree(buses...)
 	node := map[string]string{"BURNIN_SYSFS_ROOT": "{dir}/sys", "FAKE_NVML_BUSES": busA + "," + busB,
-		"BURNIN_RESOURCE_LIMITS": "amd.com/gpu=2", "BURNIN_NCCL_SIZES": "1048576"}
+		"BURNIN_RESOURCE_LIMITS": "amd.com/gpu=2", "BURNIN_VARIANT_MESSAGEBYTES": "1048576"}
 	with := func(kv ...string) map[string]string {
 		out := map[string]string{}
 		for k, v := range node {

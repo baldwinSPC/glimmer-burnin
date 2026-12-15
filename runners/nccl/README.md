@@ -99,7 +99,7 @@ reaches is measured on it, not derived.
 > stand-in CUDA and NCCL headers and run by `runners/hostharness_ncclpair_test.go`
 > — Node scope, a Pair and three-process Groups over loopback, a ragged clique,
 > a probe on the bootstrap port, a soak — and the patterns are checked against
-> reference collectives in `collective/collective_test.cc`. The stand-in moves
+> reference collectives in `runners/common/collective/collective_test.cc`. The stand-in moves
 > no data, so none of that is a measurement, and **no multi-GPU-per-rank or
 > 3-node collective has run on real NCCL**. The acceptance is a real run on
 > three or more multi-GPU nodes (a full rack for 72 ranks), its bus bandwidth
@@ -316,7 +316,7 @@ stored result already tells a Node reading from a Pair one apart, and a
 threshold is written per `BurnInTest`, never globally by metric name — so
 nothing ever compares a Node-scope number against a Pair-scope gate by
 accident. `AllGather`/`ReduceScatter`/`AllToAll` scale by `(n-1)/n` rather than
-`AllReduce`'s `2(n-1)/n` — see `collective/collective.h`.
+`AllReduce`'s `2(n-1)/n` — see `runners/common/collective/collective.h`.
 
 **Two additional metrics, both Evidence, never gates:**
 
@@ -359,7 +359,7 @@ happens the harness's own failure is still recognised and gets the same advice.
 
 > **NOT VERIFIED ON HARDWARE.** This project has no multi-GPU node. The
 > `>=2`-device decision and every collective's arithmetic are unit-tested in a
-> CUDA-free header (`collective/collective_test.cc`); the `<2`-device skip is
+> CUDA-free header (`runners/common/collective/collective_test.cc`); the `<2`-device skip is
 > verified on a real DGX Spark. `AllGather`, `ReduceScatter` and `AllToAll` in
 > particular have never run on real silicon. See issue #406 for exactly what a
 > real run must capture before any of this is published.
@@ -562,7 +562,7 @@ when a collective is slow; the harness's stderr is echoed into the pod log.
 
 Every global rank writes a pattern keyed on **its own rank and the element
 index**, and every rank checks every element it receives against what the
-sender(s) must have written there (`collective/collective.h`). Reductions send
+sender(s) must have written there (`runners/common/collective/collective.h`). Reductions send
 `(1 + g mod 16) × (1 + k mod 251)`, so a dropped or duplicated contribution
 changes the sum and a misplaced element changes its index factor; every value
 and partial sum is an integer below 2^24, exact in float32 whatever order NCCL

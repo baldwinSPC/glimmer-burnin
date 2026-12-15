@@ -166,7 +166,7 @@ var unregisteredBaseline = map[string][]string{
 		"heartbeatSeq",
 	},
 	"nccl-rocm": {
-		"bootstrapPort", "nranks", "peakSizeBytes", "rank", "rcclVersion", "readinessPort",
+		"bootstrapPort", "heartbeatSeq", "nranks", "peakSizeBytes", "rank", "rcclVersion", "readinessPort",
 	},
 	"node-cycle": {
 		"heartbeatSeq",
