@@ -1954,6 +1954,11 @@ func foldSegment(res *burninv1alpha1.TestResult, parsed runner.Result) {
 	prior := res.SegmentsCompleted - 1
 	res.AggregatedMetrics = foldMetrics(res.Kind, res.AggregatedMetrics, parsed.Metrics)
 	res.AggregatedMetrics = foldSlopes(res.AggregatedMetrics, parsed.Metrics, deviceSeries(parsed.Artifacts), prior, res.SegmentSeconds)
+	// This segment's own attempt is the last one (Record appended it); the
+	// per-device comparison is against the history before it.
+	if n := len(res.Attempts); n > 0 {
+		res.AggregatedMetrics = foldReferenceDevices(res.AggregatedMetrics, parsed.Metrics, res.Attempts[:n-1])
+	}
 	res.Unmeasurable = foldUnmeasurable(res.Unmeasurable, parsed.Unmeasurable, res.AggregatedMetrics)
 	// A reader mid-soak wants the accumulated numbers, not the last window's:
 	// the soak is the thing being measured, and the window is an implementation

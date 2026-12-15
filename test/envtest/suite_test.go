@@ -239,8 +239,12 @@ func applyManifestPermanent(t *testing.T, path string, mutate func(*unstructured
 // script is what one test's runner pods "do": what they print and what they
 // exit with. envtest has no kubelet, so the suite plays that part.
 type script struct {
-	stdout   string
-	exitCode int32
+	stdout string
+	// stdoutFor, when set, is what the pod printed, computed from the pod
+	// itself: a segmented soak whose output depends on the env the operator
+	// gave that segment's pod (its seed, the digest it carried).
+	stdoutFor func(pod *corev1.Pod) string
+	exitCode  int32
 	// linger keeps the pod Running forever instead of terminating. It is how a
 	// test reaches the paths where the controller has to decide what to do
 	// about a pod that is still executing — a deadline, a cancel, or a pair
@@ -337,6 +341,9 @@ func (d *driver) scriptFor(pod *corev1.Pod) script {
 // has real opinions about.
 func (d *driver) podLogs(_ context.Context, _, name string) (string, error) {
 	if pod, ok := d.seen[name]; ok {
+		if s := d.scriptFor(pod); s.stdoutFor != nil {
+			return s.stdoutFor(pod), nil
+		}
 		return d.scriptFor(pod).stdout, nil
 	}
 	return "", nil

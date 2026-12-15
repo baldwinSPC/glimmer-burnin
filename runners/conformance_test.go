@@ -63,8 +63,15 @@ var requiredCases = []caseID{
 // output is judged at all. The answer is always an Error, never a Skip (#118).
 const caseUnusableRequest caseID = "unusable request"
 
+// casePerDeviceReference is not a fault either: it is the soak family's
+// per-device reference digest (#763), each device's own digest printed beside
+// the node's and in its per-device.json row, so a device that starts computing
+// a different answer can be named. Executed on the host harness for every soak
+// that prints a reference digest (hostharness_soakreference_test.go).
+const casePerDeviceReference caseID = "per-device reference digest"
+
 // optionalCases may be executed or delegated but need not be accounted for.
-var optionalCases = []caseID{caseUnusableRequest}
+var optionalCases = []caseID{caseUnusableRequest, casePerDeviceReference}
 
 // notOnTheHostHarness is the gap a C++ row starts with (cxxRow) until the
 // host harness runs the case; TestFailClosedCoverageTable fails while any is

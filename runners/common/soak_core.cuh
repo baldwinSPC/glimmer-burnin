@@ -1832,6 +1832,9 @@ inline devices::DeviceReport buildDeviceReport(DeviceCtx &d, const Keys &k, cons
   if (d.s.reasonsN > 0) r.values[stripEq(k.throttle)] = static_cast<double>(d.s.throttleEvents);
   r.values[stripEq(k.miscompares)] = static_cast<double>(d.hostCounters[kCounterMiscompares]);
   r.values["nonfinite_count"] = static_cast<double>(d.hostCounters[kCounterNonfinite]);
+  // This device's own cross-segment reference digest (52 bits, so the double
+  // holds it exactly); the node digest folds every device's into one.
+  if (d.referenceKnown) r.values["reference_digest"] = static_cast<double>(devices::deviceReferenceDigest(d.referenceDigest));
   if (d.eccSupport == nvmlrt::kEccPresent && d.eccStartKnown) {
     unsigned long long nowC = 0, nowU = 0;
     if (readEccCounts(nvml, d.nvdev, &nowC, &nowU)) {
@@ -2920,12 +2923,17 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   // reason that is not the part's arithmetic.
   {
     std::vector<unsigned long long> digests;
+    std::vector<devices::DeviceDigest> perDevice;
     for (const auto &d : ctxs) {
-      if (d.referenceKnown) digests.push_back(d.referenceDigest);
+      if (d.referenceKnown) {
+        digests.push_back(d.referenceDigest);
+        perDevice.push_back({d.index, d.referenceDigest});
+      }
     }
     if (!digests.empty() && digests.size() == ctxs.size()) {
       devices::printReferenceDigest(stdout, devices::combineReferenceDigests(digests), segmentSeed, haveCarriedDigest,
                                     carriedDigest);
+      devices::printDeviceReferenceDigests(stdout, perDevice);
     }
   }
 
