@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 917 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 920 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -6392,6 +6392,14 @@ Emitted by: [redfish-oob](runners.md#redfish-oob)
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
 
+### `referenceDeviceDigests`
+
+each device's own 52-bit reference digest for this window, as index:digest pairs joined by commas in device order (the same value as reference_digest in that device's per-device.json row). Printed only when every planned device produced one, as referenceDigest is; the operator compares it per device across segments of the same seed (referenceDriftDevices). Identifiers, with no order a threshold could use
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
 ### `referenceDigest`
 
 order-independent 52-bit digest of the reference GEMM result, combined across the node's devices in device order. Deterministic for a given part, driver and image, so it is comparable across segments and against a golden value; carried by the operator into the next segment. Not a magnitude: gate it only with Equal
@@ -6407,6 +6415,22 @@ count of segments whose reference digest differed from the previous clean segmen
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
 Emitted by: [clockprobe](runners.md#clockprobe), [clockprobe-rocm](runners.md#clockprobe-rocm), [compute-smoke](runners.md#compute-smoke), [compute-smoke-rocm](runners.md#compute-smoke-rocm), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-rocm](runners.md#gemm-sweep-rocm), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [gpudirect-storage](runners.md#gpudirect-storage), [hpl-mxp](runners.md#hpl-mxp), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [nccl-rocm](runners.md#nccl-rocm), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `referenceDriftDevices`
+
+per device, how many segments its own reference digest differed from its digest in the previous clean segment of the same seed, as index:count pairs joined by commas, for every device the operator has compared at least once. Derived by the operator from referenceDeviceDigests; absent until one per-device comparison has run
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (per-device reference drift across soak segments), not a runner.
+
+### `referenceDriftWorstDeviceIndex`
+
+index of the device whose own reference digest drifted in the most segments (ties go to the lowest index), from referenceDriftDevices. An identifier, with no order a threshold could use; absent while no device has drifted
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: the operator, internal/controller (per-device reference drift across soak segments), not a runner.
 
 ### `referenceSeed`
 

@@ -107,6 +107,9 @@ type hostCase struct {
 	// positive are keys that must be printed with a value above zero, which an
 	// Equal 0 gate then fails: the injected fault reaches the record.
 	positive []string
+	// check is a case's own assertions on the parsed record, beyond the
+	// verdict and key rules every case gets.
+	check func(res runner.Result) []string
 }
 
 // unsetEnv as a case's value removes the variable from the runner's
@@ -376,6 +379,9 @@ func (c hostCase) judge(r hostRunner, stdout string, code int) []string {
 		if out := verdict.Evaluate(res.Metrics, res.Unmeasurable, []contract.Threshold{th}); len(out.Violations) != 1 {
 			problems = append(problems, "a gate of "+name+" Equal 0 was satisfied by "+v)
 		}
+	}
+	if c.check != nil {
+		problems = append(problems, c.check(res)...)
 	}
 	return problems
 }

@@ -158,6 +158,15 @@ one device's temperature while loading another's — the hardware pass (#402)
 must confirm the addresses actually agree before this is trusted on a real
 multi-GPU AMD node.
 
+The reference digest is per device here too: `referenceDigest` is the node
+digest, combined across devices in device order, and each device's own 52-bit
+digest is printed as `referenceDeviceDigests` (`0:<digest>,1:<digest>,…`) and
+as `reference_digest` in its `per-device.json` row, only when every planned
+device produced one. On a segmented soak the operator compares them per device
+across segments of the same seed and names the device that drifted
+(`referenceDriftWorstDeviceIndex`, `referenceDriftDevices`;
+`docs/soaks.md`).
+
 ## Status
 
 The published Linux amd64 image at `v0.1.0` was built from the source qualified on a single gfx1151 GPU. [AMD coverage and qualification](../../docs/vendors/amd.md)

@@ -1498,6 +1498,12 @@ func TestSegmentRunnerEnv(t *testing.T) {
 			t.Fatalf("got %v", got)
 		}
 	})
+	t.Run("the first pod, launched before its result is opened, gets segment 0's seed", func(t *testing.T) {
+		got := envMap(segmentRunnerEnv(uid, &seg, nil))
+		if got["BURNIN_SOAK_SEGMENT_SEED"] != seedFor(0) || len(got) != 1 {
+			t.Fatalf("got %v: without it segment 0 runs the original operands, which no later segment repeats", got)
+		}
+	})
 	t.Run("seeds differ between segments and repeat every seedVariants", func(t *testing.T) {
 		seen := map[string]bool{}
 		for i := int32(0); i < seedVariants; i++ {
@@ -1641,6 +1647,113 @@ func TestReferenceDrift_FoldsAndGates(t *testing.T) {
 		if _, ok := contract.Lookup(name); !ok {
 			t.Errorf("%s is not registered", name)
 		}
+	}
+}
+
+// Per device (#763): a four-GPU soak alternating two seeds, in which device 2
+// starts computing a different answer at segment 2. The node digest says only
+// that the node drifted; the per-device comparison names device 2, counts each
+// segment it drifted in, and compares only like seed with like.
+func TestFoldReferenceDevices_NamesTheDriftingDevice(t *testing.T) {
+	const seedA, seedB = "11", "22"
+	digests := func(d0, d1, d2, d3 string) string { return "0:" + d0 + ",1:" + d1 + ",2:" + d2 + ",3:" + d3 }
+	segs := []map[string]string{
+		{"referenceSeed": seedA, referenceDeviceDigestsMetric: digests("10", "11", "12", "13")},
+		{"referenceSeed": seedB, referenceDeviceDigestsMetric: digests("20", "21", "22", "23")},
+		{"referenceSeed": seedA, referenceDeviceDigestsMetric: digests("10", "11", "99", "13")},
+		{"referenceSeed": seedB, referenceDeviceDigestsMetric: digests("20", "21", "98", "23")},
+		{"referenceSeed": seedA, referenceDeviceDigestsMetric: digests("10", "11", "99", "13")},
+	}
+	res := &burninv1alpha1.TestResult{Kind: burninv1alpha1.KindThermalSoak, SegmentSeconds: 900, SegmentsRequired: 8}
+	var snapshots []map[string]string
+	for _, m := range segs {
+		res.Attempts = append(res.Attempts, burninv1alpha1.TestAttempt{Phase: burninv1alpha1.RunPassed, Metrics: m})
+		res.SegmentsCompleted++
+		foldSegment(res, runner.Result{Metrics: m})
+		snap := map[string]string{}
+		for _, k := range []string{referenceDriftDevicesMetric, referenceDriftWorstMetric} {
+			if v, ok := res.AggregatedMetrics[k]; ok {
+				snap[k] = v
+			}
+		}
+		snapshots = append(snapshots, snap)
+	}
+	want := []map[string]string{
+		{}, // nothing earlier with seed A
+		{}, // nothing earlier with seed B
+		{referenceDriftDevicesMetric: "0:0,1:0,2:1,3:0", referenceDriftWorstMetric: "2"},
+		{referenceDriftDevicesMetric: "0:0,1:0,2:2,3:0", referenceDriftWorstMetric: "2"},
+		// Device 2 now agrees with its own seed-A digest from segment 2: no
+		// new drift, and the device it drifted on stays named.
+		{referenceDriftDevicesMetric: "0:0,1:0,2:2,3:0", referenceDriftWorstMetric: "2"},
+	}
+	for i := range want {
+		if fmt.Sprint(snapshots[i]) != fmt.Sprint(want[i]) {
+			t.Errorf("after segment %d: %v, want %v", i, snapshots[i], want[i])
+		}
+	}
+	if got := res.Metrics[referenceDriftWorstMetric]; got != "2" {
+		t.Errorf("the in-progress result's metrics name device %q, want 2", got)
+	}
+	for _, name := range []string{referenceDeviceDigestsMetric, referenceDriftDevicesMetric, referenceDriftWorstMetric} {
+		if m, ok := contract.Lookup(name); !ok || m.ThresholdUse != contract.ThresholdUseEvidence {
+			t.Errorf("%s must be registered as evidence: %+v", name, m)
+		}
+	}
+}
+
+// No per-device comparison is invented: a segment with no seed, a value that
+// does not parse on either side, an errored prior, or no device in common
+// leaves the aggregate as it was, and a device in only one segment is never
+// counted as drifted.
+func TestFoldReferenceDevices_FailsClosed(t *testing.T) {
+	pass := func(seed, d string) burninv1alpha1.TestAttempt {
+		return burninv1alpha1.TestAttempt{Phase: burninv1alpha1.RunPassed,
+			Metrics: map[string]string{"referenceSeed": seed, referenceDeviceDigestsMetric: d}}
+	}
+	seg := func(seed, d string) map[string]string {
+		return map[string]string{"referenceSeed": seed, referenceDeviceDigestsMetric: d}
+	}
+	errored := pass("7", "0:1,1:2")
+	errored.Phase = burninv1alpha1.RunError
+	agg := map[string]string{"referenceDigest": "5"}
+	for name, c := range map[string]struct {
+		segment map[string]string
+		history []burninv1alpha1.TestAttempt
+	}{
+		"no seed":                     {seg("", "0:1"), []burninv1alpha1.TestAttempt{pass("", "0:2")}},
+		"no earlier segment":          {seg("7", "0:1"), nil},
+		"only a different seed":       {seg("7", "0:1"), []burninv1alpha1.TestAttempt{pass("8", "0:2")}},
+		"only an errored prior":       {seg("7", "0:9,1:9"), []burninv1alpha1.TestAttempt{errored}},
+		"an older image printed none": {seg("7", "0:1"), []burninv1alpha1.TestAttempt{pass("7", "")}},
+		"the newest prior is junk":    {seg("7", "0:1"), []burninv1alpha1.TestAttempt{pass("7", "0:2"), pass("7", "0:x")}},
+		"this segment printed junk":   {seg("7", "0:1,0:2"), []burninv1alpha1.TestAttempt{pass("7", "0:1")}},
+		"a digest over 52 bits":       {seg("7", "0:"+strconv.FormatUint(maxReferenceDigest+1, 10)), []burninv1alpha1.TestAttempt{pass("7", "0:1")}},
+		"no device in common":         {seg("7", "1:1"), []burninv1alpha1.TestAttempt{pass("7", "0:2")}},
+		"a negative or padded index":  {seg("7", "-1:1,01:2"), []burninv1alpha1.TestAttempt{pass("7", "0:2")}},
+	} {
+		if got := foldReferenceDevices(agg, c.segment, c.history); fmt.Sprint(got) != fmt.Sprint(agg) {
+			t.Errorf("%s: %v, want the aggregate unchanged", name, got)
+		}
+	}
+	got := foldReferenceDevices(agg, seg("7", "0:1,1:5"), []burninv1alpha1.TestAttempt{pass("7", "0:1")})
+	if got[referenceDriftDevicesMetric] != "0:0" || got[referenceDriftWorstMetric] != "" {
+		t.Errorf("device 1 had nothing to compare with and must not be counted: %v", got)
+	}
+	if _, ok := agg[referenceDriftDevicesMetric]; ok {
+		t.Error("the fold wrote through to the caller's map")
+	}
+}
+
+func TestWorstDriftDevice_TiesGoToTheLowestIndex(t *testing.T) {
+	if idx, ok := worstDriftDevice(map[int]int{5: 2, 3: 2, 1: 1, 0: 0}); !ok || idx != 3 {
+		t.Errorf("got %d %v, want 3", idx, ok)
+	}
+	if _, ok := worstDriftDevice(map[int]int{0: 0, 1: 0}); ok {
+		t.Error("no device drifted, so none is named")
+	}
+	if got := formatDeviceCounts(parseDeviceCounts("3:1,x,0:2,1:-1")); got != "0:2,3:1" {
+		t.Errorf("round trip %q", got)
 	}
 }
 

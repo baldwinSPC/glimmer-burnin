@@ -687,6 +687,21 @@ device's own reading. Across a segmented soak, `worstDeviceIndex` and
 `worstDevicePciBusId` travel with `sustainedClockPct`: they name the slowest
 device of the window whose reading the aggregate kept, not of the last window.
 
+### The reference digest, per device
+
+Each device digests its reference GEMM, and the soak prints one node digest,
+`referenceDigest`, combined across the devices in device order: the value the
+operator carries into the next segment (`docs/soaks.md`). Beside it, each
+device's own 52-bit digest is printed as `referenceDeviceDigests`
+(`0:<digest>,1:<digest>,…`) and as `reference_digest` in that device's
+`per-device.json` row, so a node digest that moved can be traced to the device
+that moved it. Both are printed only when every planned device produced a
+digest. On a segmented soak the operator compares the per-device values across
+segments of the same seed and names the device in
+`referenceDriftWorstDeviceIndex`, with each device's count in
+`referenceDriftDevices`. The node digest's value is unchanged by this, so a
+golden recorded from an earlier image still applies.
+
 ## Requirements on the node
 
 - an NVIDIA accelerator, and the NVIDIA Container Toolkit

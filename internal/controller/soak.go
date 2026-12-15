@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"sort"
 	"strconv"
+	"strings"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
@@ -148,8 +150,16 @@ func segmentSeed(uid string, index int32) uint32 {
 // cannot read would turn a bookkeeping gap into an Error, and the missing
 // comparison already fails closed at a gate on referenceChecked.
 func segmentRunnerEnv(uid string, spec *burninv1alpha1.BurnInTestSpec, res *burninv1alpha1.TestResult) []corev1.EnvVar {
-	if res == nil || segmentSeconds(spec) == 0 {
+	if segmentSeconds(spec) == 0 {
 		return nil
+	}
+	// The first segment's pod is created before its result is opened
+	// (podLauncher.Start), so no result is segment 0 with no history. Handing
+	// it no seed would run it on the original operands, which no later
+	// segment repeats, and a soak of N segments would then be compared N-3
+	// times instead of N-2.
+	if res == nil {
+		res = &burninv1alpha1.TestResult{}
 	}
 	seed := segmentSeed(uid, res.SegmentsCompleted)
 	seedStr := strconv.FormatUint(uint64(seed), 10)
@@ -166,6 +176,166 @@ func segmentRunnerEnv(uid string, spec *burninv1alpha1.BurnInTestSpec, res *burn
 		break
 	}
 	return env
+}
+
+// ─── Per-device reference drift ───────────────────────────────────────────────
+
+const (
+	referenceDeviceDigestsMetric = "referenceDeviceDigests"
+	referenceDriftDevicesMetric  = "referenceDriftDevices"
+	referenceDriftWorstMetric    = "referenceDriftWorstDeviceIndex"
+)
+
+// foldReferenceDevices compares one clean segment's per-device reference
+// digests with those of the segment the runner compared its node digest with,
+// and names the device that drifted (#763).
+//
+// referenceDigest is one value per node: when it moves, referenceDrift says
+// SOME device computed a different answer, and nothing says which. The runner
+// also prints each device's own digest (referenceDeviceDigests), and this
+// compares them device by device. The prior is chosen as segmentRunnerEnv
+// chose the carry: the most recent PASSING attempt before this one that ran the
+// same seed, so the per-device answer is about the same pair of segments as
+// the runner's node-level one. history is the attempt list without this
+// segment's own attempt.
+//
+// The result is two evidence metrics kept in the aggregate, as the slope state
+// is: referenceDriftDevices, each compared device's count of drifted segments,
+// and referenceDriftWorstDeviceIndex, the device with the most (ties go to the
+// lowest index), present only once one has drifted. Nothing is recorded when
+// no comparison happened: no seed, a value that does not parse on either side
+// (an older image printed none), or no device in common. A device present in
+// only one of the two segments is not compared, never counted as drifted: its
+// absence is the plan's business, and the node digest is not printed over a
+// partial set in the first place.
+func foldReferenceDevices(agg, segment map[string]string, history []burninv1alpha1.TestAttempt) map[string]string {
+	seed := segment["referenceSeed"]
+	if seed == "" {
+		return agg
+	}
+	cur, ok := parseDeviceDigests(segment[referenceDeviceDigestsMetric])
+	if !ok {
+		return agg
+	}
+	var prior map[int]uint64
+	for i := len(history) - 1; i >= 0; i-- {
+		a := history[i]
+		if a.Phase != burninv1alpha1.RunPassed || a.Metrics["referenceSeed"] != seed {
+			continue
+		}
+		prior, ok = parseDeviceDigests(a.Metrics[referenceDeviceDigestsMetric])
+		if !ok {
+			return agg
+		}
+		break
+	}
+	if prior == nil {
+		return agg
+	}
+	counts := parseDeviceCounts(agg[referenceDriftDevicesMetric])
+	compared := false
+	for idx, digest := range cur {
+		was, ok := prior[idx]
+		if !ok {
+			continue
+		}
+		compared = true
+		if digest != was {
+			counts[idx]++
+		} else if _, seen := counts[idx]; !seen {
+			counts[idx] = 0
+		}
+	}
+	if !compared {
+		return agg
+	}
+	out := make(map[string]string, len(agg)+2)
+	for k, v := range agg {
+		out[k] = v
+	}
+	out[referenceDriftDevicesMetric] = formatDeviceCounts(counts)
+	delete(out, referenceDriftWorstMetric)
+	if idx, ok := worstDriftDevice(counts); ok {
+		out[referenceDriftWorstMetric] = strconv.Itoa(idx)
+	}
+	return out
+}
+
+// parseDeviceDigests reads "idx:digest,idx:digest". Strict, as the runner's
+// own parse of the carried node digest is: a non-negative index, a decimal
+// digest within 52 bits, no index twice, and anything else refuses the whole
+// value, because a half-read list would compare devices that are not there.
+func parseDeviceDigests(raw string) (map[int]uint64, bool) {
+	if raw == "" {
+		return nil, false
+	}
+	out := map[int]uint64{}
+	for _, part := range strings.Split(raw, ",") {
+		k, v, ok := strings.Cut(part, ":")
+		if !ok {
+			return nil, false
+		}
+		idx, err := strconv.Atoi(k)
+		if err != nil || idx < 0 || strconv.Itoa(idx) != k {
+			return nil, false
+		}
+		d, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || d > maxReferenceDigest || strconv.FormatUint(d, 10) != v {
+			return nil, false
+		}
+		if _, dup := out[idx]; dup {
+			return nil, false
+		}
+		out[idx] = d
+	}
+	return out, true
+}
+
+// parseDeviceCounts reads the persisted "idx:count,…". It is the operator's
+// own bookkeeping, so an entry that does not parse is dropped rather than
+// failing the fold, as parseSlopeStates does.
+func parseDeviceCounts(raw string) map[int]int {
+	out := map[int]int{}
+	for _, part := range strings.Split(raw, ",") {
+		k, v, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		idx, err1 := strconv.Atoi(k)
+		n, err2 := strconv.Atoi(v)
+		if err1 != nil || err2 != nil || idx < 0 || n < 0 {
+			continue
+		}
+		out[idx] = n
+	}
+	return out
+}
+
+// formatDeviceCounts renders the counts in index order, so the stored string
+// is deterministic.
+func formatDeviceCounts(counts map[int]int) string {
+	idxs := make([]int, 0, len(counts))
+	for idx := range counts {
+		idxs = append(idxs, idx)
+	}
+	sort.Ints(idxs)
+	parts := make([]string, 0, len(idxs))
+	for _, idx := range idxs {
+		parts = append(parts, strconv.Itoa(idx)+":"+strconv.Itoa(counts[idx]))
+	}
+	return strings.Join(parts, ",")
+}
+
+// worstDriftDevice is the device with the most drifted segments, ties to the
+// lowest index; false while none has drifted.
+func worstDriftDevice(counts map[int]int) (int, bool) {
+	best, bestIdx := 0, 0
+	for idx, n := range counts {
+		if n > best || (n == best && n > 0 && idx < bestIdx) {
+			best, bestIdx = n, idx
+		}
+	}
+	return bestIdx, best > 0
 }
 
 // ─── Folding ──────────────────────────────────────────────────────────────────
