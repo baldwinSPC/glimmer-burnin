@@ -274,6 +274,49 @@ func TestDeviceFoldAllowSetsAgreeWithTheCLI(t *testing.T) {
 	}
 }
 
+// TestGoClaimClassesAgreeWithDeviceFold holds the Go runners' DRA claim
+// classes (hack/runnerlib/runnerlib.go.src: nvidiaClaimClasses /
+// amdClaimClasses) to device_fold.h's. A class the C++ runners count that a Go
+// runner ignores, or refuses, is one pod whose budget means two things
+// depending on which language reads it. Read from the source because the Go
+// tables live in a stamp that every runner package carries as package main.
+func TestGoClaimClassesAgreeWithDeviceFold(t *testing.T) {
+	header, err := os.ReadFile(deviceFoldHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp, err := os.ReadFile(runnerlibSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := regexp.MustCompile(`"([^"]*)"`)
+	list := func(s string) string {
+		var out []string
+		for _, q := range quoted.FindAllStringSubmatch(s, -1) {
+			out = append(out, q[1])
+		}
+		sort.Strings(out)
+		return strings.Join(out, ",")
+	}
+	read := func(src []byte, re *regexp.Regexp) map[string]string {
+		out := map[string]string{}
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			out[m[1]] = m[2] + " counted=" + list(m[3]) + " ignored=" + list(m[4])
+		}
+		return out
+	}
+	cxx := read(header, regexp.MustCompile(`inline VendorClaimClasses (\w+)ClaimClasses\(\) \{\s*return \{("[^"]*"), \{([^}]*)\},\s*\{([^}]*)\}\};`))
+	gosrc := read(stamp, regexp.MustCompile(`func (\w+)ClaimClasses\(\) claimClasses \{\s*return claimClasses\{("[^"]*"), (?:\[\]string\{([^}]*)\}|nil), (?:\[\]string\{([^}]*)\}|nil)\}`))
+	if len(cxx) != 2 || len(gosrc) != 2 {
+		t.Fatalf("expected the nvidia and amd claim classes in both sources; header %v, stamp %v — the pattern this guard reads has moved", cxx, gosrc)
+	}
+	for vendor, want := range cxx {
+		if got := gosrc[vendor]; got != want {
+			t.Errorf("%sClaimClasses: device_fold.h has %s, runnerlib.go.src has %s; the C++ and Go runners would budget one claim differently", vendor, want, got)
+		}
+	}
+}
+
 // TestDeviceFoldTablesAgreeWithTheRegistry reads every runner's fold table and
 // asserts each Min/Max/Sum entry agrees with the registry's Aggregation for
 // the key's canonical name — so a runner cannot decide, privately, that a floor

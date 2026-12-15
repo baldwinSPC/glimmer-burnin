@@ -66,7 +66,11 @@ the vendor's non-accelerator classes (a ComputeDomain's IMEX channel and
 daemon), refuses an unknown class of its vendor (`vfio.gpu.nvidia.com`) and an
 unestablished count (`?`) with exit 3, and treats `all` as the whole node
 (`AllOfNode`: iterate everything visible; the expected count still applies).
-The same `budget ≠ visible` rule then holds unchanged.
+The same `budget ≠ visible` rule then holds unchanged. The Go runners read the
+claims through `parseResourceClaims` in the runnerlib stamp
+(`hack/runnerlib/runnerlib.go.src`), rule for rule: `dcgm-diag`'s and
+`hpl-mxp-rocm`'s budgets and the shared `acceleratorShortfall` count them, and
+`runners/devicefold_test.go` holds the Go class tables to the header's.
 
 *Allocated is not visible.* Every accelerator runner image bakes
 `NVIDIA_VISIBLE_DEVICES=all`, and `runners/pins_test.go` REQUIRES it, because the

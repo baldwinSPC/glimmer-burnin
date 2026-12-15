@@ -73,7 +73,7 @@ func TestAShortfallIsCappedByThePodsOwnAllocation(t *testing.T) {
 		{"unset expectation", "", "nvidia.com/gpu=8", true, 0, ""},
 	}
 	for _, c := range cases {
-		msg, err := acceleratorShortfall(c.visible, c.expected, c.limitsSet, c.limits, "nvidia.com/gpu")
+		msg, err := acceleratorShortfall(c.visible, c.expected, c.limitsSet, c.limits, false, "", "nvidia.com/gpu")
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -84,5 +84,63 @@ func TestAShortfallIsCappedByThePodsOwnAllocation(t *testing.T) {
 		if c.wantMsgContains != "" && (!strings.HasPrefix(msg, "ExpectedHardwareAbsent") || !strings.Contains(msg, c.wantMsgContains)) {
 			t.Errorf("%s: msg = %q, want ExpectedHardwareAbsent ... %s", c.name, msg, c.wantMsgContains)
 		}
+	}
+}
+
+// A pod whose GPUs came from DRA claims has limits that name no GPU. Read
+// alone, those limits capped what the pod should reach at zero, so a node
+// that lost three of its four claimed GPUs was not short at all. The claims
+// count, as device_fold.h's planIteration counts them.
+func TestAShortfallCountsDRAClaims(t *testing.T) {
+	cases := []struct {
+		name            string
+		limits          string
+		limitsSet       bool
+		claims          string
+		visible         int
+		names           []string
+		wantMsgContains string
+		wantErr         string
+	}{
+		{"four claimed, one visible", "memory=1Gi", true, "gpu.nvidia.com=4,compute-domain-default-channel.nvidia.com=1", 1, nil, "devicesMissing=3", ""},
+		{"four claimed, four visible", "memory=1Gi", true, "gpu.nvidia.com=4", 4, nil, "", ""},
+		{"claims with no limits", "", false, "gpu.nvidia.com=2", 1, nil, "devicesMissing=1", ""},
+		{"limits and claims add", "nvidia.com/gpu=2", true, "mig.nvidia.com=2", 3, nil, "devicesMissing=1", ""},
+		{"a channel claim is no GPU", "memory=1Gi", true, "compute-domain-default-channel.nvidia.com=1", 0, nil, "", ""},
+		{"an All claim owes the whole node", "memory=1Gi", true, "gpu.nvidia.com=all", 6, nil, "devicesMissing=2", ""},
+		{"another vendor's class", "memory=1Gi", true, "gpu.amd.com=8", 0, nil, "", ""},
+		{"both vendors' runner counts AMD claims", "memory=1Gi", true, "gpu.amd.com=8", 0, []string{"nvidia.com/gpu", "amd.com/gpu"}, "devicesMissing=8", ""},
+		{"unestablished count", "", false, "gpu.nvidia.com=?", 8, nil, "", "BURNIN_RESOURCE_CLAIMS"},
+		{"set but empty", "", false, "", 8, nil, "", "set but empty"},
+		{"a VFIO class", "", false, "vfio.gpu.nvidia.com=1", 8, nil, "", "vfio.gpu.nvidia.com"},
+	}
+	for _, c := range cases {
+		names := c.names
+		if names == nil {
+			names = []string{"nvidia.com/gpu"}
+		}
+		msg, err := acceleratorShortfall(c.visible, "8", c.limitsSet, c.limits, true, c.claims, names...)
+		if c.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("%s: err = %v, want one naming %q", c.name, err, c.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if c.wantMsgContains == "" && msg != "" {
+			t.Errorf("%s: unexpected fail %q", c.name, msg)
+		}
+		if c.wantMsgContains != "" && !strings.Contains(msg, c.wantMsgContains) {
+			t.Errorf("%s: msg = %q, want %s", c.name, msg, c.wantMsgContains)
+		}
+	}
+	// The env wrapper reads the variable.
+	setExpected(t, "4", "memory=1Gi")
+	t.Setenv("BURNIN_RESOURCE_CLAIMS", "gpu.nvidia.com=4")
+	if msg, err := acceleratorShortfallFromEnv(2, "nvidia.com/gpu"); err != nil || !strings.Contains(msg, "devicesMissing=2") {
+		t.Errorf("acceleratorShortfallFromEnv: msg=%q err=%v, want devicesMissing=2", msg, err)
 	}
 }

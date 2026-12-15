@@ -159,17 +159,152 @@ func envOr(key, fallback string) string {
 // operator and the device_fold.h runners use for the same fault.
 const expectedHardwareAbsent = "ExpectedHardwareAbsent"
 
+// ── Dynamic Resource Allocation claims ─────────────────────────────────────
+//
+// A pod allocated its accelerators through DRA has no nvidia.com/gpu limit:
+// its devices come from ResourceClaims, and the operator passes the device
+// count per DeviceClass as BURNIN_RESOURCE_CLAIMS
+// ("compute-domain-default-channel.nvidia.com=1,gpu.nvidia.com=4"). A count is
+// a whole number, "all" (allocationMode All: every matching device on the
+// node), or "?" (the operator could not establish one). parseResourceClaims is
+// device_fold.h's applyClaims for the Go runners, rule for rule, and
+// runners/devicefold_test.go holds the class tables below to the header's.
+
+// resourceClaimsEnv is the variable the operator injects.
+const resourceClaimsEnv = "BURNIN_RESOURCE_CLAIMS"
+
+// claimClasses is one vendor's DeviceClasses. A class ending in suffix that is
+// in neither list makes the claims unreadable (vfio.gpu.nvidia.com: a GPU
+// bound to VFIO for a VM is not a device a container drives).
+type claimClasses struct {
+	suffix  string
+	counted []string // accelerators, added to the budget
+	ignored []string // the vendor's, but not accelerators: a ComputeDomain's IMEX channel and daemon
+}
+
+// One line each, because runners/devicefold_test.go reads them to hold them to
+// device_fold.h's nvidiaClaimClasses and amdClaimClasses.
+func nvidiaClaimClasses() claimClasses {
+	return claimClasses{".nvidia.com", []string{"gpu.nvidia.com", "mig.nvidia.com"}, []string{"compute-domain-default-channel.nvidia.com", "compute-domain-daemon.nvidia.com"}}
+}
+
+func amdClaimClasses() claimClasses {
+	return claimClasses{".amd.com", []string{"gpu.amd.com", "gpu.amd.com-spx"}, nil}
+}
+
+// claimsState is what BURNIN_RESOURCE_CLAIMS adds to a pod's budget.
+type claimsState int
+
+const (
+	// Unset, or it names no class these vendors count: the limits' budget
+	// stands unchanged.
+	claimsNone claimsState = iota
+	// count accelerators were claimed, ADDED to the limits' count (an absent
+	// limits budget counts as zero once a claim is counted).
+	claimsCounted
+	// A counted class took every matching device on the node. There is no
+	// count to compare and none is needed; the node's expectation still
+	// applies in full.
+	claimsAllOfNode
+	// Set but empty, an entry that is not class=count, "?" or garbage for a
+	// counted class, or a vendor class this runner does not know: the
+	// allocation cannot be established, so the run is an Error.
+	claimsUnreadable
+)
+
+// parseResourceClaims reads BURNIN_RESOURCE_CLAIMS (raw, set) against the
+// classes of the vendors this runner measures. detail says what is wrong when
+// the state is claimsUnreadable.
+func parseResourceClaims(raw string, set bool, vendors ...claimClasses) (state claimsState, count int, detail string) {
+	if !set {
+		return claimsNone, 0, ""
+	}
+	// The operator omits the variable when a test has no claims; set but
+	// empty is an override to nothing, which must not disable the check.
+	if raw == "" {
+		return claimsUnreadable, 0, resourceClaimsEnv + " is set but empty"
+	}
+	counted, all := false, false
+	for _, item := range strings.Split(raw, ",") {
+		if item == "" {
+			continue
+		}
+		cls, qty, ok := strings.Cut(item, "=")
+		if !ok {
+			return claimsUnreadable, 0, fmt.Sprintf("%s entry %q is not class=count", resourceClaimsEnv, item)
+		}
+		isCounted, isIgnored, isVendors := false, false, false
+		for _, v := range vendors {
+			for _, c := range v.counted {
+				isCounted = isCounted || c == cls
+			}
+			for _, c := range v.ignored {
+				isIgnored = isIgnored || c == cls
+			}
+			isVendors = isVendors || (v.suffix != "" && len(cls) > len(v.suffix) && strings.HasSuffix(cls, v.suffix))
+		}
+		if !isCounted {
+			if isIgnored || !isVendors {
+				continue // a ComputeDomain's channel, another vendor's class, or no device class at all
+			}
+			return claimsUnreadable, 0, fmt.Sprintf("%s names DeviceClass %s, which this runner does not know how to count", resourceClaimsEnv, cls)
+		}
+		if qty == "all" {
+			all = true
+			continue
+		}
+		n, err := strconv.Atoi(qty)
+		if err != nil || n < 0 {
+			return claimsUnreadable, 0, fmt.Sprintf("%s entry %q is not a whole device count (\"?\" is one the operator could not establish)", resourceClaimsEnv, item)
+		}
+		count += n
+		counted = true
+	}
+	switch {
+	case all:
+		return claimsAllOfNode, 0, ""
+	case counted:
+		return claimsCounted, count, ""
+	}
+	return claimsNone, 0, ""
+}
+
+// claimClassesFor maps a runner's accelerator limit names to the claim
+// classes of the same vendors: nvidia.com/ names to NVIDIA's, amd.com/ to AMD's.
+func claimClassesFor(limitNames []string) []claimClasses {
+	var nv, amd bool
+	for _, n := range limitNames {
+		nv = nv || strings.HasPrefix(n, "nvidia.com/")
+		amd = amd || strings.HasPrefix(n, "amd.com/")
+	}
+	var out []claimClasses
+	if nv {
+		out = append(out, nvidiaClaimClasses())
+	}
+	if amd {
+		out = append(out, amdClaimClasses())
+	}
+	return out
+}
+
 // acceleratorShortfall decides whether a runner that SAW `visible` accelerators
 // has found a fault instead of a test that does not apply. expectedRaw is
 // BURNIN_EXPECTED_ACCELERATORS (how many the operator knows the node carries;
 // unset or 0 means unknown, and nothing is expected); limitsRaw and
 // limitNames are BURNIN_RESOURCE_LIMITS and this runner's vendor's accelerator
-// resource names, so a pod handed one card of eight is not short seven. Mirrors
-// planIteration in device_fold.h, which the C++ runners use.
+// resource names, and claimsRaw is BURNIN_RESOURCE_CLAIMS, so a pod handed one
+// card of eight is not short seven. Mirrors planIteration in device_fold.h,
+// which the C++ runners use: the pod should reach the smaller of the node's
+// count and its own allocation (limits plus counted claims), and a claim on
+// every matching device ("all") owes the node's count in full.
 //
 // It returns the Fail message, or "" when nothing is missing. A non-nil error
-// means the expectation itself is garbled: an Error, never a guess.
-func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limitsRaw string, limitNames ...string) (string, error) {
+// means the expectation or the claims are garbled: an Error, never a guess.
+func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limitsRaw string, claimsSet bool, claimsRaw string, limitNames ...string) (string, error) {
+	claims, claimed, detail := parseResourceClaims(claimsRaw, claimsSet, claimClassesFor(limitNames)...)
+	if claims == claimsUnreadable {
+		return "", fmt.Errorf("%s; the pod's accelerator allocation cannot be established", detail)
+	}
 	expectedRaw = strings.TrimSpace(expectedRaw)
 	if expectedRaw == "" {
 		return "", nil
@@ -179,17 +314,19 @@ func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limit
 		return "", fmt.Errorf("BURNIN_EXPECTED_ACCELERATORS=%q is not a whole number; what the node carries cannot be established", expectedRaw)
 	}
 	required := expected
-	if limitsSet {
-		allocated := 0
-		for _, item := range strings.Split(limitsRaw, ",") {
-			name, qty, ok := strings.Cut(item, "=")
-			if !ok {
-				continue
-			}
-			for _, want := range limitNames {
-				if name == want {
-					if n, err := strconv.Atoi(qty); err == nil && n > 0 {
-						allocated += n
+	if claims != claimsAllOfNode && (limitsSet || claims == claimsCounted) {
+		allocated := claimed
+		if limitsSet {
+			for _, item := range strings.Split(limitsRaw, ",") {
+				name, qty, ok := strings.Cut(item, "=")
+				if !ok {
+					continue
+				}
+				for _, want := range limitNames {
+					if name == want {
+						if n, err := strconv.Atoi(qty); err == nil && n > 0 {
+							allocated += n
+						}
 					}
 				}
 			}
@@ -210,7 +347,8 @@ func acceleratorShortfall(visible int, expectedRaw string, limitsSet bool, limit
 // environment.
 func acceleratorShortfallFromEnv(visible int, limitNames ...string) (string, error) {
 	limits, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
-	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, limitNames...)
+	claims, claimsSet := os.LookupEnv(resourceClaimsEnv)
+	return acceleratorShortfall(visible, os.Getenv("BURNIN_EXPECTED_ACCELERATORS"), set, limits, claimsSet, claims, limitNames...)
 }
 
 // The rule for an AMD display GPU with no RAS block: is it the node's

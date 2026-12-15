@@ -5,16 +5,22 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 )
 
 // The pod's device budget: how many NVIDIA accelerators its own limits
 // allocated, from BURNIN_RESOURCE_LIMITS ("name=qty,name=qty", the limits
-// verbatim). The rules are device_fold.h's parseBudget for the nvidia.com/
-// domain, which the C++ runners use: nvidia.com/gpu and nvidia.com/mig-* are
-// counted, any other nvidia.com/ name is refused rather than guessed at, and
-// limits naming no NVIDIA resource mean the pod was allocated none.
+// verbatim), plus the NVIDIA accelerators its DRA claims hold, from
+// BURNIN_RESOURCE_CLAIMS ("class=count,..."). The rules are device_fold.h's
+// parseBudget for the nvidia.com/ domain, which the C++ runners use:
+// nvidia.com/gpu and nvidia.com/mig-* are counted, any other nvidia.com/ name
+// is refused rather than guessed at, and limits naming no NVIDIA resource mean
+// the pod was allocated none; gpu.nvidia.com and mig.nvidia.com claims add to
+// that (parseResourceClaims, from the runnerlib stamp), a ComputeDomain's
+// channel adds nothing, and a claim on every GPU of the node ("all") leaves
+// nothing to compare.
 //
 // dcgmi diagnoses every GPU the driver exposes, node-wide, so a budget SMALLER
 // than what DCGM sees is the expected shape (docs/dev/multi-device.md lists
@@ -29,9 +35,42 @@ const (
 	budgetAbsent budgetState = iota
 	budgetEstablished
 	budgetUnreadable
+	// A claim took every NVIDIA GPU on the node: whatever DCGM sees is the
+	// pod's, so there is no count to fall short of.
+	budgetAllOfNode
 )
 
-func parseNvidiaBudget(raw string, set bool) (state budgetState, count int, detail string) {
+// budgetEnv is the pod's two allocation variables, as the process sees them.
+type budgetEnv struct {
+	limits, claims       string
+	limitsSet, claimsSet bool
+}
+
+func budgetFromEnv() budgetEnv {
+	var e budgetEnv
+	e.limits, e.limitsSet = os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	e.claims, e.claimsSet = os.LookupEnv(resourceClaimsEnv)
+	return e
+}
+
+func parseNvidiaBudget(e budgetEnv) (state budgetState, count int, detail string) {
+	state, count, detail = parseNvidiaLimits(e.limits, e.limitsSet)
+	if state == budgetUnreadable {
+		return state, count, detail
+	}
+	claims, claimed, why := parseResourceClaims(e.claims, e.claimsSet, nvidiaClaimClasses())
+	switch claims {
+	case claimsUnreadable:
+		return budgetUnreadable, 0, why
+	case claimsAllOfNode:
+		return budgetAllOfNode, 0, ""
+	case claimsCounted:
+		return budgetEstablished, count + claimed, ""
+	}
+	return state, count, detail
+}
+
+func parseNvidiaLimits(raw string, set bool) (state budgetState, count int, detail string) {
 	if !set {
 		return budgetAbsent, 0, ""
 	}
@@ -64,10 +103,16 @@ func parseNvidiaBudget(raw string, set bool) (state budgetState, count int, deta
 }
 
 // unreadableBudget is the Error message for a budget that cannot be read, or "".
-func unreadableBudget(raw string, set bool) string {
-	if state, _, detail := parseNvidiaBudget(raw, set); state == budgetUnreadable {
-		return fmt.Sprintf("BURNIN_RESOURCE_LIMITS is unusable (%s); the pod's GPU allocation cannot be "+
-			"established, so the node is unjudged", detail)
+func unreadableBudget(e budgetEnv) string {
+	if state, _, detail := parseNvidiaBudget(e); state == budgetUnreadable {
+		// Name the variable that is unusable; the runner contract's marker
+		// for a broken limits budget is "BURNIN_RESOURCE_LIMITS is unusable".
+		what := "BURNIN_RESOURCE_LIMITS"
+		if strings.HasPrefix(detail, resourceClaimsEnv) {
+			what = resourceClaimsEnv
+		}
+		return fmt.Sprintf("%s is unusable (%s); the pod's GPU allocation cannot be "+
+			"established, so the node is unjudged", what, detail)
 	}
 	return ""
 }
@@ -75,8 +120,8 @@ func unreadableBudget(raw string, set bool) string {
 // budgetShortfall is the Error message for a pod allocated more GPUs than DCGM
 // sees, or "". gpus is DCGM's count, -1 when it could not be read: with GPUs
 // allocated, an unknown count cannot show every one of them was diagnosed.
-func budgetShortfall(raw string, set bool, gpus int) string {
-	state, budget, _ := parseNvidiaBudget(raw, set)
+func budgetShortfall(e budgetEnv, gpus int) string {
+	state, budget, _ := parseNvidiaBudget(e)
 	if state != budgetEstablished || budget == 0 {
 		return ""
 	}
