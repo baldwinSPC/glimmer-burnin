@@ -2,12 +2,17 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	resourcev1 "k8s.io/api/resource/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -218,7 +223,17 @@ func TestRun_ClaimsAreRefusedAtStartWhenTheyCannotBeHonoured(t *testing.T) {
 				newRun("run1", "acceptance", nodes...)}, tc.objs...)
 			var h *harness
 			if tc.noDRA {
-				h = newHarnessWithInterceptor(t, func(client.Client) interceptor.Funcs { return interceptor.Funcs{} }, objs...)
+				// The apiserver serves no resource.k8s.io/v1: every DRA read is
+				// a no-kind-match, as a RESTMapper without the group answers.
+				h = newHarnessWithInterceptor(t, func(client.Client) interceptor.Funcs {
+					return interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						switch obj.(type) {
+						case *resourcev1.ResourceClaim, *resourcev1.ResourceClaimTemplate:
+							return &meta.NoKindMatchError{GroupKind: resourcev1.SchemeGroupVersion.WithKind("ResourceClaimTemplate").GroupKind(), SearchedVersions: []string{"v1"}}
+						}
+						return c.Get(ctx, key, obj, opts...)
+					}}
+				}, objs...)
 			} else {
 				h = newHarness(t, objs...)
 			}
@@ -327,5 +342,120 @@ func TestNoteClaimAllocations_Deduplicates(t *testing.T) {
 	}
 	if len(res.ClaimAllocations) != 2 || res.ClaimAllocations[0].Device != "gpu-0" {
 		t.Errorf("claimAllocations = %+v, want gpu-0 then gpu-1", res.ClaimAllocations)
+	}
+}
+
+// A claims read failed transiently while building a pod is handed to
+// controller-runtime's backoff, never recorded as an Error attempt. Node scope
+// is covered against a real apiserver (test/envtest/dra_test.go); this covers
+// the Pair and Group builders, both ends and every rank.
+func TestRun_ATransientClaimsReadAtPodBuildIsRetried(t *testing.T) {
+	for _, scope := range []burninv1alpha1.TestScope{burninv1alpha1.ScopePair, burninv1alpha1.ScopeGroup} {
+		t.Run(string(scope), func(t *testing.T) {
+			armed, refused := false, 0
+			run := newRun("run1", "acceptance", "tray-a", "tray-b")
+			run.Spec.MaxConcurrentNodes = i32(2)
+			h := newHarnessWithInterceptor(t, func(client.Client) interceptor.Funcs {
+				return interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*resourcev1.ResourceClaimTemplate); ok && armed {
+						refused++
+						return apierrors.NewTooManyRequests("slow down", 1)
+					}
+					return c.Get(ctx, key, obj, opts...)
+				}}
+			},
+				gb10Node("tray-a"), gb10Node("tray-b"),
+				gpuTemplate("four-gpus", resourcev1.DeviceAllocationModeExactCount, 4),
+				draTest("burn", scope, fromTemplate("gpus", "four-gpus")),
+				profile("acceptance", nil, false, testRef("burn")),
+				run,
+			)
+			reconcile := func() error {
+				_, err := h.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "burnin", Name: "run1"}})
+				return err
+			}
+			if err := reconcile(); err != nil { // start: the run-start read passes
+				t.Fatalf("start: %v", err)
+			}
+			// throttle fails every claims read until three reconciles have
+			// handed the error back, and checks nothing was built or recorded.
+			throttle := func(stage string, pods int) {
+				t.Helper()
+				armed, refused = true, 0
+				defer func() { armed = false }()
+				throttled := 0
+				for i := 0; i < 20 && throttled < 3; i++ {
+					err := reconcile()
+					switch {
+					case apierrors.IsTooManyRequests(err):
+						throttled++
+					case err != nil:
+						t.Fatalf("%s, reconcile %d: %v, want only the throttled read handed back for backoff", stage, i, err)
+					}
+					for _, p := range h.allPods("run1") {
+						h.readyPod(p)
+					}
+				}
+				if throttled < 3 || refused == 0 {
+					t.Fatalf("%s: throttled reconciles = %d, refused reads = %d; want the build to keep handing the read back (phase %q: %+v)",
+						stage, throttled, refused, h.run("run1").Status.Phase, h.run("run1").Status.Results)
+				}
+				if n := len(h.allPods("run1")); n != pods {
+					t.Fatalf("%s: %d pod(s), want %d: nothing is built while its claims read fails", stage, n, pods)
+				}
+				for _, res := range h.run("run1").Status.Results {
+					for _, a := range res.Attempts {
+						if a.Phase == burninv1alpha1.RunError {
+							t.Fatalf("%s: a transient claims read was recorded as an Error attempt: %+v", stage, res)
+						}
+					}
+					if res.Phase == burninv1alpha1.RunError {
+						t.Fatalf("%s: a transient claims read settled the result as Error: %+v", stage, res)
+					}
+				}
+			}
+			throttle("the first pod (server or root)", 0)
+			for i := 0; i < 10 && len(h.allPods("run1")) < 1; i++ {
+				h.reconcile("run1")
+			}
+			for _, p := range h.allPods("run1") {
+				h.readyPod(p) // the server, or the root, must be up before its peer is built
+			}
+			throttle("the second pod (client or rank 1)", 1)
+			for i := 0; i < 10 && len(h.allPods("run1")) < 2; i++ {
+				h.reconcile("run1")
+			}
+			pods := h.allPods("run1")
+			if len(pods) != 2 {
+				t.Fatalf("pods = %d after the apiserver recovered, want 2", len(pods))
+			}
+			for _, p := range pods {
+				if v, _ := claimEnvOf(p, contract.EnvResourceClaims); v != "gpu.nvidia.com=4" {
+					t.Errorf("%s: %s = %q, want gpu.nvidia.com=4", p.Name, contract.EnvResourceClaims, v)
+				}
+			}
+		})
+	}
+}
+
+func TestTransientClaimRead(t *testing.T) {
+	gr := resourcev1.Resource("resourceclaimtemplates")
+	c := corev1.PodResourceClaim{Name: "gpus"}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"throttled", wrapClaimReadError(c, "ResourceClaimTemplate", "t", apierrors.NewTooManyRequests("slow", 1)), true},
+		{"server timeout", wrapClaimReadError(c, "ResourceClaimTemplate", "t", apierrors.NewServerTimeout(gr, "get", 1)), true},
+		{"unavailable", wrapClaimReadError(c, "ResourceClaimTemplate", "t", apierrors.NewServiceUnavailable("etcd")), true},
+		{"internal", wrapClaimReadError(c, "ResourceClaimTemplate", "t", apierrors.NewInternalError(errors.New("boom"))), true},
+		{"not found", wrapClaimReadError(c, "ResourceClaimTemplate", "t", apierrors.NewNotFound(gr, "t")), false},
+		{"adminAccess", errors.New(`resource claim "gpus" request "gpus" asks for adminAccess`), false},
+	} {
+		if got := transientClaimRead(tc.err); got != tc.want {
+			t.Errorf("%s: transientClaimRead = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

@@ -80,6 +80,11 @@ var cliDoesNotDeliver = map[string][]string{
 	"TestResult": {
 		// The artifact channel rides in a run-owned ConfigMap.
 		"Artifacts",
+		// Devices allocated through Dynamic Resource Allocation. A claim is a
+		// cluster object a scheduler allocates; `burnin run` has neither and
+		// refuses a test that names resourceClaims, so there is nothing to
+		// record.
+		"ClaimAllocations",
 	},
 }
 
@@ -240,11 +245,14 @@ func maximalRun() *api.BurnInRun {
 			Results: []api.TestResult{{
 				Name: "ib-write-bw", Kind: api.KindIBWriteBW, Scope: api.ScopePair,
 				Phase: api.RunFailed, Nodes: []string{"node-a", "node-b"},
-				Metrics:          map[string]string{"bandwidthGbps": "97.2"},
-				Message:          "bandwidthGbps below floor",
-				Unmeasurable:     []string{"eccErrors"},
-				VariantAxes:      map[string]string{"measurand": "bandwidth"},
-				RunnerImages:     []string{"ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)},
+				Metrics:      map[string]string{"bandwidthGbps": "97.2"},
+				Message:      "bandwidthGbps below floor",
+				Unmeasurable: []string{"eccErrors"},
+				VariantAxes:  map[string]string{"measurand": "bandwidth"},
+				RunnerImages: []string{"ghcr.io/example/runner@sha256:" + strings.Repeat("a", 64)},
+				ClaimAllocations: []api.ClaimAllocation{{
+					Node: "node-a", Claim: "gpus", Request: "gpus", Driver: "gpu.nvidia.com", Pool: "node-a", Device: "gpu-0",
+				}},
 				SegmentsRequired: 4, SegmentsCompleted: 4, SegmentSeconds: 900,
 				TruncatedAttempts: 1,
 				Violations: []api.Violation{{
@@ -334,8 +342,11 @@ func TestTheLedgerOnlyShrinks(t *testing.T) {
 	// launch could produce (#760); 7 again once `burnin run` ran a stage's
 	// members concurrently too (#966); 8 for Sequence, the operator's per-run
 	// envelope order, which a resumed local session has nowhere durable to
-	// count from (#1161). Lower this in the same commit as each entry that goes.
-	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 8 {
+	// count from (#1161); 9 for ClaimAllocations, the devices a DRA driver
+	// allocated, which `burnin run` has no scheduler to allocate and refuses
+	// a test that asks for (#675). Lower this in the same commit as each
+	// entry that goes.
+	if n := len(cliDoesNotDeliver["Envelope"]) + len(cliDoesNotDeliver["TestResult"]); n > 9 {
 		t.Errorf("the cliDoesNotDeliver ledger grew to %d entries; it started at 7 and is meant to "+
 			"shrink as the CLI gains features. If a new contract field genuinely cannot be delivered "+
 			"locally, raise this bound in the same commit as the ledger entry and its reason", n)

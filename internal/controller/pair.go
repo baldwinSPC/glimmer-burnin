@@ -329,8 +329,11 @@ func (r *BurnInRunReconciler) startPair(
 	r.expectAccelerators(ctx, serverNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr == nil {
-		// DRA claims (#675): the runner's budget for them; see dra.go.
-		buildErr = r.withClaimBudget(ctx, pod)
+		// DRA claims (#675): the runner's budget for them; see dra.go. A
+		// transient read failure is retried with backoff, not recorded.
+		if buildErr = r.withClaimBudget(ctx, pod); transientClaimRead(buildErr) {
+			return advancePending, none, buildErr
+		}
 	}
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind). Asking again cannot fix it,
@@ -447,8 +450,11 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 	r.expectAccelerators(ctx, clientNode, pod)
 	setRunNodeCount(pod, len(p.Targets))
 	if buildErr == nil {
-		// DRA claims (#675): the runner's budget for them; see dra.go.
-		buildErr = r.withClaimBudget(ctx, pod)
+		// DRA claims (#675): the runner's budget for them; see dra.go. A
+		// transient read failure is retried with backoff, not recorded.
+		if buildErr = r.withClaimBudget(ctx, pod); transientClaimRead(buildErr) {
+			return advancePending, none, buildErr
+		}
 	}
 	if buildErr != nil {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod,

@@ -36,21 +36,50 @@ func renderNodes(devDir string) []string {
 	return out
 }
 
-// budgetState is what BURNIN_RESOURCE_LIMITS established.
+// budgetState is what BURNIN_RESOURCE_LIMITS and BURNIN_RESOURCE_CLAIMS
+// established.
 type budgetState int
 
 const (
 	budgetAbsent budgetState = iota
 	budgetEstablished
 	budgetMalformed
+	// A DRA claim took every AMD GPU on the node: every render node the pod
+	// sees is its own, so there is no count to compare (device_fold.h's
+	// AllOfNode). Iterated like an absent budget.
+	budgetAllOfNode
 )
 
-// parseBudget reads the AMD accelerator count out of BURNIN_RESOURCE_LIMITS
+// parseBudget is the pod's AMD accelerator allocation: its limits
+// (parseLimits) plus the AMD accelerators its DRA claims hold
+// (parseResourceClaims, from the runnerlib stamp: gpu.amd.com and
+// gpu.amd.com-spx are counted, another .amd.com class is refused, "all" is the
+// whole node and "?" is unestablished). The same rule as device_fold.h's
+// parseBudget for the amd.com/ domain. A broken limits budget is not rescued
+// by a claim.
+func parseBudget(limits string, limitsSet bool, claims string, claimsSet bool) (budgetState, int, string) {
+	state, n, detail := parseLimits(limits, limitsSet)
+	if state == budgetMalformed {
+		return state, n, "BURNIN_RESOURCE_LIMITS: " + detail
+	}
+	cs, claimed, why := parseResourceClaims(claims, claimsSet, amdClaimClasses())
+	switch cs {
+	case claimsUnreadable:
+		return budgetMalformed, 0, why
+	case claimsAllOfNode:
+		return budgetAllOfNode, 0, ""
+	case claimsCounted:
+		return budgetEstablished, n + claimed, ""
+	}
+	return state, n, detail
+}
+
+// parseLimits reads the AMD accelerator count out of BURNIN_RESOURCE_LIMITS
 // (the pod's own limits, verbatim, "name=qty,name=qty"). It is the same rule
-// as device_fold.h's parseBudget for the amd.com/ domain: only amd.com/gpu is
+// as device_fold.h's parseLimits for the amd.com/ domain: only amd.com/gpu is
 // ours, an amd.com/ name that is not is refused rather than guessed at, and
 // limits that name no AMD resource at all mean the pod was allocated none.
-func parseBudget(raw string, set bool) (budgetState, int, string) {
+func parseLimits(raw string, set bool) (budgetState, int, string) {
 	if !set {
 		return budgetAbsent, 0, ""
 	}

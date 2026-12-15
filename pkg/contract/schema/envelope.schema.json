@@ -369,6 +369,40 @@
             },
             "type": "array"
           },
+          "claimAllocations": {
+            "items": {
+              "properties": {
+                "claim": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "driver": {
+                  "type": "string"
+                },
+                "node": {
+                  "type": "string"
+                },
+                "pool": {
+                  "type": "string"
+                },
+                "request": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "node",
+                "claim",
+                "request",
+                "driver",
+                "pool",
+                "device"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "finishedAt": {
             "format": "date-time",
             "type": "string"

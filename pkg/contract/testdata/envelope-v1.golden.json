@@ -93,6 +93,16 @@
       },
       "runnerImages": [
         "ghcr.io/example/runner@sha256:00"
+      ],
+      "claimAllocations": [
+        {
+          "node": "node-a",
+          "claim": "imex",
+          "request": "channel",
+          "driver": "compute-domain.nvidia.com",
+          "pool": "node-a",
+          "device": "channel-0"
+        }
       ]
     }
   ],

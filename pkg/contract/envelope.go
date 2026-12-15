@@ -185,6 +185,35 @@ type TestResult struct {
 	// hardware, so a runner defect found later can be traced to the verdicts
 	// it produced.
 	RunnerImages []string `json:"runnerImages,omitempty"`
+
+	// ClaimAllocations are the devices Dynamic Resource Allocation gave this
+	// test's pods through the test's resourceClaims: one entry per allocated
+	// device per node, de-duplicated across attempts, read from each claim's
+	// status.allocation while the pod ran. For an NVIDIA ComputeDomain claim
+	// the entry with driver compute-domain.nvidia.com names the IMEX channel
+	// (device channel-0 is IMEX channel 0). Evidence about what the test ran
+	// on, never part of its verdict. Absent for a test with no claims and for
+	// a claim already deleted when the operator first saw its pod running.
+	ClaimAllocations []ClaimAllocation `json:"claimAllocations,omitempty"`
+}
+
+// ClaimAllocation is one device a DRA driver allocated to one of a test's
+// pods. It mirrors api/v1alpha1.ClaimAllocation; TestMirroredStructsAgree
+// holds the two in step.
+type ClaimAllocation struct {
+	// Node is the node the pod holding the claim ran on.
+	Node string `json:"node"`
+	// Claim is the pod's name for the claim.
+	Claim string `json:"claim"`
+	// Request is the request within the claim this device satisfied.
+	Request string `json:"request"`
+	// Driver is the DRA driver that allocated it (gpu.nvidia.com,
+	// compute-domain.nvidia.com, ...).
+	Driver string `json:"driver"`
+	// Pool is the driver's resource pool, usually the node name.
+	Pool string `json:"pool"`
+	// Device is the device's name within the pool (gpu-0, channel-0, ...).
+	Device string `json:"device"`
 }
 
 // The names of the two synthetic results. See TestResult.

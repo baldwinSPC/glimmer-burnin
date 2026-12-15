@@ -306,6 +306,7 @@ until anybody aggregates, replays or archives envelopes.
 | `variantAxes` | The matrix labels this cell came from — `{"precision": "fp4"}`. Group a sweep by these rather than by splitting test names on a hyphen, which works until a variant is called `fp8-dense` and then works wrongly and silently. |
 | `segments` | Present **only for a segmented soak**, absent for an ordinary execution. See below. |
 | `runnerImages` | The runner images this test **executed**, sorted, across every attempt and pod (both ends of a Pair, every rank of a Group). In-cluster, the kubelet's `imageID` (normally `repo@sha256:…`, the digest that ran); from `burnin run`, the reference handed to the container runtime. Absent when no container started — read that as "unknown", never as "the default image". A signed verdict's predicate names these. |
+| `claimAllocations` | The devices Dynamic Resource Allocation gave this test's pods through its `resourceClaims`: one `{node, claim, request, driver, pool, device}` per allocated device per node, de-duplicated across attempts, read from each claim's `status.allocation` while the pod ran. For an NVIDIA ComputeDomain claim the entry with driver `compute-domain.nvidia.com` names the IMEX channel (device `channel-0` is channel 0). **Evidence, never part of the verdict.** Absent for a test with no claims, for a claim already deleted when the operator first saw its pod running, and always from `burnin run`, which refuses tests with claims. |
 
 ### Synthetic results — a run that never got as far as hardware
 

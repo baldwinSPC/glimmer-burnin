@@ -128,10 +128,11 @@ func run() int {
 	// runtime does not match is exit 3, never an iteration over devices that
 	// may belong to another pod (docs/dev/multi-device.md).
 	nodes := renderNodes(devDRI)
-	raw, set := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
-	state, budget, detail := parseBudget(raw, set)
+	limits, limitsSet := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	claims, claimsSet := os.LookupEnv(resourceClaimsEnv)
+	state, budget, detail := parseBudget(limits, limitsSet, claims, claimsSet)
 	if state == budgetMalformed {
-		return fin(exitError, "BURNIN_RESOURCE_LIMITS is unusable (%s); the allocation cannot be established", detail)
+		return fin(exitError, "the pod's allocation is unusable (%s); the allocation cannot be established", detail)
 	}
 	// A node the operator knows carries accelerators (its fingerprint) that
 	// this pod cannot see has a fault, not a test that does not apply. Asked
@@ -146,9 +147,9 @@ func run() int {
 	case len(nodes) == 0:
 		return fin(exitError, "no AMD accelerator render node under %s; nothing to solve on (is the amd.com/gpu device plugin allocating to this pod?)", devDRI)
 	case state == budgetEstablished && budget == 0:
-		return fin(exitError, "the pod was allocated no amd.com/gpu but sees %d render node(s); refusing to load devices that are not its own", len(nodes))
+		return fin(exitError, "the pod was allocated no AMD GPU (amd.com/gpu limit or DRA claim) but sees %d render node(s); refusing to load devices that are not its own", len(nodes))
 	case state == budgetEstablished && budget != len(nodes):
-		return fin(exitError, "the pod was allocated %d amd.com/gpu but sees %d render node(s); a count is not an identity, so which are ours cannot be established", budget, len(nodes))
+		return fin(exitError, "the pod was allocated %d AMD GPU(s) but sees %d render node(s); a count is not an identity, so which are ours cannot be established", budget, len(nodes))
 	}
 	metric("devices_visible", strconv.Itoa(len(nodes)))
 

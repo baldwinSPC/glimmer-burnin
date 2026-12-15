@@ -198,8 +198,11 @@ func (l *podLauncher) Start(ctx context.Context, attempt int32) (engine.Status, 
 	r.expectAccelerators(ctx, node, newPod)
 	setRunNodeCount(newPod, len(p.Targets))
 	if buildErr == nil {
-		// DRA claims (#675): the runner's budget for them; see dra.go.
-		buildErr = r.withClaimBudget(ctx, newPod)
+		// DRA claims (#675): the runner's budget for them; see dra.go. A
+		// transient read failure is retried with backoff, not recorded.
+		if buildErr = r.withClaimBudget(ctx, newPod); transientClaimRead(buildErr) {
+			return engine.Held, buildErr
+		}
 	}
 	if buildErr != nil {
 		// Unbuildable pod (no image for the kind): machinery error, and
