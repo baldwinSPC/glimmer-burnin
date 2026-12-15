@@ -170,6 +170,13 @@ func testResult(r burninv1alpha1.TestResult) contract.TestResult {
 			TruncatedAttempts: r.TruncatedAttempts,
 		}
 	}
+	// The devices DRA allocated, the IMEX channel among them: evidence of
+	// what the test ran on, never an input to its verdict.
+	for _, a := range r.ClaimAllocations {
+		out.ClaimAllocations = append(out.ClaimAllocations, contract.ClaimAllocation{
+			Node: a.Node, Claim: a.Claim, Request: a.Request, Driver: a.Driver, Pool: a.Pool, Device: a.Device,
+		})
+	}
 	for _, v := range r.Violations {
 		out.Violations = append(out.Violations, contract.Violation{
 			Index: v.Index, Metric: v.Metric, Cause: v.Cause, Kind: v.Kind, Reason: v.Reason,

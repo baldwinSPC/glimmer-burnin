@@ -230,7 +230,12 @@ func requestCount(mode resourcev1.DeviceAllocationMode, count int64, sharesCapac
 // claims. Read when the pod is built, not pinned with the plan, because a
 // template's claim is generated from the template as it is when the pod is
 // created: that is what the devices are allocated against. A read that fails
-// fails the build, which the caller records as a machinery Error.
+// for good (the template is gone, the API is not served, an adminAccess
+// request) fails the build, which the caller records as a machinery Error. A
+// read the apiserver failed transiently (throttling, a timeout, a dropped
+// connection) is not a fact about the test: the caller checks
+// transientClaimRead, builds nothing, and returns the error so
+// controller-runtime asks again with its rate-limited backoff.
 func (r *BurnInRunReconciler) withClaimBudget(ctx context.Context, pod *corev1.Pod) error {
 	if pod == nil || len(pod.Spec.ResourceClaims) == 0 || len(pod.Spec.Containers) == 0 {
 		return nil
@@ -242,6 +247,15 @@ func (r *BurnInRunReconciler) withClaimBudget(ctx context.Context, pod *corev1.P
 	c := &pod.Spec.Containers[0]
 	c.Env = append(c.Env, corev1.EnvVar{Name: contract.EnvResourceClaims, Value: budget})
 	return nil
+}
+
+// transientClaimRead reports whether withClaimBudget failed on a read worth
+// asking again. The classification is the one run start uses for the same
+// reads (isConfigError): NotFound, a cluster without the DRA API and an
+// adminAccess request are permanent; everything else the apiserver or the
+// transport says is retried.
+func transientClaimRead(err error) bool {
+	return err != nil && !isConfigError(err)
 }
 
 // refuseUnusableResourceClaims is the run-start check: every claim of every

@@ -50,6 +50,9 @@ func goldenEnvelope() Envelope {
 			VariantAxes:  map[string]string{"precision": "fp4"},
 			Segments:     &SegmentSummary{Completed: 2, Required: 3, SegmentSeconds: 1000, TruncatedAttempts: 1},
 			RunnerImages: []string{"ghcr.io/example/runner@sha256:00"},
+			ClaimAllocations: []ClaimAllocation{{
+				Node: "node-a", Claim: "imex", Request: "channel", Driver: "compute-domain.nvidia.com", Pool: "node-a", Device: "channel-0",
+			}},
 		}},
 		Summary:  Summary{Passed: 0, Failed: 1, Errored: 0, Skipped: 0},
 		Progress: &Progress{PlannedExecutions: 1, Nodes: []string{"node-a"}, CurrentNodes: []string{"node-a"}},

@@ -468,6 +468,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 |---|---|
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `CPU_SOAK_WINDOW_SECONDS` | `spec.runner.env` |
 
@@ -534,6 +535,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_NV_HOSTENGINE_ARGS` | `spec.runner.env` |
 | `BURNIN_NV_HOSTENGINE_BIN` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
@@ -594,6 +596,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_AFTER_SEQ` | `spec.runner.env` |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `DISK_IO_BLOCK_KB` | `spec.runner.env` |
 | `DISK_IO_FILL_PCT` | `spec.runner.env` |
@@ -655,6 +658,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 |---|---|
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `DISK_SOAK_BLOCK_KB` | `spec.runner.env` |
 | `DISK_SOAK_PATH` | `spec.runner.env` |
@@ -724,6 +728,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_PEER_NODE` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_VARIANT_MEASURAND` | the operator, from the test's variant axes |
@@ -782,6 +787,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_PEER_NODE` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `FABRIC_SOAK_DEBUG_NEVER_EXIT` | `spec.runner.env` |
@@ -829,6 +835,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | Variable | Set by |
 |---|---|
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `FINGERPRINT_PROBE_EXPECTED_LLDP` | `spec.runner.env` |
 | `FINGERPRINT_PROBE_EXPECTED_PCIE_WIDTH` | `spec.runner.env` |
@@ -1254,6 +1261,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PROC_ROOT` | `spec.runner.env` |
 | `BURNIN_QPS` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 
@@ -1404,6 +1412,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_NODE_AGENT_SOCKET` | `spec.runner.env` |
 | `BURNIN_NVIDIA_SMI` | `spec.runner.env` |
 | `BURNIN_PROC_ROOT` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
 
@@ -1538,6 +1547,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_HPL_MXP_RAS_WINDOW` | `spec.runner.env` |
 | `BURNIN_NRANKS` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
@@ -1603,6 +1613,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PERFTEST_PORT` | `spec.runner.env` |
 | `BURNIN_QPS` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_VARIANT_MEASURAND` | the operator, from the test's variant axes |
@@ -1817,6 +1828,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_KMSG_AFTER_SEQ` | `spec.runner.env` |
 | `BURNIN_KMSG_PATH` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_RETENTION_FRACTION` | `spec.runner.env` |
 | `BURNIN_RETENTION_HOLD_SECONDS` | `spec.runner.env` |
@@ -1891,6 +1903,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_MEMORY_STRESSFUL_COPY` | `spec.runner.env` |
 | `BURNIN_MEMORY_THREADS` | `spec.runner.env` |
 | `BURNIN_MEMORY_VERBOSITY` | `spec.runner.env` |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_STRESSAPPTEST_BIN` | `spec.runner.env` |
 | `BURNIN_SYSFS_ROOT` | `spec.runner.env` |
@@ -1975,6 +1988,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PEER_NODE` | the operator (reserved) |
 | `BURNIN_PROC_ROOT` | `spec.runner.env` |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `BURNIN_ROOT_HOST` | the operator (reserved) |
@@ -2134,6 +2148,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_REDFISH_ENDPOINT` | the operator (reserved) |
 | `BURNIN_REDFISH_PASSWORD` | the operator (reserved) |
 | `BURNIN_REDFISH_USERNAME` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
@@ -2665,6 +2680,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_REDFISH_PASSWORD` | the operator (reserved) |
 | `BURNIN_REDFISH_POLL_SECONDS` | the operator (reserved) |
 | `BURNIN_REDFISH_USERNAME` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 
 ### Metrics
@@ -2715,6 +2731,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 |---|---|
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_RVS_BIN` | `spec.runner.env` |
 | `BURNIN_RVS_CONFIG` | `spec.runner.env` |
@@ -2784,6 +2801,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_PEER_HOST` | the operator (reserved) |
 | `BURNIN_PEER_NODE` | the operator (reserved) |
 | `BURNIN_RANK` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_ROLE` | the operator (reserved) |
 | `TCP_BASELINE_GUARD_PORT` | `spec.runner.env` |
@@ -3138,6 +3156,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_ATTEMPT` | the operator (reserved) |
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
+| `BURNIN_RESOURCE_CLAIMS` | the operator (reserved) |
 | `BURNIN_RESOURCE_LIMITS` | the operator (reserved) |
 | `BURNIN_XPU_DEVICE_ID` | `spec.runner.env` |
 | `BURNIN_XPU_DIAG_LEVEL` | `spec.runner.env` |

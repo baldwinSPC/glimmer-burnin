@@ -7,6 +7,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	resourcev1 "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -30,6 +31,9 @@ func newHarnessWithInterceptor(t *testing.T, mk func(client.Client) interceptor.
 	if err := burninv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
+	if err := resourcev1.AddToScheme(scheme); err != nil { // DRA claims, as newHarness
+		t.Fatal(err)
+	}
 	build := func(funcs interceptor.Funcs) client.WithWatch {
 		return fake.NewClientBuilder().
 			WithScheme(scheme).
@@ -49,7 +53,7 @@ func newHarnessWithInterceptor(t *testing.T, mk func(client.Client) interceptor.
 		nowVal: time.Unix(1750000000, 0).UTC(),
 	}
 	var inner client.Client
-	// Update AND Delete, each guarded: a watcher that sets only one of them
+	// Update, Patch, Delete and Get, each guarded: a watcher that sets only one of them
 	// used to panic on a nil func pointer rather than say what was missing,
 	// which is a poor thing to hand the next person writing one.
 	c := build(interceptor.Funcs{
@@ -72,6 +76,15 @@ func newHarnessWithInterceptor(t *testing.T, mk func(client.Client) interceptor.
 				return f(ctx, wc, obj, opts...)
 			}
 			return wc.Delete(ctx, obj, opts...)
+		},
+		// Get as well: a watcher that counts or fails reads (the DRA claim
+		// reads in dra_test.go) would otherwise never be called and pass
+		// vacuously.
+		Get: func(ctx context.Context, wc client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if f := mk(inner).Get; f != nil {
+				return f(ctx, wc, key, obj, opts...)
+			}
+			return wc.Get(ctx, key, obj, opts...)
 		},
 	})
 	inner = c

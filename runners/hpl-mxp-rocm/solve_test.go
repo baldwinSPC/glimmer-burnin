@@ -182,6 +182,37 @@ func TestInputFileCarriesTheGridAndThreshold(t *testing.T) {
 	}
 }
 
+// A pod allocated its GPUs through DRA has limits that name none; its claims
+// are the budget, counted as device_fold.h counts them for the AMD image.
+func TestParseBudgetCountsDRAClaims(t *testing.T) {
+	for _, tc := range []struct {
+		limits    string
+		limitsSet bool
+		claims    string
+		state     budgetState
+		n         int
+	}{
+		{"cpu=4,memory=64Gi", true, "gpu.amd.com=8", budgetEstablished, 8},
+		{"", false, "gpu.amd.com=4", budgetEstablished, 4},
+		{"amd.com/gpu=2", true, "gpu.amd.com=2,gpu.amd.com-spx=1", budgetEstablished, 5},
+		{"amd.com/gpu=8", true, "gpu.nvidia.com=4,compute-domain-default-channel.nvidia.com=1", budgetEstablished, 8},
+		{"", false, "gpu.nvidia.com=4", budgetAbsent, 0},
+		{"cpu=4", true, "gpu.amd.com=all", budgetAllOfNode, 0},
+		{"", false, "gpu.amd.com=?", budgetMalformed, 0},
+		{"", false, "gpu.amd.com", budgetMalformed, 0},
+		{"", false, "vfio.amd.com=1", budgetMalformed, 0},
+		{"amd.com/xgmi=1", true, "gpu.amd.com=1", budgetMalformed, 0},
+	} {
+		state, n, _ := parseBudget(tc.limits, tc.limitsSet, tc.claims, true)
+		if state != tc.state || n != tc.n {
+			t.Errorf("parseBudget(%q,%v,%q) = %v,%d; want %v,%d", tc.limits, tc.limitsSet, tc.claims, state, n, tc.state, tc.n)
+		}
+	}
+	if state, _, detail := parseBudget("", false, "", true); state != budgetMalformed || !strings.Contains(detail, "BURNIN_RESOURCE_CLAIMS") {
+		t.Errorf("claims set but empty: %v %q, want Malformed naming the variable", state, detail)
+	}
+}
+
 func TestParseBudget(t *testing.T) {
 	for _, tc := range []struct {
 		raw   string
@@ -197,7 +228,7 @@ func TestParseBudget(t *testing.T) {
 		{"amd.com/xgmi=1", true, budgetMalformed, 0},
 		{"nvidia.com/gpu=1", true, budgetEstablished, 0},
 	} {
-		state, n, _ := parseBudget(tc.raw, tc.set)
+		state, n, _ := parseBudget(tc.raw, tc.set, "", false)
 		if state != tc.state || n != tc.n {
 			t.Errorf("parseBudget(%q,%v) = %v,%d; want %v,%d", tc.raw, tc.set, state, n, tc.state, tc.n)
 		}

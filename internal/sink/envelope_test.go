@@ -483,6 +483,52 @@ func TestAnUnsegmentedResultCarriesNoSegmentBlock(t *testing.T) {
 	}
 }
 
+// The devices DRA allocated reach the envelope, the IMEX channel among them,
+// so a consumer can see which channel each tray of a Group held without
+// reading the cluster; and a test with no claims carries no key at all.
+func TestEnvelopeCarriesClaimAllocations(t *testing.T) {
+	alloc := []burninv1alpha1.ClaimAllocation{
+		{Node: "tray-a", Claim: "imex", Request: "channel", Driver: "compute-domain.nvidia.com", Pool: "tray-a", Device: "channel-0"},
+		{Node: "tray-a", Claim: "gpus", Request: "gpus", Driver: "gpu.nvidia.com", Pool: "tray-a", Device: "gpu-0"},
+	}
+	run := &burninv1alpha1.BurnInRun{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "burnin", Name: "run1", UID: "uid-1"},
+		Status: burninv1alpha1.BurnInRunStatus{
+			Phase: burninv1alpha1.RunPassed,
+			Results: []burninv1alpha1.TestResult{{
+				Name: "nccl-mnnvl", Kind: "nccl", Scope: burninv1alpha1.ScopeGroup, Phase: burninv1alpha1.RunPassed,
+				Nodes: []string{"tray-a"}, ClaimAllocations: alloc,
+			}, {
+				Name: "smoke", Kind: "compute-smoke", Phase: burninv1alpha1.RunPassed, Nodes: []string{"tray-a"},
+			}},
+		},
+	}
+	env := EnvelopeFor(run, "acceptance", contract.ReasonPhaseChanged, "", time.Unix(1750000000, 0), nil, false, nil)
+	if err := env.Validate(); err != nil {
+		t.Fatalf("envelope does not validate: %v", err)
+	}
+	want := []contract.ClaimAllocation{
+		{Node: "tray-a", Claim: "imex", Request: "channel", Driver: "compute-domain.nvidia.com", Pool: "tray-a", Device: "channel-0"},
+		{Node: "tray-a", Claim: "gpus", Request: "gpus", Driver: "gpu.nvidia.com", Pool: "tray-a", Device: "gpu-0"},
+	}
+	if got := env.Results[0].ClaimAllocations; !reflect.DeepEqual(got, want) {
+		t.Errorf("claimAllocations = %+v, want %+v", got, want)
+	}
+	// The envelope holds its own copy: a later status write must not reach
+	// into a document already handed to the outbox.
+	alloc[0].Device = "channel-9"
+	if env.Results[0].ClaimAllocations[0].Device != "channel-0" {
+		t.Error("the envelope aliases the run's status")
+	}
+	blob, err := json.Marshal(env.Results[1])
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(blob), "claimAllocations") {
+		t.Errorf("a result with no claims serialised a claimAllocations key: %s", blob)
+	}
+}
+
 func TestEnvelopeFor_CarriesTheProgressItIsGiven(t *testing.T) {
 	run := sampleRun()
 	prog := &contract.Progress{PlannedExecutions: 6, Nodes: []string{"a", "b"}, CurrentNodes: []string{"b"}}

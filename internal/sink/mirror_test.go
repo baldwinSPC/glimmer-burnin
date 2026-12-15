@@ -60,6 +60,14 @@ func TestMirroredStructsAgree(t *testing.T) {
 			reflect.TypeOf(contract.ArtifactRef{}))
 	})
 
+	// ClaimAllocation exists twice for the same reason: the devices DRA
+	// allocated are evidence about a run, never an input to its verdict.
+	t.Run("ClaimAllocation", func(t *testing.T) {
+		assertSameJSONShape(t,
+			reflect.TypeOf(burninv1alpha1.ClaimAllocation{}),
+			reflect.TypeOf(contract.ClaimAllocation{}))
+	})
+
 	// The pair-matrix fold exists twice for the same reason ArtifactRef does.
 	t.Run("PairMatrix", func(t *testing.T) {
 		assertSameJSONShape(t,
