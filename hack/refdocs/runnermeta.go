@@ -677,11 +677,10 @@ var runners = map[string]runnerMeta{
 		},
 	},
 	"nccl-rocm": {
-		Summary: "Runs an RCCL all-reduce across two nodes or a group over a requested socket or RDMA transport, or a chosen collective across a node's GPUs, measuring bus bandwidth and checking correctness.",
+		Summary: "Runs a selectable RCCL collective across two nodes, a group of nodes over a requested socket or RDMA transport, or one node, with every GPU a rank, as a sweep or a duration-driven soak, measuring bus bandwidth and checking per-rank data patterns.",
 		Fails: []string{
 			"Fewer HIP devices are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by the pod's allocation) says it should reach",
-			"The cross-node all-reduce returns an element not equal to the total rank count, at any swept size or soak batch",
-			"The Node-scope collective returns any element differing from its expected value on any device",
+			"The collective returns any element differing from its senders' pattern (`wrong_count` > 0) on a device this rank drove, at any swept size or soak batch",
 			"An otherwise passing run sees an amdgpu RAS uncorrectable or deferred count rise on a device it drove",
 		},
 		Skips: []string{
@@ -690,7 +689,7 @@ var runners = map[string]runnerMeta{
 		Errors: []string{
 			"A `BURNIN_*` or `NCCL_PAIR_*` integer variable is malformed, or `BURNIN_NCCL_EXPECT_TRANSPORT` is unknown",
 			"`BURNIN_EXPECTED_ACCELERATORS` is malformed",
-			"The message-size sweep or `BURNIN_VARIANT_COLLECTIVE` is invalid",
+			"The message-size sweep or `BURNIN_VARIANT_COLLECTIVE` is invalid, or a reduction spans more ranks than its data pattern can sum exactly",
 			"`BURNIN_NCCL_MODE` is not sweep or soak, or soak is asked for without a positive `BURNIN_DURATION_SECONDS`",
 			"`BURNIN_NCCL_TRANSPORT` is not socket or rdma, or the requested transport fails its pre-flight",
 			"`hipGetDeviceCount` fails for a reason other than no device",
