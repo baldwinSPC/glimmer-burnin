@@ -35,6 +35,12 @@ var predictedProfiles = map[string]string{
 	"predicted-hgx-b200.yaml":         "hgx-b200",
 	"predicted-hgx-b300.yaml":         "hgx-b300",
 	"predicted-gb300-nvl72-tray.yaml": "gb300-nvl72-tray",
+	// One compute tray under `burnin run`, one profile per GB300 issue group.
+	"predicted-gb300-tray-inventory.yaml": "gb300-tray-inventory",
+	"predicted-gb300-tray-host.yaml":      "gb300-tray-host",
+	"predicted-gb300-tray-nvlink.yaml":    "gb300-tray-nvlink",
+	"predicted-gb300-tray-hbm.yaml":       "gb300-tray-hbm",
+	"predicted-gb300-tray-fp4.yaml":       "gb300-tray-fp4",
 }
 
 // TestPredictedProfiles holds every config/samples/predicted-*.yaml file to

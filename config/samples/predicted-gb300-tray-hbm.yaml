@@ -1,0 +1,176 @@
+# GB300 tray, HBM coverage (#952, G3.3): the shape of
+# nvidia-memory-coverage.yaml, fitted to one tray.
+#
+#   burnin run -f predicted-gb300-tray-hbm.yaml --node tray-NN --results-dir "$SCRATCH/r/hbm/tray-NN"
+#
+# About 40 min. Two changes from nvidia-memory-coverage.yaml: 4 GPUs, not 8;
+# and compute-smoke from the sm10x image, because the default compute-smoke
+# image is SM12x only and is an Error (exit 3) on CC 10.3.
+#
+# #952's "Gen6 x16" check does not map: a GB300 GPU reaches Grace over
+# NVLink-C2C. Record what memory-bw reports for the link; do not fail on it.
+#
+# PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
+# compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
+# (CC 10.3) per tray, 18 trays per rack. Nothing here has run on a GB300. Each
+# gate is either a vendor figure, a counter a healthy part holds at zero, or a
+# coverage floor no vendor publishes, marked "unpublished — calibrate": replace
+# those from measured runs and drop the provenance annotation when you do.
+#
+# Sources (checked 2026-12-16; the same values as pkg/hwcatalog and
+# predicted-gb300-nvl72-tray.yaml):
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays, each
+#     with 2 Grace CPUs and 4 GPUs.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 5 at 1.8 TB/s
+#     bidirectional per GPU over 18 links; NVLink-C2C to Grace.
+#
+# Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
+# into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
+#
+# IMAGES. Every image named here has a linux/arm64 manifest (checked with
+# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
+# build predates the 2026-12-14 changes the GB300 issues test; replace it with
+# a build from main before a window that counts.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-vram-pattern
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "miscompare, ECC, remap and Xid counters are zero on any healthy part; the 80% coverage floor is unpublished — calibrate"
+spec:
+  kind: vram-pattern
+  scope: Node
+  durationSeconds: 300
+  runner:
+    # v0.11.1-unverified: predates the runners/common header changes.
+    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:v0.11.1-unverified@sha256:371a31991f64dea1f94cd9926bda537db5e74672c026a8fe3614b97fdba65619
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: vramMiscompares, comparison: Equal, value: "0"}
+    # Unpublished — calibrate.
+    - {metric: vramCoveragePct, comparison: GreaterThanOrEqual, value: "80"}
+    - {metric: eccUncorrected, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsPending, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsFailure, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: xidFatalEvents, comparison: Equal, value: "0"}
+    - {metric: xidWindowsWatched, comparison: GreaterThanOrEqual, value: "1"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-memory-bw
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "ECC, remap and Xid counters are zero on any healthy part; no bandwidth floor (see predicted-gb300-nvl72-tray.yaml)"
+spec:
+  kind: memory-bw
+  scope: Node
+  durationSeconds: 180
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.11.2-unverified@sha256:98a8ddb99be4c81f78bfbf4cb3631b883c6eefecce9a00e3277cc371920bb307
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: pcieLinkWidthDeficit, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: eccUncorrected, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsPending, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsFailure, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: xidFatalEvents, comparison: Equal, value: "0"}
+    - {metric: xidWindowsWatched, comparison: GreaterThanOrEqual, value: "1"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-compute-smoke-memory-health
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "DGX GB user guide: 4 GPUs per compute tray; non-finite, ECC, remap and Xid counters are zero on any healthy part"
+spec:
+  kind: compute-smoke
+  scope: Node
+  runner:
+    # The sm10x build: the default compute-smoke image has no CC 10.x code.
+    # v0.11.1-unverified: predates the runners/common header changes.
+    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.1-unverified@sha256:46b7e4a8e14a76b7905c43242b721538a9d8845f3a67314846a29bbbf34c3fe8
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: nonfiniteCount, comparison: Equal, value: "0"}
+    - {metric: deviceCount, comparison: Equal, value: "4"}
+    - {metric: eccUncorrected, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsPending, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsFailure, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: xidFatalEvents, comparison: Equal, value: "0"}
+    - {metric: xidWindowsWatched, comparison: GreaterThanOrEqual, value: "1"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-thermal-soak-full-hbm
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "miscompare, ECC and Xid counters are zero on any healthy part; the 80% coverage floor is unpublished — calibrate"
+spec:
+  kind: thermal-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.11.2-unverified@sha256:0341994adae7556ada5a30fc2bc3ed7e81588a06c898d559c20973183c26b3f8
+    env:
+      - name: BURNIN_SOAK_MEMORY_FRACTION
+        value: "0.9"
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # Unpublished — calibrate.
+    - {metric: soakMemoryCoveragePct, comparison: GreaterThanOrEqual, value: "80"}
+    - {metric: miscompares, comparison: Equal, value: "0"}
+    - {metric: eccUncorrected, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: xidFatalEvents, comparison: Equal, value: "0"}
+    - {metric: xidWindowsWatched, comparison: GreaterThanOrEqual, value: "1"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-tray-hbm
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "see each test"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-tray-vram-pattern
+    - testRef: gb300-tray-memory-bw
+    - testRef: gb300-tray-compute-smoke-memory-health
+    - testRef: gb300-tray-thermal-soak-full-hbm
+  sinks: []

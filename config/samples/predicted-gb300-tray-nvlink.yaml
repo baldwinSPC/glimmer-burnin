@@ -1,0 +1,78 @@
+# GB300 tray, intra-tray NVLink 5 under load (#941 step 2, #679 G3.5a).
+#
+#   burnin run -f predicted-gb300-tray-nvlink.yaml --node tray-NN --results-dir "$SCRATCH/r/nvlink/tray-NN"
+#
+# 30 min. Capture `nvidia-smi nvlink -s` and `-e` before and after. Only the
+# 4 GPUs of this tray are exercised; links that carry only tray-to-tray
+# traffic are invisible here.
+#
+# PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
+# compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
+# (CC 10.3) per tray, 18 trays per rack. Nothing here has run on a GB300. Each
+# gate is either a vendor figure, a counter a healthy part holds at zero, or a
+# coverage floor no vendor publishes, marked "unpublished — calibrate": replace
+# those from measured runs and drop the provenance annotation when you do.
+#
+# Sources (checked 2026-12-16; the same values as pkg/hwcatalog and
+# predicted-gb300-nvl72-tray.yaml):
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays, each
+#     with 2 Grace CPUs and 4 GPUs.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 5 at 1.8 TB/s
+#     bidirectional per GPU over 18 links; NVLink-C2C to Grace.
+#
+# Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
+# into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
+#
+# IMAGES. Every image named here has a linux/arm64 manifest (checked with
+# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
+# build predates the 2026-12-14 changes the GB300 issues test; replace it with
+# a build from main before a window that counts.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-nvlink-soak
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "Inside NVIDIA Blackwell Ultra: 18 NVLink 5 links per GPU; link and miscompare counters are zero on any healthy part"
+spec:
+  kind: p2p-link-soak
+  scope: Node
+  durationSeconds: 1800
+  runner:
+    # v0.11.1-unverified: predates the NVLink 5 fields (#1189, #1194).
+    image: ghcr.io/baldwinspc/glimmer-burnin-p2p-link-soak:v0.11.1-unverified@sha256:cb8005fbdf19fbbe54b1f49395c007be0449bb5a8c42672ecec6479da41b221f
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: p2pMiscompares, comparison: Equal, value: "0"}
+    - {metric: xidFatalEvents, comparison: Equal, value: "0"}
+    - {metric: xidWindowsWatched, comparison: GreaterThanOrEqual, value: "1"}
+    # #941: 18 NVLink 5 links per GPU, the vendor's count.
+    - {metric: p2pActiveLinksMin, comparison: Equal, value: "18"}
+    # #679 link health, read at both ends of the window.
+    - {metric: nvlinkLinksDown, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: nvlinkLinksSlowed, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: p2pLinkUncorrectedErrors, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    # NOT gated, recorded: p2pLinkErrors (#941 needs a number, not n/a),
+    # p2pLinkMinBandwidthGBs, p2pLinkBandwidthSpreadPct, nvlinkLinkSpeedMinMBs
+    # and nvlinkSymbolErrors. Per-link bandwidth floors are unpublished — calibrate.
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-tray-nvlink
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "see the test"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-tray-nvlink-soak
+  sinks: []

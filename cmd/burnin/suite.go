@@ -11,6 +11,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
+	kjson "sigs.k8s.io/json"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
@@ -100,8 +102,8 @@ func (s *suite) readAll(r io.Reader, name string) error {
 		switch tm.Kind {
 		case "BurnInProfile":
 			var p api.BurnInProfile
-			if err := yaml.Unmarshal(raw, &p); err != nil {
-				return fmt.Errorf("%s: BurnInProfile: %w", name, err)
+			if err := decodeStrict(raw, &p); err != nil {
+				return fmt.Errorf("%s: document %d (BurnInProfile): %w", name, i+1, err)
 			}
 			if _, dup := s.Profiles[p.Name]; dup {
 				return fmt.Errorf("%s: two profiles named %q", name, p.Name)
@@ -111,8 +113,8 @@ func (s *suite) readAll(r io.Reader, name string) error {
 
 		case "BurnInTest":
 			var t api.BurnInTest
-			if err := yaml.Unmarshal(raw, &t); err != nil {
-				return fmt.Errorf("%s: BurnInTest: %w", name, err)
+			if err := decodeStrict(raw, &t); err != nil {
+				return fmt.Errorf("%s: document %d (BurnInTest): %w", name, i+1, err)
 			}
 			if _, dup := s.Tests[t.Name]; dup {
 				return fmt.Errorf("%s: two tests named %q", name, t.Name)
@@ -121,12 +123,19 @@ func (s *suite) readAll(r io.Reader, name string) error {
 
 		case "ConfigMap":
 			var cm corev1.ConfigMap
-			if err := yaml.Unmarshal(raw, &cm); err != nil {
-				return fmt.Errorf("%s: ConfigMap: %w", name, err)
+			if err := decodeStrict(raw, &cm); err != nil {
+				return fmt.Errorf("%s: document %d (ConfigMap): %w", name, i+1, err)
 			}
 			s.ConfigMaps[cm.Name] = &cm
 
 		case "":
+			// A document of comments alone (a file's header above its first
+			// `---`) holds nothing to route. kubectl skips it, and so does this:
+			// config/samples has two files shaped so.
+			var anything map[string]any
+			if err := yaml.Unmarshal(raw, &anything); err == nil && len(anything) == 0 {
+				continue
+			}
 			return fmt.Errorf("%s: document %d has no kind — is it a Kubernetes object?", name, i+1)
 
 		default:
@@ -136,6 +145,34 @@ func (s *suite) readAll(r io.Reader, name string) error {
 			continue
 		}
 	}
+}
+
+// decodeStrict decodes one suite document and refuses a field the type does
+// not declare, and a field given twice.
+//
+// A plain decode drops an unknown field without a word, so `durationSecnds: 1800`
+// passed --dry-run and the test then ran its default duration: a misspelling
+// changed what was measured and nothing said so. The apiserver refuses the same
+// document (strict field validation), and config/samples is held to the same bar
+// by api/v1alpha1/samples_test.go, so this makes the bare-metal path agree with
+// both rather than adding a rule of its own.
+func decodeStrict(raw []byte, into any) error {
+	js, err := sigsyaml.YAMLToJSONStrict(raw) // refuses a key given twice
+	if err != nil {
+		return err
+	}
+	strictErrs, err := kjson.UnmarshalStrict(js, into)
+	if err != nil {
+		return err
+	}
+	if len(strictErrs) == 0 {
+		return nil
+	}
+	msgs := make([]string, 0, len(strictErrs))
+	for _, e := range strictErrs {
+		msgs = append(msgs, e.Error())
+	}
+	return fmt.Errorf("%s (a misspelled or misplaced field is refused, not ignored)", strings.Join(msgs, "; "))
 }
 
 // probeHost reads the machine the CLI is running on. A variable so a test can
