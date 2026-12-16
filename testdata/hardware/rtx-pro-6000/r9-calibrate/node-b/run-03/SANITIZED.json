@@ -1,0 +1,905 @@
+{
+  "producer": {
+    "name": "burnin",
+    "version": "main-49c06da2"
+  },
+  "redactions": [
+    {
+      "file": "artifacts/clockprobe-2/attempt-1/index.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/clockprobe-2/attempt-1/index.json",
+      "field": "file",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/clockprobe-2/attempt-1/index.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/clockprobe-2/attempt-1/index.json",
+      "field": "file",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "file",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "file",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 13
+    },
+    {
+      "file": "artifacts/gpu-burn-3/attempt-1/index.json",
+      "field": "file",
+      "line": 1,
+      "category": "hostname",
+      "length": 13
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "deliveryId",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "name",
+      "line": 1,
+      "category": "secret",
+      "length": 29
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "uid",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "(key)",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "node",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "(key)",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "secret",
+      "length": 32
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "planDigest",
+      "line": 1,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "journal.json",
+      "field": "bootID",
+      "line": 1,
+      "category": "uuid",
+      "length": 36
+    },
+    {
+      "file": "journal.json",
+      "field": "runUID",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "journal.json",
+      "field": "Name",
+      "line": 1,
+      "category": "secret",
+      "length": 29
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "raw/clockprobe-2/attempt-1.stdout",
+      "line": 70,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "raw/clockprobe-2/attempt-1.stdout",
+      "line": 78,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "raw/clockprobe-2/attempt-1.stdout",
+      "line": 78,
+      "category": "secret",
+      "length": 25
+    },
+    {
+      "file": "raw/clockprobe-2/attempt-1.stdout",
+      "line": 1386,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/clockprobe-2/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 36,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 90,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 145,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 200,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 255,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 310,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 365,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 420,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 475,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 530,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 585,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 640,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 695,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 750,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 805,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 860,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 915,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 970,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1025,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1080,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1135,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1190,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1245,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1300,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1355,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1410,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1465,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1520,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1575,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1630,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1685,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1740,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1795,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1850,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1905,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 1960,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2015,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2070,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2125,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2180,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2217,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2250,
+      "category": "hostname",
+      "length": 15
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 2250,
+      "category": "secret",
+      "length": 25
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 3849,
+      "category": "hostname",
+      "length": 13
+    },
+    {
+      "file": "raw/gpu-burn-3/attempt-1.stdout",
+      "line": 3849,
+      "category": "secret",
+      "length": 25
+    },
+    {
+      "file": "raw/gpu-burn-3/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "raw/host-health-1/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/attempt-1.stdout",
+      "line": 8,
+      "category": "secret",
+      "length": 30
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/attempt-1.stdout",
+      "line": 10,
+      "category": "secret",
+      "length": 30
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/attempt-1.stdout",
+      "line": 12,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/attempt-1.stdout",
+      "line": 34,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "raw/predicted-10de-2bb5-memory-bw/node-telemetry.jsonl",
+      "line": 1,
+      "category": "secret",
+      "length": 29
+    },
+    {
+      "file": "run.json",
+      "field": "node",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 1,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 1,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 2,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 2,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 3,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 3,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 4,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 4,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 5,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 5,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 6,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 6,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 7,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 7,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 8,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 8,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 9,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 9,
+      "category": "hostname",
+      "length": 14
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 10,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 10,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "sessions/01/records/00001-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00002-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/records/00003-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00004-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/records/00004-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00004-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00005-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00006-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00006-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00006-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/records/00007-started.json",
+      "field": "test",
+      "line": 1,
+      "category": "secret",
+      "length": 29
+    },
+    {
+      "file": "sessions/01/records/00007-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00008-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00008-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/records/00008-settled.json",
+      "field": "xidSourceDetail",
+      "line": 1,
+      "category": "hostname",
+      "length": 21
+    },
+    {
+      "file": "sessions/01/records/00008-settled.json",
+      "field": "Name",
+      "line": 1,
+      "category": "secret",
+      "length": 29
+    },
+    {
+      "file": "sessions/01/session.json",
+      "field": "bootID",
+      "line": 1,
+      "category": "uuid",
+      "length": 36
+    }
+  ],
+  "replaced": {
+    "hostname": 105,
+    "machine_id": 3,
+    "secret": 28,
+    "uuid": 2
+  },
+  "sanitized": true,
+  "terminal": "machine identity in this directory is pseudonymous; it cannot be compared against another result",
+  "unlinkable": "pseudonyms were made under a salt that was never written down, so no other output shares them"
+}

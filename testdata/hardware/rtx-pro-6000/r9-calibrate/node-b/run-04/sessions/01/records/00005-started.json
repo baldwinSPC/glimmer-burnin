@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-13T11:50:17.34441242Z",
+  "kind": "started",
+  "record": {
+    "attempt": 1,
+    "container": "<REDACTED-SECRET>",
+    "startedAt": "2026-12-13T11:50:17.34440717Z",
+    "test": "gpu-burn-3"
+  }
+}

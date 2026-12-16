@@ -158,6 +158,15 @@ const (
 // the release notes first: two of those fixes are false negatives that were
 // certifying hardware nobody measured.
 //
+// RTX PRO 6000 Blackwell Server Edition (10de:2bb5, CC 12.0, amd64): one
+// 4-GPU node ran every published CUDA runner at v0.11.1-unverified, NOT the
+// pins below, on driver 595.112.07 (CUDA 13.2), kernel 6.8.0-151-generic,
+// Ubuntu 24.04.5, NVIDIA Container Toolkit 1.20.2 and no DCGM (dcgm-diag did
+// not run). Digests: testdata/hardware/rtx-pro-6000/images.lock; host
+// versions: host-versions.txt beside it; measured profile:
+// config/samples/measured-rtx-pro-6000.yaml. A pin moves only after a
+// verified publish is re-run there, since a verified publish rebuilds.
+//
 // ARCHITECTURE: linux/amd64 AND linux/arm64. A node pulls only its own
 // platform's layers, so one tag serves an x86 rack and a Grace rack alike, and
 // x86 users no longer need to set spec.runner.image to run at all.

@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-13T11:12:57.66489108Z",
+  "kind": "started",
+  "record": {
+    "attempt": 1,
+    "container": "<REDACTED-SECRET>",
+    "startedAt": "2026-12-13T11:12:57.66488631Z",
+    "test": "clockprobe-2"
+  }
+}
