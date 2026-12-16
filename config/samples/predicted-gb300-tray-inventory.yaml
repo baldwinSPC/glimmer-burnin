@@ -1,0 +1,92 @@
+# GB300 tray, read-only inventory and fault counters, no GPU load. The bare-
+# metal half of #955's fingerprint keys on a Grace tray, and the tray's
+# fault counters before any load. Run on every tray; trays may run in
+# parallel.
+#
+#   burnin run -f predicted-gb300-tray-inventory.yaml --node tray-NN --results-dir "$SCRATCH/r/t0/tray-NN"
+#
+# About 2 min. fingerprint-probe mounts /sys read-only.
+#
+# PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
+# compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
+# (CC 10.3) per tray, 18 trays per rack. Nothing here has run on a GB300. Each
+# gate is either a vendor figure, a counter a healthy part holds at zero, or a
+# coverage floor no vendor publishes, marked "unpublished — calibrate": replace
+# those from measured runs and drop the provenance annotation when you do.
+#
+# Sources (checked 2026-12-16; the same values as pkg/hwcatalog and
+# predicted-gb300-nvl72-tray.yaml):
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays, each
+#     with 2 Grace CPUs and 4 GPUs.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 5 at 1.8 TB/s
+#     bidirectional per GPU over 18 links; NVLink-C2C to Grace.
+#
+# Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
+# into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
+#
+# IMAGES. Every image named here has a linux/arm64 manifest (checked with
+# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
+# build predates the 2026-12-14 changes the GB300 issues test; replace it with
+# a build from main before a window that counts.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-fault-counters
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "Xid, kernel-fatal, ECC and remap counters are zero on any healthy part"
+spec:
+  kind: host-health
+  scope: Node
+  durationSeconds: 30
+  hostNetwork: true # NIC link state is read from the host's sysfs
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: xidEvents, comparison: Equal, value: "0"}
+    - {metric: kernelFatalErrors, comparison: Equal, value: "0"}
+    - {metric: eccUncorrectedLifetime, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsFailure, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: remappedRowsPending, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-fingerprint
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "DGX GB user guide: 4 GPUs per compute tray"
+spec:
+  kind: fingerprint-probe
+  scope: Node
+  runner:
+    # v0.11.1-unverified: predates the #955 / #1209 keys (kernelRelease,
+    # amdgpuDriverVersion, rocmVersion).
+    image: ghcr.io/baldwinspc/glimmer-burnin-fingerprint-probe:v0.11.1-unverified@sha256:8d27679defeec97e5a03838751fa82e39f4d3fe29574e5fe8aef36353b4deb94
+    hostPaths:
+      - path: /sys
+        mountPath: /host/sys
+        readOnly: true
+        type: Directory
+  thresholds:
+    - {metric: acceleratorCount, comparison: Equal, value: "4"}
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-tray-inventory
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "see each test"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-tray-fault-counters
+    - testRef: gb300-tray-fingerprint
+  sinks: []

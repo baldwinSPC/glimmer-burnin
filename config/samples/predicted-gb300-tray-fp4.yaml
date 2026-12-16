@@ -1,0 +1,66 @@
+# GB300 tray, FP4 on CC 10.3 (#651, G3.5): the sm10x compute-smoke burst.
+#
+#   burnin run -f predicted-gb300-tray-fp4.yaml --node tray-NN --results-dir "$SCRATCH/r/fp4/tray-NN"
+#
+# NOT HERE YET: #651's per-precision gemm-sweep cells. gemm-sweep-sm10x has
+# never been published, so no digest exists to pin and `burnin run` would
+# refuse the test. Once it is, add a gemm-sweep test on that image with
+# durationSeconds 60 and variants fp4, fp8, bf16, tf32 and fp64 on the
+# precision axis (variant-sweep.yaml shows the shape). #651 passes each cell
+# on GEMM_SWEEP_PASS and max_relative_error (fp4 <= 0.01, others <= 1e-6), and
+# the `cuobjdump -sass` check for tcgen05 is made on the image off-rack.
+#
+# PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
+# compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
+# (CC 10.3) per tray, 18 trays per rack. Nothing here has run on a GB300. Each
+# gate is either a vendor figure, a counter a healthy part holds at zero, or a
+# coverage floor no vendor publishes, marked "unpublished — calibrate": replace
+# those from measured runs and drop the provenance annotation when you do.
+#
+# Sources (checked 2026-12-16; the same values as pkg/hwcatalog and
+# predicted-gb300-nvl72-tray.yaml):
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays, each
+#     with 2 Grace CPUs and 4 GPUs.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 5 at 1.8 TB/s
+#     bidirectional per GPU over 18 links; NVLink-C2C to Grace.
+#
+# Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
+# into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
+#
+# IMAGES. Every image named here has a linux/arm64 manifest (checked with
+# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
+# build predates the 2026-12-14 changes the GB300 issues test; replace it with
+# a build from main before a window that counts.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-fp4-compute-smoke
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "DGX GB user guide: 4 GPUs per compute tray; non-finite results are zero on any healthy part"
+spec:
+  kind: compute-smoke
+  scope: Node
+  runner:
+    # The sm10x build: the default compute-smoke image has no CC 10.x code.
+    # v0.11.1-unverified: predates the runners/common header changes.
+    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.1-unverified@sha256:46b7e4a8e14a76b7905c43242b721538a9d8845f3a67314846a29bbbf34c3fe8
+  thresholds:
+    - {metric: nonfiniteCount, comparison: Equal, value: "0"}
+    - {metric: deviceCount, comparison: Equal, value: "4"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-tray-fp4
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "see the test"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-tray-fp4-compute-smoke
+  sinks: []

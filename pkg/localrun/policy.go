@@ -10,10 +10,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
@@ -93,9 +95,15 @@ func (p *Policy) Check(spec RunSpec) error {
 		if err := checkMount(m, roots); err != nil {
 			return err
 		}
+		if err := checkIMEX("mount source", m.Source, spec.Kind); err != nil {
+			return err
+		}
 	}
 	for _, d := range spec.Devices {
 		if err := checkDevice(d); err != nil {
+			return err
+		}
+		if err := checkIMEX("device", d, spec.Kind); err != nil {
 			return err
 		}
 	}
@@ -178,8 +186,9 @@ func (p *Policy) checkImage(ref string) error {
 // allowedDevices are the device nodes a runner is ever granted, as
 // path.Match patterns ('*' never crosses a '/'). Each is passed today: kmsg by
 // the shipped samples that read the kernel log, infiniband and nvidia nodes by
-// the fabric and NVIDIA runners, kfd and the DRM nodes for AMD. Everything else
-// under /dev (mem, sda, tty, ...) is refused.
+// the fabric and NVIDIA runners, kfd and the DRM nodes for AMD, and the IMEX
+// channels for a cross-tray NCCL collective (see imexChannelKinds). Everything
+// else under /dev (mem, sda, tty, ...) is refused.
 var allowedDevices = []string{
 	"/dev/kmsg",
 	"/dev/kfd",
@@ -188,6 +197,48 @@ var allowedDevices = []string{
 	"/dev/infiniband/*",
 	"/dev/nvidia*",
 	"/dev/nvidia-caps/*",
+	imexChannelDir + "/*",
+}
+
+// imexChannelDir holds the IMEX channel nodes (channel0, ...) the NVIDIA
+// driver creates for Multi-Node NVLink. "/dev/nvidia*" stops at the '/', so
+// before this entry a channel was refused and a cross-tray NVLink collective
+// (MNNVL) had no bare-metal path even on hosts running IMEX.
+//
+// A channel is what lets a process import memory exported by another node in
+// the IMEX domain, so it is granted only to the kinds that use one, never to
+// every test that happens to mount /dev. In a cluster the same channel arrives
+// only through a ComputeDomain claim the test names (config/samples/
+// dra-imex-group.yaml), which is the same "only the test that asks" rule.
+const imexChannelDir = "/dev/nvidia-caps-imex-channels"
+
+// imexChannelKinds are the kinds whose runner can use an IMEX channel: NCCL
+// with NCCL_MNNVL_ENABLE. Add a kind here only with the runner that opens one.
+var imexChannelKinds = map[string]bool{
+	string(contract.KindNCCL): true,
+}
+
+// checkIMEX refuses an IMEX channel, or the channel directory, for a kind not
+// in imexChannelKinds.
+func checkIMEX(what, p, kind string) error {
+	if p != imexChannelDir && !within(p, imexChannelDir) {
+		return nil
+	}
+	// "/dev/nvidia*" matches the directory's own name. As --device a directory
+	// grants every node beneath it, so a device must name one channel.
+	if what == "device" && p == imexChannelDir {
+		return fmt.Errorf("device %q is the IMEX channel directory; grant a channel in it, not the directory", p)
+	}
+	if imexChannelKinds[kind] {
+		return nil
+	}
+	kinds := make([]string, 0, len(imexChannelKinds))
+	for k := range imexChannelKinds {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	return fmt.Errorf("%s %q is an IMEX channel, granted only to kind %s; this test's kind is %q",
+		what, p, strings.Join(kinds, ", "), kind)
 }
 
 // checkDevice refuses any device not in allowedDevices.

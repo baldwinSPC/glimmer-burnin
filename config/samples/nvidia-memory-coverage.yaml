@@ -24,6 +24,13 @@
 # compute-smoke wraps its burst in the same reads. The burst is milliseconds,
 # so its window says little about wear; the gates there are the part's state
 # at certification (remapper) and anything fatal during the run.
+#
+# CC 10.x (B200, B300, GB200, GB300): the default compute-smoke image is SM12x
+# only and is an Error (exit 3) there. Name the sm10x build,
+# ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x, on the compute-smoke
+# test below. Every gpu count here is 8; a GB300 compute tray has 4, and
+# predicted-gb300-tray-hbm.yaml is this file fitted to one tray for
+# `burnin run`.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

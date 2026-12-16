@@ -264,8 +264,15 @@ before any container starts:
   symlink.
 
 - **Devices.** Only `/dev/kmsg`, `/dev/kfd`, `/dev/dri/renderD*` and `card*`,
-  `/dev/infiniband/*`, `/dev/nvidia*` and `/dev/nvidia-caps/*` may be passed to
-  the runtime; any other device node is refused.
+  `/dev/infiniband/*`, `/dev/nvidia*`, `/dev/nvidia-caps/*` and
+  `/dev/nvidia-caps-imex-channels/*` may be passed to the runtime; any other
+  device node is refused. An IMEX channel, or a mount of its directory, is
+  granted only to kind `nccl` (see "Cross-tray NVLink" below).
+- **Suite fields.** Each `BurnInTest`, `BurnInProfile` and `ConfigMap` is
+  decoded strictly: a field the type does not declare, or one given twice, is
+  refused with the file, the document and the field path, before anything is
+  planned. A misspelled `durationSecnds` used to be dropped silently and the
+  test ran its default duration.
 - **Pulls.** `--pull always|missing|never` (default `missing`) is passed to the
   runtime. `never` is refused for an image not pinned by digest.
 - **Scratch directories.** A writable host mount that a `*_PATH` variable names
@@ -581,6 +588,32 @@ watching pods, so you are the operator: start rank 0, wait for its listener,
 then start the rest. That is documented rather than faked — a gate this command
 pretended to enforce would be worse than one it plainly does not have. The
 runners' connect-with-retry is the real gate, exactly as in a cluster.
+
+### Cross-tray NVLink (MNNVL)
+
+On a GB200/GB300 NVL72 rack, a Group of `nccl` ranks goes over the NICs unless
+every rank's container has an IMEX channel. On hosts whose IMEX daemon has
+created channels (`ls /dev/nvidia-caps-imex-channels/`), declare the directory
+on the `nccl` test and set the variables MNNVL needs
+([NCCL environment variables](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/env.html)):
+
+```yaml
+  runner:
+    hostPaths:
+      - {path: /dev/nvidia-caps-imex-channels, mountPath: /dev/nvidia-caps-imex-channels, type: Directory}
+    env:
+      - {name: NCCL_MNNVL_ENABLE, value: "1"}   # fail, rather than fall back to the network
+      - {name: NCCL_CUMEM_ENABLE, value: "1"}   # MNNVL needs cuMem
+      - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: nvlink}
+```
+
+The directory follows the per-entry device rules (#989): each channel node is
+granted with `--device` and created by the runtime, the directory is not
+bind-mounted over those nodes, and a symlink in it is never granted or mounted.
+Any other kind that names a channel is refused before a container starts. In a
+cluster the channel comes from a ComputeDomain claim instead
+(`config/samples/dra-imex-group.yaml`). This path has not been run on
+hardware.
 
 ### No rank writes the verdict
 
