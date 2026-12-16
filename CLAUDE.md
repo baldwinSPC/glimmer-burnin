@@ -1247,8 +1247,13 @@ the invariants; the playbook is the procedure, and it does not restate them.
   grants exactly the union of the callee's job permissions. **A tag never
   publishes a runner image**: `release.yml` neither calls nor dispatches
   `publish-runner.yml`, and `hack/releaseworkflow` fails if it does. The
-  operator's stale-pin affirmation is always `false` on a tag run, so republish
-  stale runners by hand and merge their pins before tagging.
+  operator's stale-pin affirmation is `false` on a tag run unless the tag's
+  `CHANGELOG.md` section has a "Known issues" bullet starting "Published with
+  `acknowledge_stale_pins`" whose nested bullets name, in backticks, exactly the
+  runners `hack/checkpins` finds stale (`hack/releasenotes
+  -acknowledged-stale-pins`; any mismatch stops the release before anything is
+  published). Prefer republishing stale runners by hand and merging their pins
+  before tagging; the acknowledgement is for shipping the drift on purpose.
 - Published tags are **immutable**. Never republish a tag a gate pins; cut a new
   version. Silently changing a tag changes every node's verdict with no audit
   trail.
