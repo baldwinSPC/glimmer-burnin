@@ -67,10 +67,14 @@ CLI-only patch releases cut on `release/v0.10`.
   read only, and sources absent by design go in a new `absent` map and the
   evidence-only `nodeTelemetryAbsent` metric (#1133).
 
-Runner images: this release changes no default runner pin. Runner source that
-changed in this release reaches a default image only after that runner is
-republished and verified on hardware; until then the published `-unverified`
-tags stay unverified and no default points at one.
+Runner images: this release changes no default runner pin, and 19 of the
+default pins are older than their runner's source. v0.11.0 is published with
+`acknowledge_stale_pins`; the 19 are listed under Known issues below. Runner
+source that changed in this release reaches a default image only after that
+runner is republished and verified on hardware. **Hardware verification of the
+current runner source is pending.** Until it is done, that source ships only
+as the `v0.11.2-unverified` images listed under Known issues, which a site can
+opt into with `spec.runner.image`; no default points at one.
 
 **If this is your first look at the project, start here.** This repository has
 been public since around v0.3.0, and earlier notes were written for people who
@@ -303,6 +307,59 @@ What is verified and what is not:
 - Test-only deflakes: disk-soak deadline counts, host-harness O_DIRECT and AER
   fault-window rows, the slow-sink outbox test and the delivery-sequence test
   (#1085, #1141, #1143, #1159, #1171).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+- Hardware verification pending: the current source of these runners, built
+  from `49c06da2`, is published as `v0.11.2-unverified` images. Nobody has run
+  these on hardware yet, and no default points at one. A site that wants a
+  runner's current source before it is verified can name one in
+  `spec.runner.image`, by digest:
+  - `ghcr.io/baldwinspc/glimmer-burnin-clockprobe:v0.11.2-unverified@sha256:041624f9b4a36707d062a6c35f3b8dcad977f21af9a0d4fcab82eefe0515d86a`
+  - `ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.11.2-unverified@sha256:0318c1f906c94d083fa0c10dcc53e1fb11880301b870ad249e15fdef0e28ea21`
+  - `ghcr.io/baldwinspc/glimmer-burnin-dcgm-diag:v0.11.2-unverified@sha256:6de958d39f6fea0554816169c141888163b1323b08a6c0dfb3d823bcfe02c1a2`
+  - `ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep:v0.11.2-unverified@sha256:023a0955835cff7e178960dd1e4341c0f94e0bb4fe306bc254ae818d030689cb`
+  - `ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:v0.11.2-unverified@sha256:f93383bebcd3ddea9cb48fb0eb263b53c52dc7c7bd213b30d204aa531f5c984f`
+  - `ghcr.io/baldwinspc/glimmer-burnin-gpudirect-rdma:v0.11.2-unverified@sha256:db9cac11ea43525d84421d4a20fa6b5a7cf3d878c3932071459289ab57de8e2b`
+  - `ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27`
+  - `ghcr.io/baldwinspc/glimmer-burnin-ib-write-bw:v0.11.2-unverified@sha256:98d829e5e32a8b5740d751c163daa11eb8d79bc9a677b1b3b64e14f302ae6050`
+  - `ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.11.2-unverified@sha256:98a8ddb99be4c81f78bfbf4cb3631b883c6eefecce9a00e3277cc371920bb307`
+  - `ghcr.io/baldwinspc/glimmer-burnin-memory-stress:v0.11.2-unverified@sha256:ba29ef7a22032d11f8fe8f369762b4dc2e91fd3e7994eb421a9665c3bf2c34e7`
+  - `ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.11.2-unverified@sha256:27d00a68cedfedf96a570662a872600483cba956bacdc50df665c9cf765f8b92`
+  - `ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.11.2-unverified@sha256:0341994adae7556ada5a30fc2bc3ed7e81588a06c898d559c20973183c26b3f8`
+  - `ghcr.io/baldwinspc/glimmer-burnin-clockprobe-rocm:v0.11.2-unverified@sha256:8ab69d4cb6715605ff3126e61206dc9ba66a5db34d095c92e4729e2db886558b`
+  - `ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-rocm:v0.11.2-unverified@sha256:06222d6037550fbfacb7c96833f7fb08f90413a07ac0c0e6eb4db27f7a69b4a6`
+  - `ghcr.io/baldwinspc/glimmer-burnin-gpu-burn-rocm:v0.11.2-unverified@sha256:c45c8e96a4a18a8099e4fa2e3815aece870f5b13f50a420976ffafdb57ffe5e8`
+  - `ghcr.io/baldwinspc/glimmer-burnin-memory-bw-rocm:v0.11.2-unverified@sha256:aa9e984a2948be90caaf616ead8831e0280cced55bfe7fb5b44591284597dbc4`
+  - `ghcr.io/baldwinspc/glimmer-burnin-thermal-soak-rocm:v0.11.2-unverified@sha256:b8c7a9b908a0f9a4e77fc0d310ee684f7baa1193abc97d0d07015d68f5509bf4`
+  - `ghcr.io/baldwinspc/glimmer-burnin-disk-io:v0.11.2-unverified@sha256:19b8d621a1e040e83dde44d8084f91418d4a8e912e8a98d56ddba56ca1f82c24`
+  - `ghcr.io/baldwinspc/glimmer-burnin-tcp-baseline:v0.11.2-unverified@sha256:9ea650a22d787581cc3565804d09adc306cded7d9db5bf8c01bafbf9aaed7c71`
+  - `ghcr.io/baldwinspc/glimmer-burnin-power-swing:v0.11.2-unverified@sha256:41366637cf22a4d891b00e6ebdc4592a42e9dbbdc1d619699b59f0345af41ffd`
 
 ## [0.10.6] - 2026-12-12
 

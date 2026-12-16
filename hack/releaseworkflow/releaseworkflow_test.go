@@ -34,6 +34,7 @@ type job struct {
 	With        map[string]any    `yaml:"with"`
 	Permissions map[string]string `yaml:"permissions"`
 	Environment string            `yaml:"environment"`
+	Outputs     map[string]string `yaml:"outputs"`
 	Steps       []step            `yaml:"steps"`
 }
 
@@ -955,12 +956,18 @@ func TestReleaseRunsTheStagesInOrder(t *testing.T) {
 	}
 }
 
-// Stale runner pins are never affirmed by a tag: nobody is there to read the
-// list, and the runner images that would resolve it are published by hand.
-func TestReleaseNeverAcknowledgesStalePins(t *testing.T) {
-	got, ok := loadFile(t, "release.yml").Jobs["operator"].With["acknowledge_stale_pins"]
-	if ok && got != false {
-		t.Errorf("acknowledge_stale_pins = %v; a tag run must leave the operator's stale-pin gate strict", got)
+// Stale runner pins are never affirmed by a default or by the tag alone: the
+// operator's acknowledgement is the notes job's verdict on the tag's own
+// changelog section, and nothing else (see TestTheReleaseNotesAcknowledgeStalePinsByName).
+func TestReleaseAcknowledgesStalePinsOnlyFromItsNotes(t *testing.T) {
+	w := loadFile(t, "release.yml")
+	const want = "${{ needs.notes.outputs.acknowledge_stale_pins == 'true' }}"
+	if got := w.Jobs["operator"].With["acknowledge_stale_pins"]; got != want {
+		t.Errorf("operator acknowledge_stale_pins = %v, want %s", got, want)
+	}
+	const out = "${{ steps.ack.outputs.acknowledge_stale_pins }}"
+	if got := w.Jobs["notes"].Outputs["acknowledge_stale_pins"]; got != out {
+		t.Errorf("notes output acknowledge_stale_pins = %q, want %s", got, out)
 	}
 }
 

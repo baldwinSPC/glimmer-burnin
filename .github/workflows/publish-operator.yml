@@ -153,8 +153,11 @@ jobs:
             echo "::error::could not build hack/checkpins, so no pin was checked"
             exit 1
           fi
-          "${RUNNER_TEMP}/checkpins"
-          rc=$?
+          # GitHub runs a step with no shell: as `bash -e`, so a bare call
+          # exiting 1 would end the script right here, before the
+          # acknowledgement below is ever read. Hence `|| rc=$?`.
+          rc=0
+          "${RUNNER_TEMP}/checkpins" || rc=$?
           if [ "${rc}" -eq 0 ]; then
             echo "Every pinned runner tag exists, names its pinned digest, and is built from the source in this tree." \
               >> "${GITHUB_STEP_SUMMARY}"
