@@ -1,0 +1,247 @@
+| nccl_pair: device 0 of 4: NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120)
+| nccl_pair: device 1 of 4: NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120)
+| nccl_pair: device 2 of 4: NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120)
+| nccl_pair: device 3 of 4: NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120)
+| nccl_pair: NCCL runtime version 2.27.7; collective=allreduce
+| ac1071c8d0a1:80:80 [0] NCCL INFO cudaDriverVersion 13020
+| ac1071c8d0a1:80:80 [0] NCCL INFO NCCL version 2.27.7+cuda12.9
+| ac1071c8d0a1:80:89 [0] NCCL INFO NET/Plugin: Could not find: host-f07ae3b3760b.
+| ac1071c8d0a1:80:89 [0] NCCL INFO NET/IB : No device found.
+| ac1071c8d0a1:80:89 [0] NCCL INFO NET/IB : Using [RO]; OOB eth0:192.0.2.1<0>
+| ac1071c8d0a1:80:89 [0] NCCL INFO NET/Socket : Using [0]eth0:192.0.2.1<0>
+| ac1071c8d0a1:80:89 [0] NCCL INFO Initialized NET plugin Socket
+| ac1071c8d0a1:80:89 [0] NCCL INFO Assigned NET plugin Socket to comm
+| ac1071c8d0a1:80:89 [0] NCCL INFO Using network Socket
+| ac1071c8d0a1:80:92 [3] NCCL INFO Assigned NET plugin Socket to comm
+| ac1071c8d0a1:80:92 [3] NCCL INFO Using network Socket
+| ac1071c8d0a1:80:90 [1] NCCL INFO Assigned NET plugin Socket to comm
+| ac1071c8d0a1:80:90 [1] NCCL INFO Using network Socket
+| ac1071c8d0a1:80:91 [2] NCCL INFO Assigned NET plugin Socket to comm
+| ac1071c8d0a1:80:91 [2] NCCL INFO Using network Socket
+| ac1071c8d0a1:80:89 [0] NCCL INFO ncclCommInitAll comm 0x5f469925a920 rank 0 nranks 4 cudaDev 0 nvmlDev 0 busId 3000 commId 0x8fe1f2d2b49ef34a - Init START
+| ac1071c8d0a1:80:92 [3] NCCL INFO ncclCommInitAll comm 0x5f469bc51670 rank 3 nranks 4 cudaDev 3 nvmlDev 3 busId 6000 commId 0x8fe1f2d2b49ef34a - Init START
+| ac1071c8d0a1:80:90 [1] NCCL INFO ncclCommInitAll comm 0x5f469a04ec60 rank 1 nranks 4 cudaDev 1 nvmlDev 1 busId 4000 commId 0x8fe1f2d2b49ef34a - Init START
+| ac1071c8d0a1:80:91 [2] NCCL INFO ncclCommInitAll comm 0x5f469ae4aa50 rank 2 nranks 4 cudaDev 2 nvmlDev 2 busId 5000 commId 0x8fe1f2d2b49ef34a - Init START
+| ac1071c8d0a1:80:89 [0] NCCL INFO RAS client listening socket at ::1<28028>
+| ac1071c8d0a1:80:89 [0] NCCL INFO NCCL_P2P_LEVEL set by environment to SYS
+| ac1071c8d0a1:80:92 [3] NCCL INFO NCCL_P2P_LEVEL set by environment to SYS
+| ac1071c8d0a1:80:91 [2] NCCL INFO NCCL_P2P_LEVEL set by environment to SYS
+| ac1071c8d0a1:80:90 [1] NCCL INFO NCCL_P2P_LEVEL set by environment to SYS
+| ac1071c8d0a1:80:90 [1] NCCL INFO Topology detection : could not read <REDACTED-SECRET>, ignoring
+| ac1071c8d0a1:80:92 [3] NCCL INFO Topology detection : could not read <REDACTED-SECRET>, ignoring
+| ac1071c8d0a1:80:91 [2] NCCL INFO Topology detection : could not read <REDACTED-SECRET>, ignoring
+| ac1071c8d0a1:80:89 [0] NCCL INFO Topology detection : could not read <REDACTED-SECRET>, ignoring
+| ac1071c8d0a1:80:92 [3] NCCL INFO TOPO/NET : Importing network plugins to topology
+| ac1071c8d0a1:80:92 [3] NCCL INFO Retrieving state for Socket
+| ac1071c8d0a1:80:92 [3] NCCL INFO Initialized state 0 for Socket
+| ac1071c8d0a1:80:92 [3] NCCL INFO ncclTopoPopulateNics : Filled eth0 in topo with pciPath=(null) keep=1 coll=(null)
+| ac1071c8d0a1:80:91 [2] NCCL INFO TOPO/NET : Importing network plugins to topology
+| ac1071c8d0a1:80:91 [2] NCCL INFO Retrieving state for Socket
+| ac1071c8d0a1:80:91 [2] NCCL INFO ncclTopoPopulateNics : Filled eth0 in topo with pciPath=(null) keep=1 coll=(null)
+| ac1071c8d0a1:80:90 [1] NCCL INFO TOPO/NET : Importing network plugins to topology
+| ac1071c8d0a1:80:90 [1] NCCL INFO Retrieving state for Socket
+| ac1071c8d0a1:80:90 [1] NCCL INFO ncclTopoPopulateNics : Filled eth0 in topo with pciPath=(null) keep=1 coll=(null)
+| ac1071c8d0a1:80:89 [0] NCCL INFO TOPO/NET : Importing network plugins to topology
+| ac1071c8d0a1:80:89 [0] NCCL INFO Retrieving state for Socket
+| ac1071c8d0a1:80:89 [0] NCCL INFO ncclTopoPopulateNics : Filled eth0 in topo with pciPath=(null) keep=1 coll=(null)
+| ac1071c8d0a1:80:89 [0] NCCL INFO === System : maxBw 48.0 totalBw 48.0 ===
+| ac1071c8d0a1:80:89 [0] NCCL INFO CPU/0-ffffffffffffff (1/2/-1)
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[5000.0] - NIC/0-0
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[48.0] - PCI/0-1000 (11f85000000011f8)
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[48.0] - GPU/0-3000 (0)
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[48.0] - GPU/0-4000 (1)
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[48.0] - GPU/0-5000 (2)
+| ac1071c8d0a1:80:89 [0] NCCL INFO + PCI[48.0] - GPU/0-6000 (3)
+| ac1071c8d0a1:80:89 [0] NCCL INFO ==========================================
+| ac1071c8d0a1:80:89 [0] NCCL INFO GPU/0-3000 :GPU/0-3000 (0/5000.0/LOC) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:89 [0] NCCL INFO GPU/0-4000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (0/5000.0/LOC) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:89 [0] NCCL INFO GPU/0-5000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (0/5000.0/LOC) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:89 [0] NCCL INFO GPU/0-6000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (0/5000.0/LOC) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:89 [0] NCCL INFO NVLS multicast support is not available on dev 0 (NVLS_NCHANNELS 0)
+| ac1071c8d0a1:80:89 [0] NCCL INFO Pattern 4, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:89 [0] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:89 [0] NCCL INFO Pattern 1, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:89 [0] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:91 [2] NCCL INFO === System : maxBw 48.0 totalBw 48.0 ===
+| ac1071c8d0a1:80:91 [2] NCCL INFO CPU/0-ffffffffffffff (1/2/-1)
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[5000.0] - NIC/0-0
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[48.0] - PCI/0-1000 (11f85000000011f8)
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[48.0] - GPU/0-3000 (0)
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[48.0] - GPU/0-4000 (1)
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[48.0] - GPU/0-5000 (2)
+| ac1071c8d0a1:80:91 [2] NCCL INFO + PCI[48.0] - GPU/0-6000 (3)
+| ac1071c8d0a1:80:91 [2] NCCL INFO ==========================================
+| ac1071c8d0a1:80:91 [2] NCCL INFO GPU/0-3000 :GPU/0-3000 (0/5000.0/LOC) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:91 [2] NCCL INFO GPU/0-4000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (0/5000.0/LOC) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:91 [2] NCCL INFO GPU/0-5000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (0/5000.0/LOC) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:91 [2] NCCL INFO GPU/0-6000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (0/5000.0/LOC) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:91 [2] NCCL INFO NVLS multicast support is not available on dev 2 (NVLS_NCHANNELS 0)
+| ac1071c8d0a1:80:91 [2] NCCL INFO Pattern 4, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:91 [2] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:91 [2] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:91 [2] NCCL INFO Pattern 1, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:91 [2] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:91 [2] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:90 [1] NCCL INFO === System : maxBw 48.0 totalBw 48.0 ===
+| ac1071c8d0a1:80:90 [1] NCCL INFO CPU/0-ffffffffffffff (1/2/-1)
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[5000.0] - NIC/0-0
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[48.0] - PCI/0-1000 (11f85000000011f8)
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[48.0] - GPU/0-3000 (0)
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[48.0] - GPU/0-4000 (1)
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[48.0] - GPU/0-5000 (2)
+| ac1071c8d0a1:80:90 [1] NCCL INFO + PCI[48.0] - GPU/0-6000 (3)
+| ac1071c8d0a1:80:90 [1] NCCL INFO ==========================================
+| ac1071c8d0a1:80:90 [1] NCCL INFO GPU/0-3000 :GPU/0-3000 (0/5000.0/LOC) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:90 [1] NCCL INFO GPU/0-4000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (0/5000.0/LOC) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:90 [1] NCCL INFO GPU/0-5000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (0/5000.0/LOC) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:90 [1] NCCL INFO GPU/0-6000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (0/5000.0/LOC) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:90 [1] NCCL INFO NVLS multicast support is not available on dev 1 (NVLS_NCHANNELS 0)
+| ac1071c8d0a1:80:90 [1] NCCL INFO Pattern 4, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:90 [1] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:90 [1] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:90 [1] NCCL INFO Pattern 1, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:90 [1] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:90 [1] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:92 [3] NCCL INFO === System : maxBw 48.0 totalBw 48.0 ===
+| ac1071c8d0a1:80:92 [3] NCCL INFO CPU/0-ffffffffffffff (1/2/-1)
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[5000.0] - NIC/0-0
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[48.0] - PCI/0-1000 (11f85000000011f8)
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[48.0] - GPU/0-3000 (0)
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[48.0] - GPU/0-4000 (1)
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[48.0] - GPU/0-5000 (2)
+| ac1071c8d0a1:80:92 [3] NCCL INFO + PCI[48.0] - GPU/0-6000 (3)
+| ac1071c8d0a1:80:92 [3] NCCL INFO ==========================================
+| ac1071c8d0a1:80:92 [3] NCCL INFO GPU/0-3000 :GPU/0-3000 (0/5000.0/LOC) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:92 [3] NCCL INFO GPU/0-4000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (0/5000.0/LOC) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:92 [3] NCCL INFO GPU/0-5000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (0/5000.0/LOC) GPU/0-6000 (2/48.0/PIX) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:92 [3] NCCL INFO GPU/0-6000 :GPU/0-3000 (2/48.0/PIX) GPU/0-4000 (2/48.0/PIX) GPU/0-5000 (2/48.0/PIX) GPU/0-6000 (0/5000.0/LOC) CPU/0-ffffffffffffff (2/48.0/PHB)
+| ac1071c8d0a1:80:92 [3] NCCL INFO NVLS multicast support is not available on dev 3 (NVLS_NCHANNELS 0)
+| ac1071c8d0a1:80:92 [3] NCCL INFO Pattern 4, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:92 [3] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:92 [3] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:92 [3] NCCL INFO Pattern 1, crossNic 0, nChannels 2, bw 24.000000/24.000000, type PIX/PIX, sameChannels 1
+| ac1071c8d0a1:80:92 [3] NCCL INFO 0 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:92 [3] NCCL INFO 1 : GPU/0-3000 GPU/0-4000 GPU/0-5000 GPU/0-6000
+| ac1071c8d0a1:80:92 [3] NCCL INFO comm 0x5f469bc51670 rank 3 nRanks 4 nNodes 1 localRanks 4 localRank 3 MNNVL 0
+| ac1071c8d0a1:80:91 [2] NCCL INFO comm 0x5f469ae4aa50 rank 2 nRanks 4 nNodes 1 localRanks 4 localRank 2 MNNVL 0
+| ac1071c8d0a1:80:89 [0] NCCL INFO comm 0x5f469925a920 rank 0 nRanks 4 nNodes 1 localRanks 4 localRank 0 MNNVL 0
+| ac1071c8d0a1:80:90 [1] NCCL INFO comm 0x5f469a04ec60 rank 1 nRanks 4 nNodes 1 localRanks 4 localRank 1 MNNVL 0
+| ac1071c8d0a1:80:90 [1] NCCL INFO Tree 0 : 0 -> 1 -> 2/-1/-1
+| ac1071c8d0a1:80:90 [1] NCCL INFO Tree 2 : 0 -> 1 -> 2/-1/-1
+| ac1071c8d0a1:80:90 [1] NCCL INFO Tree 1 : 0 -> 1 -> 2/-1/-1
+| ac1071c8d0a1:80:92 [3] NCCL INFO Ring 00 : 2 -> 3 -> 0
+| ac1071c8d0a1:80:92 [3] NCCL INFO Ring 01 : 2 -> 3 -> 0
+| ac1071c8d0a1:80:92 [3] NCCL INFO Ring 02 : 2 -> 3 -> 0
+| ac1071c8d0a1:80:92 [3] NCCL INFO Ring 03 : 2 -> 3 -> 0
+| ac1071c8d0a1:80:92 [3] NCCL INFO Trees [0] -1/-1/-1->3->2 [1] -1/-1/-1->3->2 [2] -1/-1/-1->3->2 [3] -1/-1/-1->3->2
+| ac1071c8d0a1:80:90 [1] NCCL INFO Tree 3 : 0 -> 1 -> 2/-1/-1
+| ac1071c8d0a1:80:92 [3] NCCL INFO P2P Chunksize set to 131072
+| ac1071c8d0a1:80:91 [2] NCCL INFO Ring 00 : 1 -> 2 -> 3
+| ac1071c8d0a1:80:90 [1] NCCL INFO Ring 00 : 0 -> 1 -> 2
+| ac1071c8d0a1:80:91 [2] NCCL INFO Ring 01 : 1 -> 2 -> 3
+| ac1071c8d0a1:80:91 [2] NCCL INFO Ring 02 : 1 -> 2 -> 3
+| ac1071c8d0a1:80:89 [0] NCCL INFO Tree 0 : -1 -> 0 -> 1/-1/-1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Tree 2 : -1 -> 0 -> 1/-1/-1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Tree 1 : -1 -> 0 -> 1/-1/-1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Tree 3 : -1 -> 0 -> 1/-1/-1
+| ac1071c8d0a1:80:91 [2] NCCL INFO Ring 03 : 1 -> 2 -> 3
+| ac1071c8d0a1:80:91 [2] NCCL INFO Trees [0] 3/-1/-1->2->1 [1] 3/-1/-1->2->1 [2] 3/-1/-1->2->1 [3] 3/-1/-1->2->1
+| ac1071c8d0a1:80:91 [2] NCCL INFO P2P Chunksize set to 131072
+| ac1071c8d0a1:80:90 [1] NCCL INFO Ring 01 : 0 -> 1 -> 2
+| ac1071c8d0a1:80:90 [1] NCCL INFO Ring 02 : 0 -> 1 -> 2
+| ac1071c8d0a1:80:90 [1] NCCL INFO Ring 03 : 0 -> 1 -> 2
+| ac1071c8d0a1:80:90 [1] NCCL INFO Trees [0] 2/-1/-1->1->0 [1] 2/-1/-1->1->0 [2] 2/-1/-1->1->0 [3] 2/-1/-1->1->0
+| ac1071c8d0a1:80:89 [0] NCCL INFO Channel 00/04 : 0 1 2 3
+| ac1071c8d0a1:80:90 [1] NCCL INFO P2P Chunksize set to 131072
+| ac1071c8d0a1:80:89 [0] NCCL INFO Channel 01/04 : 0 1 2 3
+| ac1071c8d0a1:80:89 [0] NCCL INFO Channel 02/04 : 0 1 2 3
+| ac1071c8d0a1:80:89 [0] NCCL INFO Channel 03/04 : 0 1 2 3
+| ac1071c8d0a1:80:89 [0] NCCL INFO Ring 00 : 3 -> 0 -> 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Ring 01 : 3 -> 0 -> 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Ring 02 : 3 -> 0 -> 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Ring 03 : 3 -> 0 -> 1
+| ac1071c8d0a1:80:89 [0] NCCL INFO Trees [0] 1/-1/-1->0->-1 [1] 1/-1/-1->0->-1 [2] 1/-1/-1->0->-1 [3] 1/-1/-1->0->-1
+| ac1071c8d0a1:80:89 [0] NCCL INFO P2P Chunksize set to 131072
+| ac1071c8d0a1:80:92 [3] NCCL INFO PROFILER/Plugin: Could not find: host-7a5d25a153b7.
+| ac1071c8d0a1:80:91 [2] NCCL INFO PROFILER/Plugin: Could not find: host-7a5d25a153b7.
+| ac1071c8d0a1:80:90 [1] NCCL INFO PROFILER/Plugin: Could not find: host-7a5d25a153b7.
+| ac1071c8d0a1:80:89 [0] NCCL INFO PROFILER/Plugin: Could not find: host-7a5d25a153b7.
+| ac1071c8d0a1:80:89 [0] NCCL INFO Check P2P Type isAllDirectP2p 1 directMode 1
+| ac1071c8d0a1:80:95 [2] NCCL INFO [Proxy Service] Device 2 CPU core 3
+| ac1071c8d0a1:80:94 [3] NCCL INFO [Proxy Service] Device 3 CPU core 1
+| ac1071c8d0a1:80:96 [1] NCCL INFO [Proxy Service] Device 1 CPU core 20
+| ac1071c8d0a1:80:99 [0] NCCL INFO [Proxy Service] Device 0 CPU core 22
+| ac1071c8d0a1:80:98 [2] NCCL INFO [Proxy Service UDS] Device 2 CPU core 31
+| ac1071c8d0a1:80:100 [1] NCCL INFO [Proxy Service UDS] Device 1 CPU core 8
+| ac1071c8d0a1:80:97 [3] NCCL INFO [Proxy Service UDS] Device 3 CPU core 21
+| ac1071c8d0a1:80:101 [0] NCCL INFO [Proxy Service UDS] Device 0 CPU core 1
+| ac1071c8d0a1:80:91 [2] NCCL INFO threadThresholds 8/8/64 | 32/8/64 | 512 | 512
+| ac1071c8d0a1:80:91 [2] NCCL INFO 4 coll channels, 4 collnet channels, 0 nvls channels, 4 p2p channels, 2 p2p channels per peer
+| ac1071c8d0a1:80:92 [3] NCCL INFO threadThresholds 8/8/64 | 32/8/64 | 512 | 512
+| ac1071c8d0a1:80:92 [3] NCCL INFO 4 coll channels, 4 collnet channels, 0 nvls channels, 4 p2p channels, 2 p2p channels per peer
+| ac1071c8d0a1:80:90 [1] NCCL INFO threadThresholds 8/8/64 | 32/8/64 | 512 | 512
+| ac1071c8d0a1:80:90 [1] NCCL INFO 4 coll channels, 4 collnet channels, 0 nvls channels, 4 p2p channels, 2 p2p channels per peer
+| ac1071c8d0a1:80:89 [0] NCCL INFO threadThresholds 8/8/64 | 32/8/64 | 512 | 512
+| ac1071c8d0a1:80:89 [0] NCCL INFO 4 coll channels, 4 collnet channels, 0 nvls channels, 4 p2p channels, 2 p2p channels per peer
+| ac1071c8d0a1:80:89 [0] NCCL INFO CC Off, workFifoBytes 1048576
+| ac1071c8d0a1:80:89 [0] NCCL INFO TUNER/Plugin: Could not find: host-bed8a091c562. Using internal tuner plugin.
+| ac1071c8d0a1:80:89 [0] NCCL INFO ncclCommInitAll comm 0x5f469925a920 rank 0 nranks 4 cudaDev 0 nvmlDev 0 busId 3000 commId 0x8fe1f2d2b49ef34a - Init COMPLETE
+| ac1071c8d0a1:80:89 [0] NCCL INFO Init timings - ncclCommInitAll: rank 0 nranks 4 total 0.23 (kernels 0.18, alloc 0.03, bootstrap 0.01, allgathers 0.00, topo 0.01, graphs 0.00, connections 0.00, rest 0.00)
+| ac1071c8d0a1:80:92 [3] NCCL INFO ncclCommInitAll comm 0x5f469bc51670 rank 3 nranks 4 cudaDev 3 nvmlDev 3 busId 6000 commId 0x8fe1f2d2b49ef34a - Init COMPLETE
+| ac1071c8d0a1:80:92 [3] NCCL INFO Init timings - ncclCommInitAll: rank 3 nranks 4 total 0.23 (kernels 0.18, alloc 0.03, bootstrap 0.01, allgathers 0.00, topo 0.01, graphs 0.00, connections 0.00, rest 0.00)
+| ac1071c8d0a1:80:90 [1] NCCL INFO ncclCommInitAll comm 0x5f469a04ec60 rank 1 nranks 4 cudaDev 1 nvmlDev 1 busId 4000 commId 0x8fe1f2d2b49ef34a - Init COMPLETE
+| ac1071c8d0a1:80:90 [1] NCCL INFO Init timings - ncclCommInitAll: rank 1 nranks 4 total 0.23 (kernels 0.18, alloc 0.03, bootstrap 0.01, allgathers 0.00, topo 0.01, graphs 0.00, connections 0.00, rest 0.00)
+| ac1071c8d0a1:80:91 [2] NCCL INFO ncclCommInitAll comm 0x5f469ae4aa50 rank 2 nranks 4 cudaDev 2 nvmlDev 2 busId 5000 commId 0x8fe1f2d2b49ef34a - Init COMPLETE
+| ac1071c8d0a1:80:91 [2] NCCL INFO Init timings - ncclCommInitAll: rank 2 nranks 4 total 0.23 (kernels 0.18, alloc 0.03, bootstrap 0.01, allgathers 0.00, topo 0.01, graphs 0.00, connections 0.00, rest 0.00)
+| ac1071c8d0a1:80:103 [2] NCCL INFO Channel 00/0 : 2[2] -> 3[3] via P2P/direct pointer
+| ac1071c8d0a1:80:102 [3] NCCL INFO Channel 00/0 : 3[3] -> 0[0] via P2P/direct pointer
+| ac1071c8d0a1:80:104 [1] NCCL INFO Channel 00/0 : 1[1] -> 2[2] via P2P/direct pointer
+| ac1071c8d0a1:80:103 [2] NCCL INFO Channel 01/0 : 2[2] -> 3[3] via P2P/direct pointer
+| ac1071c8d0a1:80:104 [1] NCCL INFO Channel 01/0 : 1[1] -> 2[2] via P2P/direct pointer
+| ac1071c8d0a1:80:102 [3] NCCL INFO Channel 01/0 : 3[3] -> 0[0] via P2P/direct pointer
+| ac1071c8d0a1:80:103 [2] NCCL INFO Channel 02/0 : 2[2] -> 3[3] via P2P/direct pointer
+| ac1071c8d0a1:80:104 [1] NCCL INFO Channel 02/0 : 1[1] -> 2[2] via P2P/direct pointer
+| ac1071c8d0a1:80:102 [3] NCCL INFO Channel 02/0 : 3[3] -> 0[0] via P2P/direct pointer
+| ac1071c8d0a1:80:103 [2] NCCL INFO Channel 03/0 : 2[2] -> 3[3] via P2P/direct pointer
+| ac1071c8d0a1:80:104 [1] NCCL INFO Channel 03/0 : 1[1] -> 2[2] via P2P/direct pointer
+| ac1071c8d0a1:80:105 [0] NCCL INFO Channel 00/0 : 0[0] -> 1[1] via P2P/direct pointer
+| ac1071c8d0a1:80:102 [3] NCCL INFO Channel 03/0 : 3[3] -> 0[0] via P2P/direct pointer
+| ac1071c8d0a1:80:105 [0] NCCL INFO Channel 01/0 : 0[0] -> 1[1] via P2P/direct pointer
+| ac1071c8d0a1:80:105 [0] NCCL INFO Channel 02/0 : 0[0] -> 1[1] via P2P/direct pointer
+| ac1071c8d0a1:80:105 [0] NCCL INFO Channel 03/0 : 0[0] -> 1[1] via P2P/direct pointer
+| ac1071c8d0a1:80:105 [0] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+| ac1071c8d0a1:80:104 [1] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+| ac1071c8d0a1:80:102 [3] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+| ac1071c8d0a1:80:103 [2] NCCL INFO Connected all rings, use ring PXN 0 GDR 1
+| RESULT size_bytes=8 time_us=10.984 algbw_gbs=0.0007 busbw_gbs=0.0011
+| RESULT size_bytes=1048576 time_us=62.359 algbw_gbs=16.8151 busbw_gbs=25.2226
+| RESULT size_bytes=8388608 time_us=324.825 algbw_gbs=25.8250 busbw_gbs=38.7376
+| RESULT size_bytes=67108864 time_us=2498.400 algbw_gbs=26.8607 busbw_gbs=40.2911
+| RESULT size_bytes=268435456 time_us=9860.109 algbw_gbs=27.2244 busbw_gbs=40.8366
+| RESULT_WRONG 0
+| ac1071c8d0a1:80:109 [0] NCCL INFO comm 0x5f469925a920 rank 0 nranks 4 cudaDev 0 busId 3000 - Destroy COMPLETE
+| ac1071c8d0a1:80:109 [3] NCCL INFO comm 0x5f469bc51670 rank 3 nranks 4 cudaDev 3 busId 6000 - Destroy COMPLETE
+| ac1071c8d0a1:80:109 [2] NCCL INFO comm 0x5f469ae4aa50 rank 2 nranks 4 cudaDev 2 busId 5000 - Destroy COMPLETE
+| ac1071c8d0a1:80:109 [1] NCCL INFO comm 0x5f469a04ec60 rank 1 nranks 4 cudaDev 1 busId 4000 - Destroy COMPLETE
+ranks=4
+nccl_transport=p2p
+nccl_transport_matches=1
+busbw=40.84
+algbw=27.22
+latency_us=10.98
+wrong_count=0
+busBandwidthAt8BGBs=0.00
+latencyAt8BUs=10.98
+busBandwidthAt1MiBGBs=25.22
+latencyAt1MiBUs=62.36
+busBandwidthAt8MiBGBs=38.74
+latencyAt8MiBUs=324.82
+busBandwidthAt64MiBGBs=40.29
+latencyAt64MiBUs=2498.40
+busBandwidthAt256MiBGBs=40.84
+latencyAt256MiBUs=9860.11
+busBandwidthPlateauGBs=39.96
+busBandwidthKneeBytes=1048576
+NCCL_PASS: peak bus bandwidth 40.84 GB/s at 256 MiB over 4 ranks (allreduce) with 4 devices on this node; acceptance is the profile's thresholds to decide

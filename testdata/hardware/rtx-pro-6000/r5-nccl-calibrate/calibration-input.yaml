@@ -1,0 +1,71 @@
+# Calibration input for #598 (post-soak Q2): ps-r5-nccl.yaml plus provenance "generated" and a
+# PLACEHOLDER busBandwidthGBs floor per variant, so `burnin calibrate` measures and proposes one.
+# The placeholder values (p2p 30, shm 3) are not predictions from any source.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  annotations:
+    burnin.glimmer.ai/provenance: generated
+  name: nccl-node-pcie
+spec:
+  failFast: false
+  tests:
+  - testRef: nccl-node-pcie
+    variants:
+    - axes:
+        transport: p2p
+      env:
+      - name: NCCL_P2P_LEVEL
+        value: SYS
+      - name: BURNIN_NCCL_EXPECT_TRANSPORT
+        value: p2p
+      name: p2p
+      thresholds:
+      - comparison: GreaterThanOrEqual
+        metric: busBandwidthGBs
+        value: "30"
+      - comparison: Equal
+        metric: miscompares
+        value: "0"
+      - comparison: Equal
+        metric: ncclTransportMatches
+        value: "1"
+    - axes:
+        transport: shm
+      env:
+      - name: NCCL_P2P_DISABLE
+        value: "1"
+      - name: BURNIN_NCCL_EXPECT_TRANSPORT
+        value: shm
+      name: shm
+      thresholds:
+      - comparison: GreaterThanOrEqual
+        metric: busBandwidthGBs
+        value: "3"
+      - comparison: Equal
+        metric: miscompares
+        value: "0"
+      - comparison: Equal
+        metric: ncclTransportMatches
+        value: "1"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: nccl-node-pcie
+spec:
+  durationSeconds: 60
+  kind: nccl
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+  runner:
+    env:
+    - name: NCCL_DEBUG
+      value: INFO
+    image: ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.11.1-unverified@sha256:c4bcf2f8ba13c5ee3a69f120403ed0539a3687ba9b0ae7c574533f1c2410903c
+  scope: Node
+  thresholds:
+  - comparison: Equal
+    metric: miscompares
+    value: "0"

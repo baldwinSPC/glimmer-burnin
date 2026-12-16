@@ -1,0 +1,74 @@
+# CALIBRATED from 5 run(s) on 1 node(s) (node-b) on 2026-12-16, replacing a generated profile.
+# Every threshold below was derived from those measurements by this rule:
+#   floor=p5-max(k*1.4826*MAD,margin*|median|); ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0
+# Inputs: sha256:c9a3665ace165d289160645cf2be425e2eea5c2713951bc3fe2f096fd9e6a4cf
+# Comments in the predicted file are not carried over; its basis is in the burnin.glimmer.ai/predicted-basis annotation.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2bb5","date":"2026-12-16","inputsDigest":"sha256:c9a3665ace165d289160645cf2be425e2eea5c2713951bc3fe2f096fd9e6a4cf","from":"generated","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
+    burnin.glimmer.ai/provenance: calibrated
+  name: nccl-node-pcie
+spec:
+  tests:
+  - testRef: nccl-node-pcie
+    variants:
+    - axes:
+        transport: p2p
+      env:
+      - name: NCCL_P2P_LEVEL
+        value: SYS
+      - name: BURNIN_NCCL_EXPECT_TRANSPORT
+        value: p2p
+      name: p2p
+      thresholds:
+      - comparison: GreaterThanOrEqual
+        metric: busBandwidthGBs
+        value: "39.92"
+      - comparison: Equal
+        metric: miscompares
+        value: "0"
+      - comparison: Equal
+        metric: ncclTransportMatches
+        value: "1"
+    - axes:
+        transport: shm
+      env:
+      - name: NCCL_P2P_DISABLE
+        value: "1"
+      - name: BURNIN_NCCL_EXPECT_TRANSPORT
+        value: shm
+      name: shm
+      thresholds:
+      - comparison: GreaterThanOrEqual
+        metric: busBandwidthGBs
+        value: "5.125"
+      - comparison: Equal
+        metric: miscompares
+        value: "0"
+      - comparison: Equal
+        metric: ncclTransportMatches
+        value: "1"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"nvidia:0x2bb5","date":"2026-12-16","inputsDigest":"sha256:c9a3665ace165d289160645cf2be425e2eea5c2713951bc3fe2f096fd9e6a4cf","from":"generated","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
+    burnin.glimmer.ai/provenance: calibrated
+  name: nccl-node-pcie
+spec:
+  durationSeconds: 60
+  kind: nccl
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+  runner:
+    env:
+    - name: NCCL_DEBUG
+      value: INFO
+    image: ghcr.io/baldwinspc/glimmer-burnin-nccl:v0.11.1-unverified@sha256:c4bcf2f8ba13c5ee3a69f120403ed0539a3687ba9b0ae7c574533f1c2410903c
+  scope: Node

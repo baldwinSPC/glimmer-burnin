@@ -1,0 +1,8 @@
+NCCL v2.27.7-1; role= peer= (node ) duration=60s gpus=4
+NCCL v2.27.7-1; Node scope, collective=allreduce, gpus=4
+running <REDACTED-SECRET> --local-multi-gpu --collective allreduce --warmup 5 --iters 20
+         8 B       11.0 us  alg    0.00 GB/s  bus    0.00 GB/s
+       1 MiB       62.4 us  alg   16.82 GB/s  bus   25.22 GB/s
+       8 MiB      324.8 us  alg   25.82 GB/s  bus   38.74 GB/s
+      64 MiB     2498.4 us  alg   26.86 GB/s  bus   40.29 GB/s
+     256 MiB     9860.1 us  alg   27.22 GB/s  bus   40.84 GB/s

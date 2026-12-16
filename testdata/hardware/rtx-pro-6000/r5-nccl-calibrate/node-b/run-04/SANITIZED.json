@@ -1,0 +1,420 @@
+{
+  "producer": {
+    "name": "burnin",
+    "version": "main-49c06da2",
+    "commit": "49c06da29df4782e83a9a6875b18ddf36c7c96cf"
+  },
+  "redactions": [
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "name",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "uid",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "(key)",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "deliveryId",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "envelopes/001-RunPhaseChanged.json",
+      "field": "nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "runUID",
+      "line": 1,
+      "category": "machine_id",
+      "length": 32
+    },
+    {
+      "file": "journal.json",
+      "field": "node",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "secret",
+      "length": 44
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "secret",
+      "length": 50
+    },
+    {
+      "file": "journal.json",
+      "field": "args",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "bootID",
+      "line": 1,
+      "category": "uuid",
+      "length": 36
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "(key)",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "journal.json",
+      "field": "planDigest",
+      "line": 1,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stderr",
+      "line": 3,
+      "category": "secret",
+      "length": 24
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 8,
+      "category": "hostname",
+      "length": 14
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 10,
+      "category": "ipv4_private",
+      "length": 10
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 11,
+      "category": "ipv4_private",
+      "length": 10
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 30,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 31,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 32,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 33,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 167,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 168,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 169,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 172,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/attempt-1.stdout",
+      "line": 189,
+      "category": "hostname",
+      "length": 16
+    },
+    {
+      "file": "raw/nccl-node-pcie-p2p/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stderr",
+      "line": 3,
+      "category": "secret",
+      "length": 24
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 8,
+      "category": "hostname",
+      "length": 14
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 10,
+      "category": "ipv4_private",
+      "length": 10
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 11,
+      "category": "ipv4_private",
+      "length": 10
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 27,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 28,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 29,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 30,
+      "category": "secret",
+      "length": 38
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 150,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 151,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 152,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 153,
+      "category": "hostname",
+      "length": 19
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/attempt-1.stdout",
+      "line": 172,
+      "category": "hostname",
+      "length": 16
+    },
+    {
+      "file": "raw/nccl-node-pcie-shm/node-telemetry.jsonl",
+      "line": 1,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "run.json",
+      "field": "node",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 1,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 1,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 2,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 2,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 3,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 3,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 4,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 4,
+      "category": "hostname",
+      "length": 18
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 5,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 5,
+      "category": "hostname",
+      "length": 14
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 6,
+      "category": "secret",
+      "length": 64
+    },
+    {
+      "file": "sessions/01/SHA256SUMS",
+      "line": 6,
+      "category": "hostname",
+      "length": 12
+    },
+    {
+      "file": "sessions/01/records/00001-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00002-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/records/00003-started.json",
+      "field": "container",
+      "line": 1,
+      "category": "secret",
+      "length": 33
+    },
+    {
+      "file": "sessions/01/records/00004-settled.json",
+      "field": "Nodes",
+      "line": 1,
+      "category": "hostname",
+      "length": 22
+    },
+    {
+      "file": "sessions/01/session.json",
+      "field": "bootID",
+      "line": 1,
+      "category": "uuid",
+      "length": 36
+    }
+  ],
+  "replaced": {
+    "hostname": 33,
+    "ipv4_private": 4,
+    "machine_id": 3,
+    "secret": 21,
+    "uuid": 2
+  },
+  "sanitized": true,
+  "terminal": "machine identity in this directory is pseudonymous; it cannot be compared against another result",
+  "unlinkable": "pseudonyms were made under a salt that was never written down, so no other output shares them"
+}
