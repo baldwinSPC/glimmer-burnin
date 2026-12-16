@@ -296,7 +296,7 @@ func (s *Sanitizer) detect(str string, residual bool) []span {
 	}
 	for _, m := range reHostname.FindAllStringIndex(str, -1) {
 		h := str[m[0]:m[1]]
-		if isLocalhost(h) || domainAllowed(h, s.allow) {
+		if isLocalhost(h) || domainAllowed(h, s.allow) || !isHostnameShaped(str, m[0], m[1]) {
 			continue
 		}
 		other = append(other, span{m[0], m[1], CatHostname, false})
@@ -370,7 +370,7 @@ func (s *Sanitizer) detect(str string, residual bool) []span {
 	for _, c := range append(chosen, span{start: len(str), end: len(str)}) {
 		if c.start > gap {
 			for _, m := range reEntropyRun.FindAllStringIndex(str[gap:c.start], -1) {
-				if shannon(str[gap+m[0]:gap+m[1]]) >= entropyMinBitsPerChar {
+				if run := str[gap+m[0] : gap+m[1]]; shannon(run) >= entropyMinBitsPerChar && !isWordRun(run) {
 					secrets = append(secrets, span{gap + m[0], gap + m[1], CatSecret, false})
 				}
 			}

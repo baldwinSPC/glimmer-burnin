@@ -138,3 +138,111 @@ func domainAllowed(host string, allow []string) bool {
 	}
 	return false
 }
+
+// isHostnameShaped is row 18's second look at a dotted candidate: the regex
+// finds every "word.word", and most of those in a result are not hostnames.
+// A candidate is dropped only when DNS itself rules it out, or when its last
+// label is a file extension:
+//
+//   - the last label runs on into '-' or '_' ("glimmer.node-telemetry",
+//     "pci.bus_id"): a top-level label is letters only, so the token is not a
+//     domain name;
+//   - it is a Kubernetes field path: "spec.", "status." or "metadata." then
+//     a camelCase label ("spec.runner.hostPaths"), which a runner's message
+//     names when it says what to mount. A camelCase name with any other head
+//     ("amdras.notAField") is still a hostname: only registered telemetry
+//     field names are kept (telemetryFieldSpans);
+//   - the last label is a file extension ("per-device.json"). Extensions that
+//     are also country-code TLDs a host could plausibly sit under (md, sh, py,
+//     zip) are not in the list, so those stay masked.
+//
+// Every other candidate is still a hostname: an internal suffix such as
+// ".lan", ".internal" or ".cluster.local" is exactly what must not leak.
+func isHostnameShaped(str string, a, b int) bool {
+	if b < len(str) && (str[b] == '-' || str[b] == '_') {
+		return false
+	}
+	h := str[a:b]
+	if reFieldPath.MatchString(h) {
+		return false
+	}
+	last := h[strings.LastIndexByte(h, '.')+1:]
+	return !fileExtensions[strings.ToLower(last)]
+}
+
+// reFieldPath is a Kubernetes object field path with a camelCase label in it.
+var reFieldPath = regexp.MustCompile(`^(?:spec|status|metadata)(?:\.[a-z][A-Za-z0-9]*)*\.[a-z]+[A-Z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*$`)
+
+// fileExtensions are the last labels that name a file, not a zone: the files
+// a burn-in result and its runners write and name.
+var fileExtensions = map[string]bool{
+	"json": true, "jsonl": true, "ndjson": true, "yaml": true, "yml": true,
+	"txt": true, "log": true, "csv": true, "tsv": true, "xml": true,
+	"html": true, "toml": true, "ini": true, "conf": true, "cfg": true,
+	"stdout": true, "stderr": true, "out": true, "err": true,
+	"gz": true, "tgz": true, "tar": true, "zst": true, "xz": true, "bz2": true,
+	"bin": true, "so": true, "lock": true, "diff": true, "patch": true,
+	"go": true, "cu": true, "cpp": true, "hpp": true,
+}
+
+// isWordRun reports a run the entropy rule must not mask because it is made
+// of words, not drawn at random: a test name ("predicted-10de-2bb5-memory-bw"),
+// a runner's key=value line ("hostToDeviceBandwidthMaxGBs=43"), a media type
+// ("application/x-ndjson-----"), a path ("/root/profiles/"). Mixing letters
+// and digits is what a random token cannot avoid and a word rarely does, so a
+// run is words only when every segment between separators is word-shaped and
+// segments with digits in them hold less than half its characters. A hex or
+// base32 digest, a base64 token and a random container name all fail.
+func isWordRun(run string) bool {
+	segs := strings.FieldsFunc(run, func(r rune) bool {
+		return r == '-' || r == '_' || r == '/' || r == '=' || r == '+'
+	})
+	total, digity := 0, 0
+	for _, seg := range segs {
+		if !isWordSegment(seg) {
+			return false
+		}
+		total += len(seg)
+		if strings.ContainsAny(seg, "0123456789") {
+			digity += len(seg)
+		}
+	}
+	return total > 0 && 2*digity < total
+}
+
+// isWordSegment: a number; a short alphanumeric ("10de", "gb10", "x86");
+// letters in one case; camelCase with at most a third of its letters upper
+// case (random mixed case is about half); or letters then digits once
+// ("ubuntu2404").
+func isWordSegment(seg string) bool {
+	n := len(seg)
+	var lower, upper, digit, changes int
+	for i := 0; i < n; i++ {
+		c := seg[i]
+		isDigit := c >= '0' && c <= '9'
+		switch {
+		case isDigit:
+			digit++
+		case c >= 'a' && c <= 'z':
+			lower++
+		case c >= 'A' && c <= 'Z':
+			upper++
+		}
+		if i > 0 && isDigit != (seg[i-1] >= '0' && seg[i-1] <= '9') {
+			changes++
+		}
+	}
+	switch {
+	case digit == n:
+		return n <= 16
+	case n <= 6:
+		return true
+	case digit > 0:
+		return changes <= 1 && lower+upper >= 4 && (upper == 0 || lower == 0)
+	case upper == 0:
+		return n <= 16
+	case lower == 0:
+		return n <= 12
+	}
+	return 3*upper <= lower+upper
+}
