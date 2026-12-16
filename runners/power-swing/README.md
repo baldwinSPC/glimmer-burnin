@@ -10,10 +10,20 @@ GEMM, same NVML sampler, same reporting engine (`soak_core.cuh`) — and differs
 only in its duty cycle, its stdout vocabulary, and in gating on correctness
 alone. See [Shares its engine with thermal-soak](#shares-its-engine-with-thermal-soak-and-gpu-burn).
 
-> **Hardware verification status: NONE.** This kind has not been compiled with
-> a real `nvcc` toolchain and has not run on any GPU. See
-> [What is not verified](#what-is-not-verified) before relying on anything
-> below.
+> **Hardware verification status: one part, both modes.** Built by CI and run
+> on a 4-GPU NVIDIA RTX PRO 6000 Blackwell Server Edition node (driver
+> 595.112.07, image `v0.11.2-unverified` from main, 2026-12-16):
+> - **duty** 10 s/10 s for 600 s passed: 29 transitions, 0 miscompares, 0 Xid,
+>   0 uncorrected ECC; `swing_peak_ramp_power_w` 614.6 W per device;
+>   `swing_worst_post_ramp_clock_pct` 87.33% against 94.49% sustained;
+>   116 new throttle events (29 ramps × 4 devices), all `swPowerCap`.
+> - **pulse** at a 20 ms period: every fault counter 0 over 14975 steps, but
+>   `pulse_power_step_w` read 0.0 W. `NVML_FI_DEV_POWER_INSTANT` is present on
+>   that driver but does not resolve 20 ms phases, so the Required gate fails
+>   closed (#1149).
+>
+> No external power meter or PSU/BMC log was available. Nothing else is
+> verified on hardware: see [What is not verified](#what-is-not-verified).
 
 ---
 
@@ -339,6 +349,10 @@ which real instruction path ran, so a PTX-JIT fallback cannot fake it.
 ---
 
 ## What is not verified
+
+*Since written: the image is now built by CI and both modes have run on one
+part (see the status note at the top); the list below still holds for every
+other part and for the transient-detection premise.*
 
 **Nothing about this runner has been verified on real hardware, and its CUDA
 source has not even been compiled.** This session had no CUDA toolchain (no
