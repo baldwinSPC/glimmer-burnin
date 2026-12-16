@@ -419,3 +419,65 @@ func TestUnifiedInsertionsHunkHeaders(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A fingerprint from before #1133 names the CPU's integrated GPU beside the
+// accelerators. The model is the class the tests reported running on, never
+// whichever accelerator token came last; with no such report it is refused.
+func TestModelIsTheDeviceClassTheTestsRanOn(t *testing.T) {
+	fixedClock(t)
+	const fp = "kernel=6.8.0-151-generic os=Ubuntu 24.04.5 LTS arch=amd64 accelerator=nvidia:0x2bb5 accelerator=nvidia:0x2bb5 accelerator=nvidia:0x2bb5 accelerator=nvidia:0x2bb5 accelerator=amd:0x13c0"
+	named := func(r contract.TestResult, name string) contract.TestResult {
+		m := map[string]string{"gpuName": name}
+		for k, v := range r.Metrics {
+			m[k] = v
+		}
+		r.Metrics = m
+		return r
+	}
+	write := func(gpuName string) []string {
+		root := t.TempDir()
+		var dirs []string
+		for i := 0; i < 5; i++ {
+			rs := []contract.TestResult{bw(43), burn("4", "96")}
+			if gpuName != "" {
+				rs = []contract.TestResult{named(bw(43), gpuName), named(burn("4", "96"), gpuName)}
+			}
+			dirs = append(dirs, writeEnv(t, root, "node-b", fp, "r"+strconv.Itoa(i), rs...))
+		}
+		return dirs
+	}
+	run := func(dirs []string, extra ...string) (string, string, error) {
+		out := filepath.Join(t.TempDir(), "c.yaml")
+		stdout, err := runCalibrateCapturing(t, calibrateArgs(append([]string{"-f", nodeProfile(t), "--out", out}, extra...), dirs))
+		b, _ := os.ReadFile(out)
+		return stdout, string(b), err
+	}
+
+	nv := write("NVIDIA RTX PRO 6000 Blackwell Server Edition")
+	stdout, doc, err := run(nv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doc, `"model":"nvidia:0x2bb5"`) || strings.Contains(doc, "13c0") {
+		t.Errorf("annotation does not record nvidia:0x2bb5:\n%s", doc)
+	}
+	if !strings.Contains(stdout, "note: node node-b: the fingerprint names nvidia:0x2bb5, amd:0x13c0") {
+		t.Errorf("no note that the fingerprint named two classes:\n%s", stdout)
+	}
+	// --model cannot pick the class the tests did not run on.
+	if _, _, err := run(nv, "--model", "amd:0x13c0"); err == nil {
+		t.Error("--model amd:0x13c0 was accepted for runs on NVIDIA devices")
+	}
+
+	// No device name reported: ambiguous, so refused unless --model picks.
+	bare := write("")
+	if _, _, err := run(bare); err == nil || !strings.Contains(err.Error(), "--model") || !strings.Contains(err.Error(), "amd:0x13c0") {
+		t.Errorf("ambiguous classes: %v", err)
+	}
+	if _, doc, err := run(bare, "--model", "nvidia:0x2bb5"); err != nil || !strings.Contains(doc, `"model":"nvidia:0x2bb5"`) {
+		t.Errorf("--model nvidia:0x2bb5: %v\n%s", err, doc)
+	}
+	if _, _, err := run(bare, "--model", "nvidia:0xffff"); err == nil {
+		t.Error("a model the fingerprint does not name was accepted")
+	}
+}
