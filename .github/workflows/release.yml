@@ -17,8 +17,11 @@ name: Release
 # real hardware. That stays a deliberate, manual dispatch of publish-runner.yml,
 # never a side effect of a tag. This workflow neither calls nor dispatches it.
 # Republish any runner whose source moved, and merge its pin, before tagging:
-# publish-operator.yml refuses a tree whose pins lag their source, and this
-# workflow never affirms otherwise on anyone's behalf.
+# publish-operator.yml refuses a tree whose pins lag their source. The one way
+# a tag ships stale pins is the way v0.9.0 and v0.10.x did, written down: the
+# tag's CHANGELOG.md section says, under "Known issues", that it is "Published
+# with `acknowledge_stale_pins`" and names every stale runner (see the notes
+# job). Nothing else, and no default, affirms it.
 #
 # THE STAGES ARE THE EXISTING PUBLISH WORKFLOWS, CALLED (workflow_call), not
 # copies of them. publish-operator.yml, publish-chart.yml and release-cli.yml
@@ -131,16 +134,24 @@ jobs:
   # Before anything is published. A tag whose changelog section is missing or
   # empty stops here, with nothing pushed, instead of shipping notes that were
   # guessed at.
+  #
+  # It also reads the section's stale-pin acknowledgement, if it has one, for
+  # the operator job below. See that job for why it is read from here.
   notes:
     needs: guard
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      acknowledge_stale_pins: ${{ steps.ack.outputs.acknowledge_stale_pins }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # checkpins diffs an arbitrarily old pinned commit against HEAD, which
+          # a shallow clone cannot resolve. Same reason as publish-operator.yml.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -166,12 +177,69 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # FAILS CLOSED. The acknowledgement holds only when the runners the notes
+      # name are exactly the runners checkpins finds stale: a stale pin the
+      # notes do not name, a named runner that is not stale, or a pin that
+      # cannot be checked at all (checkpins exit 2) stops the release here,
+      # before anything is published.
+      - name: Stale runner pins are acknowledged only by name, in these notes
+        id: ack
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          # Byte order, the order releasenotes sorts in, for the comparison below.
+          export LC_ALL=C
+          if ! acked=$(go run ./hack/releasenotes -version "${VERSION}" -acknowledged-stale-pins); then
+            echo "::error::could not read the stale-pin acknowledgement in the CHANGELOG.md section for ${VERSION}"
+            exit 1
+          fi
+          if [ -z "${acked}" ]; then
+            echo "acknowledge_stale_pins=false" >> "${GITHUB_OUTPUT}"
+            echo "The ${VERSION} notes acknowledge no stale runner pin, so the operator's pins gate stays strict." \
+              >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          if ! go build -o "${RUNNER_TEMP}/checkpins" ./hack/checkpins; then
+            echo "::error::could not build hack/checkpins, so the acknowledgement could not be checked"
+            exit 1
+          fi
+          # `|| rc=$?`: the step runs as `bash -e`, and checkpins exits 1 here.
+          rc=0
+          "${RUNNER_TEMP}/checkpins" > "${RUNNER_TEMP}/checkpins.out" || rc=$?
+          cat "${RUNNER_TEMP}/checkpins.out"
+          if [ "${rc}" -ne 1 ]; then
+            echo "::error::the ${VERSION} notes acknowledge stale runner pins, but checkpins exited ${rc} (0: none is stale; 2: a pin could not be checked). Refusing to release."
+            exit 1
+          fi
+          stale=$(sed -n 's/^  - \([a-z0-9-]*\): pinned .*/\1/p' "${RUNNER_TEMP}/checkpins.out" | sort -u)
+          if [ "${stale}" != "${acked}" ]; then
+            echo "::error::the ${VERSION} notes acknowledge a different set of stale runner pins from the one checkpins reports. Refusing to release."
+            diff <(printf '%s\n' "${acked}") <(printf '%s\n' "${stale}") | sed 's/^</  named in the notes, not stale:/; s/^>/  stale, not named in the notes:/' | grep '^  ' || true
+            exit 1
+          fi
+          echo "acknowledge_stale_pins=true" >> "${GITHUB_OUTPUT}"
+          echo "::warning::${VERSION} publishes with $(printf '%s\n' "${acked}" | wc -l | tr -d ' ') stale runner pins, acknowledged by name in its release notes"
+          {
+            echo "### ${VERSION} is published with stale runner pins, acknowledged in its notes"
+            echo
+            echo "The CHANGELOG.md section for ${VERSION} names exactly the runners checkpins finds stale:"
+            echo
+            while read -r n; do echo "- ${n}"; done <<<"${acked}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   # ── operator image ───────────────────────────────────────────────────────────
   #
-  # Stale runner pins are never affirmed from a tag: nobody is there to read the
-  # list, and the runner images that would resolve it are published by hand.
-  # publish-operator.yml's pins job therefore refuses a tree whose pins lag
-  # their source, and the release stops here with nothing pushed.
+  # Stale runner pins are never affirmed by a default or by the tag alone:
+  # nobody is there to read the list when a tag runs, and the runner images that
+  # would resolve it are published by hand. So publish-operator.yml's pins job
+  # refuses a tree whose pins lag their source, and the release stops here with
+  # nothing pushed, UNLESS the tag's own release notes affirm it: the notes job
+  # passes true only when the CHANGELOG.md section says "Published with
+  # `acknowledge_stale_pins`" under "Known issues" and names exactly the runners
+  # checkpins finds stale. That is a sentence a reviewer read in a PR before the
+  # tag existed, and it ships to every reader of the release, which is the
+  # affirmation v0.9.0 made by hand.
   operator:
     needs: [guard, tag, notes]
     permissions:
@@ -182,7 +250,7 @@ jobs:
     uses: ./.github/workflows/publish-operator.yml
     with:
       version: ${{ github.ref_name }}
-      acknowledge_stale_pins: false
+      acknowledge_stale_pins: ${{ needs.notes.outputs.acknowledge_stale_pins == 'true' }}
 
   # ── chart ────────────────────────────────────────────────────────────────────
   #

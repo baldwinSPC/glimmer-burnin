@@ -119,7 +119,9 @@ here no longer matches the code.
 Seven of these pins are older than their runner's source in v0.10.0 to v0.10.6
 (thermal-soak, gpu-burn, memory-bw, disk-io, clockprobe, host-health,
 gemm-sweep); the releases were published with `acknowledge_stale_pins`. See the
-v0.10.0 entry in the changelog. Each pin is a hardware-verification claim and is
+v0.10.0 entry in the changelog. v0.11.0 is published the same way with 19
+stale pins, every default above and the five `-rocm` defaults; its changelog
+entry names them and the `-unverified` images a site can opt into. Each pin is a hardware-verification claim and is
 bumped one runner at a time, never in bulk.
 
 ### Toolchain versions per runner image

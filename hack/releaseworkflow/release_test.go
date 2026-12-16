@@ -58,10 +58,13 @@ func fakeBin(t *testing.T, tools map[string]string) string {
 	return bin
 }
 
-// runStep runs a workflow step's script with bin first on PATH and env added.
+// runStep runs a workflow step's script with bin first on PATH and env added,
+// under `bash -e`, which is how GitHub runs a step that names no shell:. Without
+// -e here a step that captured a failing command's status on the next line
+// passed this suite and exited at that command on a runner.
 func runStep(t *testing.T, bash, script, bin string, env ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command(bash, "-c", script)
+	cmd := exec.Command(bash, "-e", "-c", script)
 	cmd.Dir = t.TempDir()
 	out := filepath.Join(t.TempDir(), "out")
 	summary := filepath.Join(t.TempDir(), "summary")
@@ -386,6 +389,72 @@ func TestTheCLIRefusesToPublishOverAnExistingRelease(t *testing.T) {
 	}
 	if guard < 0 || gorel < 0 || guard > gorel {
 		t.Errorf("existing-release check at step %d, goreleaser at step %d; the check must come first", guard, gorel)
+	}
+}
+
+// ---- a tag acknowledges stale pins only by naming them in its notes ---------
+
+// fakeNotesGo stands in for `go run ./hack/releasenotes ... -acknowledged-stale-pins`,
+// printing $FAKE_ACKED, and for `go build -o OUT ./hack/checkpins`, whose OUT
+// prints $FAKE_STALE as checkpins' stale lines and exits $FAKE_RC.
+const fakeNotesGo = `#!/usr/bin/env bash
+case "$1" in
+run)
+  [ "$2" = ./hack/releasenotes ] || { echo "fake go: unexpected $*" >&2; exit 2; }
+  [ -n "${FAKE_NOTES_FAIL:-}" ] && { echo "releasenotes: bad acknowledgement" >&2; exit 1; }
+  [ -n "${FAKE_ACKED:-}" ] && printf '%s\n' ${FAKE_ACKED}
+  exit 0 ;;
+build)
+  [ "$2" = -o ] && [ "$4" = ./hack/checkpins ] || { echo "fake go: unexpected $*" >&2; exit 2; }
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'echo "The following pinned images were built from a commit older than their runner'"'"'s current source:"'
+    for n in ${FAKE_STALE:-}; do
+      echo "echo '  - ${n}: pinned ghcr.io/x/${n}:v0@sha256:00 was built from abc, but runners/${n} has changed since'"
+    done
+    echo "exit ${FAKE_RC}"
+  } > "$3"
+  chmod +x "$3" ;;
+*) echo "fake go: unexpected $*" >&2; exit 2 ;;
+esac
+`
+
+func TestTheReleaseNotesAcknowledgeStalePinsByName(t *testing.T) {
+	bash := needBash(t)
+	script := stepRun(t, "release.yml", "notes", "acknowledged only by name")
+	bin := fakeBin(t, map[string]string{"go": fakeNotesGo})
+	cases := []struct {
+		name, acked, stale string
+		rc                 int
+		notesFail          bool
+		ok                 bool
+		ack                string
+	}{
+		{"no acknowledgement leaves the gate strict", "", "nccl", 1, false, true, "false"},
+		{"exactly the stale runners", "gpu-burn nccl", "nccl gpu-burn", 1, false, true, "true"},
+		{"a stale runner the notes do not name", "nccl", "nccl gpu-burn", 1, false, false, ""},
+		{"a named runner that is not stale", "gpu-burn nccl", "nccl", 1, false, false, ""},
+		{"nothing is stale", "nccl", "", 0, false, false, ""},
+		{"a pin could not be checked", "nccl", "nccl", 2, false, false, ""},
+		{"an unreadable acknowledgement", "", "", 1, true, false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := []string{"VERSION=v9.9.9", "FAKE_ACKED=" + c.acked, "FAKE_STALE=" + c.stale, fmt.Sprintf("FAKE_RC=%d", c.rc)}
+			if c.notesFail {
+				env = append(env, "FAKE_NOTES_FAIL=1")
+			}
+			out, err := runStep(t, bash, script, bin, env...)
+			if c.ok != (err == nil) {
+				t.Fatalf("ok = %v, want %v\n%s", err == nil, c.ok, out)
+			}
+			if c.ok && !strings.Contains(out, "acknowledge_stale_pins="+c.ack+"\n") {
+				t.Errorf("want acknowledge_stale_pins=%s in the step output\n%s", c.ack, out)
+			}
+			if !c.ok && strings.Contains(out, "acknowledge_stale_pins=true") {
+				t.Errorf("refused, but still wrote acknowledge_stale_pins=true\n%s", out)
+			}
+		})
 	}
 }
 

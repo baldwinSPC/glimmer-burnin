@@ -79,3 +79,48 @@ func TestPrereleaseTagMatchesItsOwnHeading(t *testing.T) {
 		t.Errorf("got %q, %v", got, err)
 	}
 }
+
+const acked = "### Fixed\n\n- A thing.\n\n### Known issues\n\n" +
+	"- Published with `acknowledge_stale_pins`: these pins are older than\n" +
+	"  their runners' source.\n" +
+	"  - `nccl` (v0.9.1)\n" +
+	"  - `clockprobe-rocm` (v0.1.0)\n" +
+	"- Something else entirely.\n" +
+	"  - `not-a-runner` is not covered\n"
+
+func TestAcknowledgedStalePinsAreExactlyTheNamedRunners(t *testing.T) {
+	got, err := acknowledgedStalePins(acked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "clockprobe-rocm,nccl" {
+		t.Errorf("acknowledged = %v, want [clockprobe-rocm nccl]", got)
+	}
+}
+
+func TestNoAcknowledgementMeansNone(t *testing.T) {
+	for _, body := range []string{
+		"### Fixed\n\n- A thing.\n",
+		// The phrase outside "Known issues" is prose, not an affirmation.
+		"### Fixed\n\n- Published with `acknowledge_stale_pins`: no.\n  - `nccl`\n",
+		// A mention inside a bullet is not the bullet.
+		"### Known issues\n\n- `acknowledge_stale_pins` can no longer wave it through.\n  - `nccl`\n",
+	} {
+		got, err := acknowledgedStalePins(body)
+		if err != nil || len(got) != 0 {
+			t.Errorf("acknowledgedStalePins(%q) = %v, %v; want none", body, got, err)
+		}
+	}
+}
+
+func TestAnAcknowledgementMustNameWhatItCovers(t *testing.T) {
+	for _, body := range []string{
+		"### Known issues\n\n- Published with `acknowledge_stale_pins`: all of them.\n",
+		"### Known issues\n\n- Published with `acknowledge_stale_pins`:\n  - `nccl`\n  - `nccl`\n",
+		"### Known issues\n\n- Published with `acknowledge_stale_pins`:\n  - `nccl`\n- Published with `acknowledge_stale_pins`:\n  - `gpu-burn`\n",
+	} {
+		if got, err := acknowledgedStalePins(body); err == nil {
+			t.Errorf("acknowledgedStalePins(%q) = %v; want an error", body, got)
+		}
+	}
+}
