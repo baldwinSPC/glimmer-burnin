@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,15 +30,78 @@ type calibData struct {
 	Nodes  []*calibNode
 	Runs   int
 	Digest string
+	// Notes say how a model was chosen from a fingerprint naming several
+	// accelerator classes; calibrate prints them.
+	Notes []string
 }
 
-// modelOf names a fingerprint's hardware model: its accelerator field. A
-// fingerprint with none is "unknown", which pools only with other unknowns.
-func modelOf(fp string) string {
-	if m := compare.FingerprintFields(fp)["accelerator"]; m != "" {
-		return m
+// acceleratorClasses lists the distinct accelerator= tokens of a
+// fingerprint, in the order they first appear. A fingerprint names one token
+// per device, so a node with four GPUs and a CPU's integrated GPU recorded
+// beside them (runs from before #1133) names two classes.
+func acceleratorClasses(fp string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, tok := range strings.Fields(fp) {
+		if c, ok := strings.CutPrefix(tok, "accelerator="); ok && c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
 	}
-	return "unknown"
+	return out
+}
+
+// vendorOfDeviceName maps the device name a runner reports (gpuName) to the
+// vendor word a fingerprint's accelerator token starts with, or "".
+func vendorOfDeviceName(name string) string {
+	u := strings.ToUpper(name)
+	switch {
+	case strings.Contains(u, "NVIDIA"):
+		return "nvidia"
+	case strings.Contains(u, "AMD") || strings.Contains(u, "INSTINCT") || strings.Contains(u, "RADEON"):
+		return "amd"
+	case strings.Contains(u, "INTEL"):
+		return "intel"
+	}
+	return ""
+}
+
+// nodeModel names the hardware model one node's runs were calibrated on. With
+// one accelerator class in the fingerprint that is the class. With several,
+// the fingerprint alone cannot say, so the tests' own reports decide: the
+// vendor of every gpuName they reported must match exactly one class. Anything
+// else returns "" and the classes, and the caller refuses rather than guess;
+// a model taken from the wrong device names the wrong catalog entry.
+func nodeModel(fp string, envs []*contract.Envelope) (model string, classes []string) {
+	classes = acceleratorClasses(fp)
+	switch len(classes) {
+	case 0:
+		return "unknown", nil
+	case 1:
+		return classes[0], classes
+	}
+	vendors := map[string]bool{}
+	for _, e := range envs {
+		for _, r := range e.Results {
+			if n := r.Metrics["gpuName"]; n != "" {
+				vendors[vendorOfDeviceName(n)] = true
+			}
+		}
+	}
+	if len(vendors) != 1 || vendors[""] {
+		return "", classes
+	}
+	for v := range vendors {
+		for _, c := range classes {
+			if strings.HasPrefix(c, v+":") {
+				if model != "" {
+					return "", classes
+				}
+				model = c
+			}
+		}
+	}
+	return model, classes
 }
 
 // newCalibData groups the envelopes by node and keeps the nodes of one model.
@@ -59,6 +123,7 @@ func newCalibData(set *envelopeSet, model string) (*calibData, error) {
 	sort.Strings(names)
 
 	models := map[string][]*calibNode{}
+	notes := map[string]string{}
 	for _, n := range names {
 		side, err := compare.Collect(byNode[n])
 		if err != nil {
@@ -72,7 +137,21 @@ func newCalibData(set *envelopeSet, model string) (*calibData, error) {
 		if side.Node == "" {
 			side.Node = n
 		}
-		m := modelOf(side.Fingerprint)
+		m, classes := nodeModel(side.Fingerprint, byNode[n])
+		switch {
+		case m == "" && model != "" && slices.Contains(classes, model):
+			m = model
+			notes[n] = fmt.Sprintf("node %s: the fingerprint names %s; --model picked %s", n, strings.Join(classes, ", "), m)
+		case m == "" && model != "":
+			// Listed under its classes, which never equal one --model.
+			m = strings.Join(classes, "+")
+		case m == "":
+			return nil, fmt.Errorf("node %s: the fingerprint names %d accelerator classes (%s) and the results do not show which one the tests ran on; pick one with --model",
+				n, len(classes), strings.Join(classes, ", "))
+		case len(classes) > 1:
+			notes[n] = fmt.Sprintf("node %s: the fingerprint names %s; the tests reported %s devices, so the model is %s",
+				n, strings.Join(classes, ", "), strings.SplitN(m, ":", 2)[0], m)
+		}
 		models[m] = append(models[m], &calibNode{Name: n, Side: side})
 	}
 
@@ -98,6 +177,11 @@ func newCalibData(set *envelopeSet, model string) (*calibData, error) {
 		return nil, fmt.Errorf("the inputs span %d hardware models, and one profile is calibrated per model; pick one with --model: %s", len(models), strings.Join(all, "; "))
 	}
 	d := &calibData{Model: model, Nodes: models[model], Digest: set.Digest}
+	for _, n := range d.Nodes {
+		if note, ok := notes[n.Name]; ok {
+			d.Notes = append(d.Notes, note)
+		}
+	}
 	for _, n := range d.Nodes {
 		d.Runs += len(n.Side.Runs)
 	}

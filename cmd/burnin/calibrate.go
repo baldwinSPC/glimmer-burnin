@@ -339,6 +339,9 @@ func (f *calibFlags) calibrate() error {
 		return err
 	}
 	printCalibration(os.Stdout, res, data, o)
+	for _, n := range data.Notes {
+		fmt.Fprintf(os.Stdout, "note: %s\n", n)
+	}
 	fmt.Fprintf(os.Stdout, "\nwrote %s (provenance: %s, from %d run(s) of %s)\n", f.out, provCalibrated, data.Runs, strings.Join(data.nodeNames(), ", "))
 	for _, e := range extra {
 		fmt.Fprintf(os.Stdout, "wrote %s\n", e)
