@@ -204,29 +204,37 @@ func TestEveryRepoSuiteDecodesStrictly(t *testing.T) {
 		"testdata",
 		"../../testdata/hardware",
 	}
+	// Read each file through an os.Root scoped to its tree, so the walk and
+	// the read cannot be pointed elsewhere between them (gosec G122).
 	n := 0
 	for _, root := range roots {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		r, err := os.OpenRoot(root)
+		if err != nil {
+			t.Fatalf("opening %s: %v", root, err)
+		}
+		err = fs.WalkDir(r.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if d.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+			if d.IsDir() || !(strings.HasSuffix(rel, ".yaml") || strings.HasSuffix(rel, ".yml")) {
 				return nil
 			}
-			b, err := os.ReadFile(path)
+			b, err := r.ReadFile(rel)
 			if err != nil {
 				return err
 			}
 			if !strings.Contains(string(b), "kind: BurnInTest") && !strings.Contains(string(b), "kind: BurnInProfile") {
 				return nil
 			}
+			name := filepath.Join(root, rel)
 			s := &suite{Profiles: map[string]*api.BurnInProfile{}, Tests: map[string]*api.BurnInTest{}, ConfigMaps: map[string]*corev1.ConfigMap{}}
-			if err := s.readAll(strings.NewReader(string(b)), path); err != nil {
+			if err := s.readAll(strings.NewReader(string(b)), name); err != nil {
 				t.Errorf("%v", err)
 			}
 			n++
 			return nil
 		})
+		_ = r.Close()
 		if err != nil {
 			t.Fatalf("walking %s: %v", root, err)
 		}
