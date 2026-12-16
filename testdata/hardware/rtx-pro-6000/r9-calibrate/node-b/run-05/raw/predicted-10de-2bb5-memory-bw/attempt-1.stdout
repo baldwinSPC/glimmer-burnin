@@ -1,0 +1,44 @@
+nvbandwidth_ref=v0.10.0
+gpu_name=NVIDIA RTX PRO 6000 Blackwell Server Edition
+devices_visible=4
+cuda_driver_version=13020
+transfer_size_bytes=536870912
+test_samples=3
+h2d_bandwidth_gbs=42.87
+<REDACTED-SECRET>.28
+d2h_bandwidth_gbs=47.51
+<REDACTED-SECRET>.78
+d2d_bandwidth_gbs=730.44
+<REDACTED-SECRET>.93
+peer_read_bandwidth_gbs=53.50
+peerReadBandwidthMaxGBs=54.51
+peer_write_bandwidth_gbs=53.33
+peerWriteBandwidthMaxGBs=53.93
+managed_memory_bandwidth_gbs=1431.98
+ecc_errors=0
+ecc_corrected=0
+ecc_uncorrected=0
+ecc_corrected_dram=0
+ecc_uncorrected_dram=0
+ecc_corrected_sram=0
+ecc_uncorrected_sram=0
+ecc_corrected_lifetime=0
+ecc_uncorrected_lifetime=0
+remapped_rows=0
+remapped_rows_pending=0
+remapped_rows_failure=0
+pcie_link_gen_deficit=0
+pcie_link_width_deficit=0
+xid_source=none
+xid_windows_watched=0
+xid_source_detail=/dev/kmsg: not present in this container (mount it with host-f3fbe96fab29)
+# memory-health device 0 (0000:03:00.0): ECC +0 corrected, +0 uncorrected; remapped 0 rows; PCIe gen 5 of 5, x16 of x16
+# memory-health device 1 (0000:04:00.0): ECC +0 corrected, +0 uncorrected; remapped 0 rows; PCIe gen 5 of 5, x16 of x16
+# memory-health device 2 (0000:05:00.0): ECC +0 corrected, +0 uncorrected; remapped 0 rows; PCIe gen 5 of 5, x16 of x16
+# memory-health device 3 (0000:06:00.0): ECC +0 corrected, +0 uncorrected; remapped 0 rows; PCIe gen 5 of 5, x16 of x16
+# memory-bw device 0 (0000:03:00.0): h2d 43.28 GB/s, d2h 48.78 GB/s; PCIe gen 5 of 5, x16 of x16
+# memory-bw device 1 (0000:04:00.0): h2d 42.87 GB/s, d2h 47.56 GB/s; PCIe gen 5 of 5, x16 of x16
+# memory-bw device 2 (0000:05:00.0): h2d 43.17 GB/s, d2h 47.51 GB/s; PCIe gen 5 of 5, x16 of x16
+# memory-bw device 3 (0000:06:00.0): h2d 43.07 GB/s, d2h 47.89 GB/s; PCIe gen 5 of 5, x16 of x16
+elapsed_s=30.5
+MEMORY_BW_PASS

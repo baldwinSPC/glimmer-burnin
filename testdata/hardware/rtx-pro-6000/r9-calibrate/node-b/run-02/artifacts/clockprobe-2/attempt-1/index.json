@@ -1,0 +1,16 @@
+[
+  {
+    "digest": "sha256:3693adb5ac91777934a29b0f449661a549672c4ce75c4338d12951cb1b4aaa04",
+    "file": "host-db57181df55a",
+    "mediaType": "application/json",
+    "name": "host-db57181df55a",
+    "sizeBytes": 1482
+  },
+  {
+    "digest": "sha256:c8e0d13ead58dbe8bf2138f6c50e73f36ddab2097ceb7a47c5e02359251dafb5",
+    "file": "host-dbbdc639e128",
+    "mediaType": "application/x-ndjson",
+    "name": "host-dbbdc639e128",
+    "sizeBytes": 141547
+  }
+]

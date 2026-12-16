@@ -1,0 +1,23 @@
+[
+  {
+    "digest": "sha256:6355fbd33595d1fe3c1c56d4bbfa5e444367e900b228196a2bf755e72db40c9b",
+    "file": "host-30aede6cb317",
+    "mediaType": "application/json",
+    "name": "host-30aede6cb317",
+    "sizeBytes": 3063
+  },
+  {
+    "digest": "sha256:e41aac7c089e89494e40eb512f73a126d39378482e033ed8a7d9566ba9fc9628",
+    "file": "host-1f9d09807d99",
+    "mediaType": "application/x-ndjson",
+    "name": "host-1f9d09807d99",
+    "sizeBytes": 176846
+  },
+  {
+    "digest": "sha256:ee319b5fe66911efff861e7e240318daa7201f9d59b320d6098346b4b143cc9f",
+    "file": "host-677ce2ada18c",
+    "mediaType": "application/x-ndjson",
+    "name": "host-677ce2ada18c",
+    "sizeBytes": 68730
+  }
+]

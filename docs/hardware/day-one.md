@@ -329,7 +329,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #576 | RCCL socket-connected pair | M3.11 | validates the runner on CDNA, not the APU it was filed for |
 | #597 | runner images on amd64 `sm_120` | R3.2, R3.3 | validates |
 | #598 | Node-scope NCCL over PCIe/SHM | R3.5 | validates |
-| #648 | RTX PRO 6000 8-GPU qualification | R3, R4 | validates |
+| #648 | RTX PRO 6000 8-GPU qualification | R3, R4, R5 | validates on a 4-GPU node: `config/samples/measured-rtx-pro-6000.yaml` and its evidence in `testdata/hardware/rtx-pro-6000/`; the operator half (`spec.faultWatch`) and `dcgm-diag` have not run there |
 | #651 | SM10x FP4 for compute-smoke and gemm-sweep | B3.3, G3.5 | validates on 10.3 (`compute-smoke-sm10x`, `gemm-sweep-sm10x`); B200 itself is not on the list |
 | #655 | enforced power limit and clocks | R4, B4, G4, `--catalog-patch` | validates the capture and the baseline-free `powerLimitRatioPct` gate |
 | #656 | dma-buf GPUDirect | B3.9 | **capture only**: detection not built |

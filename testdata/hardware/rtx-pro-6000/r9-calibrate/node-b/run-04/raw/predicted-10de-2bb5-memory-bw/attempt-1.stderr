@@ -1,0 +1,106 @@
+nvbandwidth| ---- host_to_device_memcpy_ce ----
+nvbandwidth| nvbandwidth Version: v0.10.0
+nvbandwidth| Built from Git version: v0.10.0
+nvbandwidth| 
+nvbandwidth| CUDA Runtime Version: 13.0 (13000)
+nvbandwidth| CUDA Driver Version (API): 13.2 (13020)
+nvbandwidth| Driver Version: 595.112.07
+nvbandwidth| 
+nvbandwidth| Running host_to_device_memcpy_ce.
+nvbandwidth| memcpy CE CPU(row) -> GPU(column) bandwidth (GB/s)
+nvbandwidth|            0         1         2         3
+nvbandwidth|  0     43.16     43.30     43.05     43.09
+nvbandwidth| 
+nvbandwidth| SUM host_to_device_memcpy_ce 172.61
+nvbandwidth| COEFFICIENT_OF_VARIATION host_to_device_memcpy_ce 0.00
+nvbandwidth| 
+nvbandwidth| NOTE: The reported results may not reflect the full capabilities of the platform.
+nvbandwidth| Performance can vary with software drivers, hardware clocks, and system topology.
+nvbandwidth| 
+nvbandwidth| ---- device_to_host_memcpy_ce ----
+nvbandwidth| nvbandwidth Version: v0.10.0
+nvbandwidth| Built from Git version: v0.10.0
+nvbandwidth| 
+nvbandwidth| CUDA Runtime Version: 13.0 (13000)
+nvbandwidth| CUDA Driver Version (API): 13.2 (13020)
+nvbandwidth| Driver Version: 595.112.07
+nvbandwidth| 
+nvbandwidth| Running device_to_host_memcpy_ce.
+nvbandwidth| memcpy CE CPU(row) <- GPU(column) bandwidth (GB/s)
+nvbandwidth|            0         1         2         3
+nvbandwidth|  0     48.23     48.03     48.34     48.26
+nvbandwidth| 
+nvbandwidth| SUM device_to_host_memcpy_ce 192.86
+nvbandwidth| COEFFICIENT_OF_VARIATION device_to_host_memcpy_ce 0.02
+nvbandwidth| 
+nvbandwidth| NOTE: The reported results may not reflect the full capabilities of the platform.
+nvbandwidth| Performance can vary with software drivers, hardware clocks, and system topology.
+nvbandwidth| 
+nvbandwidth| ---- device_local_copy ----
+nvbandwidth| nvbandwidth Version: v0.10.0
+nvbandwidth| Built from Git version: v0.10.0
+nvbandwidth| 
+nvbandwidth| CUDA Runtime Version: 13.0 (13000)
+nvbandwidth| CUDA Driver Version (API): 13.2 (13020)
+nvbandwidth| Driver Version: 595.112.07
+nvbandwidth| 
+nvbandwidth| Running device_local_copy.
+nvbandwidth| memcpy CE local GPU(column) bandwidth (GB/s)
+nvbandwidth|            0         1         2         3
+nvbandwidth|  0    730.81    730.81    730.87    730.75
+nvbandwidth| 
+nvbandwidth| SUM device_local_copy 2923.24
+nvbandwidth| 
+nvbandwidth| NOTE: The reported results may not reflect the full capabilities of the platform.
+nvbandwidth| Performance can vary with software drivers, hardware clocks, and system topology.
+nvbandwidth| 
+nvbandwidth| ---- device_to_device_memcpy_read_ce ----
+nvbandwidth| nvbandwidth Version: v0.10.0
+nvbandwidth| Built from Git version: v0.10.0
+nvbandwidth| 
+nvbandwidth| CUDA Runtime Version: 13.0 (13000)
+nvbandwidth| CUDA Driver Version (API): 13.2 (13020)
+nvbandwidth| Driver Version: 595.112.07
+nvbandwidth| 
+nvbandwidth| Running device_to_device_memcpy_read_ce.
+nvbandwidth| memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)
+nvbandwidth|            0         1         2         3
+nvbandwidth|  0       N/A     54.32     53.73     54.05
+nvbandwidth|  1     53.69       N/A     53.65     54.34
+nvbandwidth|  2     53.84     53.36       N/A     54.22
+nvbandwidth|  3     53.89     54.07     53.85       N/A
+nvbandwidth| 
+nvbandwidth| SUM device_to_device_memcpy_read_ce 647.01
+nvbandwidth| COEFFICIENT_OF_VARIATION device_to_device_memcpy_read_ce 0.01
+nvbandwidth| 
+nvbandwidth| NOTE: The reported results may not reflect the full capabilities of the platform.
+nvbandwidth| Performance can vary with software drivers, hardware clocks, and system topology.
+nvbandwidth| 
+nvbandwidth| ---- device_to_device_memcpy_write_ce ----
+nvbandwidth| nvbandwidth Version: v0.10.0
+nvbandwidth| Built from Git version: v0.10.0
+nvbandwidth| 
+nvbandwidth| CUDA Runtime Version: 13.0 (13000)
+nvbandwidth| CUDA Driver Version (API): 13.2 (13020)
+nvbandwidth| Driver Version: 595.112.07
+nvbandwidth| 
+nvbandwidth| Running device_to_device_memcpy_write_ce.
+nvbandwidth| memcpy CE GPU(row) <- GPU(column) bandwidth (GB/s)
+nvbandwidth|            0         1         2         3
+nvbandwidth|  0       N/A     53.91     53.78     53.61
+nvbandwidth|  1     53.59       N/A     53.58     53.75
+nvbandwidth|  2     53.95     54.09       N/A     53.55
+nvbandwidth|  3     53.77     53.52     53.73       N/A
+nvbandwidth| 
+nvbandwidth| SUM device_to_device_memcpy_write_ce 644.83
+nvbandwidth| COEFFICIENT_OF_VARIATION device_to_device_memcpy_write_ce 0.01
+nvbandwidth| 
+nvbandwidth| NOTE: The reported results may not reflect the full capabilities of the platform.
+nvbandwidth| Performance can vary with software drivers, hardware clocks, and system topology.
+nvbandwidth| 
+nvbandwidth| ---- managed_triad ----
+nvbandwidth| managed_triad_device=0 gbs=1441.47 elements=844903765
+nvbandwidth| managed_triad_device=1 gbs=1435.08 elements=844903765
+nvbandwidth| managed_triad_device=2 gbs=1435.11 elements=844903765
+nvbandwidth| managed_triad_device=3 gbs=1437.69 elements=844903765
+nvbandwidth| managed_triad_gbs=1435.08

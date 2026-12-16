@@ -483,6 +483,12 @@ func (res *calibrated) gates(test, suffix string, ths *[]contract.Threshold, dat
 		}
 		if len(errs) == 0 {
 			th.Value = row.Proposed
+			// A value the runs measured is no longer a prediction. Leaving the
+			// mark would report every pass against a calibrated floor as
+			// provisional; an UNMEASURED gate keeps its predicted value and mark.
+			if row.Flag != "UNMEASURED" {
+				th.Provenance = ""
+			}
 		}
 		res.Rows = append(res.Rows, row)
 	}

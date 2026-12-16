@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-13T10:56:18.000811055Z",
+  "kind": "started",
+  "record": {
+    "attempt": 1,
+    "container": "<REDACTED-SECRET>",
+    "startedAt": "2026-12-13T10:56:18.000807175Z",
+    "test": "host-health-1"
+  }
+}

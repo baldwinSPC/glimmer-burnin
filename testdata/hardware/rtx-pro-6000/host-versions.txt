@@ -1,0 +1,12 @@
+# Host software under every RTX PRO 6000 run committed in this directory
+# (2026-12-13 to 2026-12-16, one node: 4 x 10de:2bb5 behind one PCIe Gen5
+# switch, AMD Ryzen 9 9950X3D host). Read from nvidia-smi, uname, os-release
+# and the tools' own version output on the node. The runner images are the
+# v0.11.1-unverified digests in images.lock beside this file.
+nvidia-driver       595.112.07
+cuda-driver-api     13.2
+dcgm                none installed (dcgm-diag, runbook R6, did not run)
+kernel              6.8.0-151-generic
+os                  Ubuntu 24.04.5 LTS
+docker              29.10.2
+container-toolkit   1.20.2 (nvidia-ctk)

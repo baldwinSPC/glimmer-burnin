@@ -1,7 +1,10 @@
 # NVIDIA RTX PRO 6000 Blackwell: day one
 
-**Status: written before the hardware arrives. Nothing on this page has been
-measured on this part by this project.** Read [day-one.md](day-one.md) first:
+**Status: written before the hardware arrived, and since run on one node:
+four Server Edition cards (`10de:2bb5`) behind one PCIe Gen5 switch, on the
+images and host software below.** Its measured profile is
+`config/samples/measured-rtx-pro-6000.yaml` and its sanitised evidence is in
+`testdata/hardware/rtx-pro-6000/`. Read [day-one.md](day-one.md) first:
 it holds the rules every platform shares (fixture layout, signing, the safety
 guards). This page is the procedure for one workstation or server node with
 one to eight RTX PRO 6000 Blackwell GPUs.
@@ -18,6 +21,7 @@ the first run instead of an Error.
 | Compute capability | 12.0 (`sm_120`) | `pkg/hwcatalog` |
 | Host architecture | amd64 | the published images' amd64 legs target `sm_120a` |
 | NVLink | Server Edition: not supported (product brief SP-12355, table 2-1); Workstation editions: unknown in the catalog | `pkg/hwcatalog` |
+| Host software measured on | driver 595.112.07 (CUDA 13.2), kernel 6.8.0-151-generic, Ubuntu 24.04.5, Docker 29.10.2, NVIDIA Container Toolkit 1.20.2, no DCGM; runner images `v0.11.1-unverified` | `testdata/hardware/rtx-pro-6000/host-versions.txt` and `images.lock` |
 | Default power limit, max clocks | Server Edition (`10de:2bb5`): 600 W default (measured, and the brief's default with the 16-pin cable strapped for 600 W; 450 W when strapped for 450 W), 2430 MHz SM and 12481 MHz memory max (brief, and what the driver read on four cards). Workstation editions: unknown | `pkg/hwcatalog`; clockprobe fails a card below 95% of these (`CLOCKPROBE_MIN_SPEC_PCT`) |
 
 ## R0. Prerequisites
@@ -25,8 +29,8 @@ the first run instead of an Error.
 On the host:
 
 - An NVIDIA driver that supports CUDA 13.0, the base of every sm-coded runner
-  image except `nccl` and `gpudirect-rdma` (CUDA 12.9.1). The only driver this
-  project has run the images on is 580.82.09, on GB10. Record yours.
+  image except `nccl` and `gpudirect-rdma` (CUDA 12.9.1). This project has run
+  the images on 580.82.09 (GB10) and 595.112.07 (this part). Record yours.
 - The NVIDIA Container Toolkit, so `libcuda.so.1` is injected: the images ship
   no NVIDIA libraries ([vendors/nvidia.md](../vendors/nvidia.md#what-has-to-be-on-the-node)).
 - Kernel modules: `nvidia`, `nvidia_uvm` and `nvidia_modeset` loaded. Record
@@ -122,7 +126,10 @@ named `rtx-pro-6000-<what>.<ext>`, in the directory the table names.
 
 ## R5. Measured thresholds
 
-There is no predicted RTX PRO 6000 sample on main. Either:
+One node shape has a measured profile: `config/samples/measured-rtx-pro-6000.yaml`
+(4 Server Edition cards behind one Gen5 switch, calibrated from five runs, then
+passed gated). Its floors belong to that shape. For any other, there is no
+predicted RTX PRO 6000 sample on main. Either:
 
 - generate one with `burnin profile generate --platform rtx-pro-6000` (it
   marks every object `provenance: generated`), or
