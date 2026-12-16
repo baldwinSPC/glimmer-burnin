@@ -26,6 +26,8 @@
 # number would be a verdict nobody verified. Add one per variant once a
 # known-good node has reported it, for example:
 #   - {metric: busBandwidthGBs, comparison: GreaterThanOrEqual, value: "<measured>"}
+# Measured floors per GPU class live beside this file:
+#   measured-rtx-pro-6000-nccl-node-pcie.yaml  RTX PRO 6000 Blackwell Server, 4 GPUs, one Gen5 switch
 # Both transport labels are read from NCCL's own log text and are not verified
 # against a capture from real hardware.
 #

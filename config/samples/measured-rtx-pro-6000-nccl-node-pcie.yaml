@@ -1,0 +1,81 @@
+# nccl-node-pcie.yaml with MEASURED bus-bandwidth floors for one GPU class:
+# NVIDIA RTX PRO 6000 Blackwell Server Edition (10de:2bb5), 4 GPUs behind one
+# PCIe Gen5 switch on a single Gen5 x16 root port, no NVLink, NCCL 2.27.7,
+# driver 595.112.07, nccl runner v0.11.1-unverified
+# (sha256:c4bcf2f8ba13c5ee3a69f120403ed0539a3687ba9b0ae7c574533f1c2410903c).
+#
+# The floors come from `burnin calibrate --repeat 5` on one healthy node
+# (2026-12-16; inputs sha256:c9a3665ace165d289160645cf2be425e2eea5c2713951bc3fe2f096fd9e6a4cf),
+# rule floor = p5 - max(3 * 1.4826 * MAD, 0.02 * |median|):
+#
+#   cell  runs (peak busBandwidthGBs)          floor
+#   p2p   40.80 40.81 40.84 40.81 40.73        39.92
+#   shm    5.25  5.23  5.23  5.23  5.23        5.125
+#
+# The sanitised runs, the calibrate report and its output profile are in
+# testdata/hardware/rtx-pro-6000/r5-nccl-calibrate/.
+#
+# These numbers belong to THIS topology. The shm cell stages every hop through
+# host memory over the one shared x16 uplink, and the p2p cell is a ring through
+# one switch. A node whose GPUs sit on separate root ports, a different PCIe
+# generation, or NVLink needs its own calibration: start from
+# nccl-node-pcie.yaml, not from these floors.
+#
+# Names differ from nccl-node-pcie.yaml so the two can be applied together.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: nccl-node-pcie-rtx-pro-6000
+  annotations:
+    burnin.glimmer.ai/provenance: calibrated
+    burnin.glimmer.ai/platform: rtx-pro-6000
+spec:
+  failFast: false
+  tests:
+    - testRef: nccl-node-pcie-rtx-pro-6000
+      variants:
+        - name: p2p
+          axes: {transport: p2p}
+          env:
+            - {name: NCCL_P2P_LEVEL, value: SYS}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: p2p}
+          thresholds:
+            - {metric: busBandwidthGBs, comparison: GreaterThanOrEqual, value: "39.92"}
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+        - name: shm
+          axes: {transport: shm}
+          env:
+            - {name: NCCL_P2P_DISABLE, value: "1"}
+            - {name: BURNIN_NCCL_EXPECT_TRANSPORT, value: shm}
+          thresholds:
+            - {metric: busBandwidthGBs, comparison: GreaterThanOrEqual, value: "5.125"}
+            - {metric: miscompares, comparison: Equal, value: "0"}
+            - {metric: ncclTransportMatches, comparison: Equal, value: "1"}
+  sinks: []
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: nccl-node-pcie-rtx-pro-6000
+  annotations:
+    burnin.glimmer.ai/provenance: calibrated
+    burnin.glimmer.ai/platform: rtx-pro-6000
+spec:
+  kind: nccl
+  scope: Node
+  durationSeconds: 60
+  runner:
+    env:
+      # The sweep the floors were measured on (the runner's default on that
+      # image, pinned here so the peak busBandwidthGBs is read over the same
+      # sizes; both cells peaked at 8 MiB to 256 MiB).
+      - name: BURNIN_NCCL_SIZES
+        value: "8,1048576,8388608,67108864,268435456"
+  thresholds:
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
