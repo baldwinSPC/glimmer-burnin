@@ -329,3 +329,44 @@ func sha256hex(b []byte) string {
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:])
 }
+
+// A threshold `burnin predict` marked predicted is no longer a prediction once
+// the runs replaced its value: left marked, every pass against the calibrated
+// floor reports as provisional. A gate no run measured keeps both its
+// predicted value and its mark.
+func TestCalibrateClearsPredictedMarkOnlyFromMeasuredGates(t *testing.T) {
+	fixedClock(t)
+	src, _ := os.ReadFile(calibratePredicted)
+	body := strings.Replace(string(src), "      value: \"32\"\n", "      value: \"32\"\n      provenance: predicted\n", 1)
+	body = strings.Replace(body, "      value: \"225\"\n      applicability: RequiredIfMeasurable\n",
+		"      value: \"225\"\n      applicability: RequiredIfMeasurable\n      provenance: predicted\n", 1)
+	if strings.Count(body, "      provenance: predicted\n") != 2 {
+		t.Fatal("the fixture no longer has the thresholds this test marks")
+	}
+	p := filepath.Join(t.TempDir(), "p.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "c.yaml")
+	args := []string{"-f", p, "--out", out}
+	for _, d := range writeCalibRuns(t, cleanRuns()) {
+		args = append(args, "--results-dir", d)
+	}
+	if _, err := runCalibrateCapturing(t, args); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSuite([]string{out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := map[string]api.Threshold{}
+	for _, x := range s.Tests["node-memory-bw"].Spec.Thresholds {
+		th[x.Metric] = x
+	}
+	if g := th["hostToDeviceBandwidthGBs"]; g.Value == "32" || g.Provenance != "" {
+		t.Errorf("measured gate = %+v, want a calibrated value with no predicted mark", g)
+	}
+	if g := th["peerReadBandwidthGBs"]; g.Value != "225" || g.Provenance != contract.ProvenancePredicted {
+		t.Errorf("unmeasured gate = %+v, want the predicted value and mark kept", g)
+	}
+}

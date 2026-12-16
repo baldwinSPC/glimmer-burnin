@@ -225,7 +225,7 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 
 | Platform | Runs today | Missing on this platform specifically |
 |---|---|---|
-| RTX PRO 6000 Blackwell (sm_120) | Every CUDA runner, including compute-smoke and gemm-sweep (SM12x). | Qualification captures (#648, #597). No NVLink; Node-scope NCCL over PCIe (#598). |
+| RTX PRO 6000 Blackwell (sm_120) | Every CUDA runner, including compute-smoke and gemm-sweep (SM12x). | Bare-metal qualification on one 4-GPU node is committed: the calibrated profile `config/samples/measured-rtx-pro-6000.yaml` and sanitised runs in `testdata/hardware/rtx-pro-6000/`. Still open: the operator half and `dcgm-diag` (#648), verified publishes of the images it ran (#597). No NVLink; Node-scope NCCL over PCIe (#598). |
 | HGX H100/H200 (sm_90) | Soak family, clockprobe, memory-bw, vram-pattern, dcgm-diag, nccl, fabric runners, link soaks. compute-smoke is a Skip; gemm-sweep is partial. | NVLink switch counters (#660, #679). Captures (#772). |
 | HGX B300 (sm_103) | Soak family through the sm_100 family cubins. compute-smoke through the `compute-smoke-sm10x` image. memory-bw, link soaks. dcgm-diag depends on the site's DCGM. | gemm-sweep is an Error without an SM10x FP4 path (#651). NVLink (#660). Captures (#773). |
 | GB300 NVL72 (sm_103, Grace) | As B300 per tray. Fabric runners. | Scale-up domain and IMEX (#675). Switch trays (#679). Rack power and CDU (#954). Grace CPU sensors (#951). |

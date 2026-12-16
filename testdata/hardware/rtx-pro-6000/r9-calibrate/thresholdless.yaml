@@ -1,0 +1,63 @@
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  annotations:
+    burnin.glimmer.ai/catalog-part: NVIDIA RTX PRO 6000 Blackwell Server Edition (10de:2bb5)
+    burnin.glimmer.ai/device-count-source: --gpus
+    burnin.glimmer.ai/platform: rtx-pro-6000
+    burnin.glimmer.ai/provenance: generated
+  name: rtx-pro-6000-acceptance
+spec:
+  tests:
+  - inline:
+      durationSeconds: 30
+      kind: host-health
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        hostPaths:
+        - mountPath: /dev/kmsg
+          path: /dev/kmsg
+          type: CharDevice
+        image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.1-unverified@sha256:cb3dd4e13dc525e28536dbb57080c855787078eaf4b618e210a37f67828cabb3
+        privileged: true
+        runAsUser: 0
+      scope: Node
+  - inline:
+      durationSeconds: 300
+      kind: clockprobe
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        image: ghcr.io/baldwinspc/glimmer-burnin-clockprobe:v0.11.1-unverified@sha256:c63cecdea14a07de8bad318dd8c815a87bea439cec965fd8287b7f6c71e5ef7f
+      scope: Node
+  - inline:
+      durationSeconds: 600
+      kind: gpu-burn
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        image: ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:v0.11.1-unverified@sha256:7c9e3ff27dae23f2ab7857619dadec5e9b6f9d389a2e3bbcf351a9c22d8f22df
+      scope: Node
+  - testRef: predicted-10de-2bb5-memory-bw
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  annotations:
+    burnin.glimmer.ai/basis: pkg/hwcatalog entry 10de:2bb5 (NVIDIA RTX PRO 6000 Blackwell
+      Server Edition); floors at most 0.5 x peak; see each threshold's comment
+    burnin.glimmer.ai/provenance: predicted
+  name: predicted-10de-2bb5-memory-bw
+spec:
+  durationSeconds: 180
+  kind: memory-bw
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.11.1-unverified@sha256:a7e6c4c81e6b146ce5388815a346a14b1d0b64ee282452bb9c11a39a696516d3
+  scope: Node

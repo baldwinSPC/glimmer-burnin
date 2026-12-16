@@ -1,0 +1,155 @@
+# MEASURED acceptance profile for one GPU class: NVIDIA RTX PRO 6000 Blackwell
+# Server Edition (10de:2bb5), 4 GPUs behind one PCIe Gen5 switch on a single
+# Gen5 x16 root port, no NVLink.
+#
+# Host software it was measured on (testdata/hardware/rtx-pro-6000/host-versions.txt):
+# driver 595.112.07 (CUDA 13.2), kernel 6.8.0-151-generic, Ubuntu 24.04.5,
+# Docker 29.10.2, NVIDIA Container Toolkit 1.20.2; no DCGM installed. Runner
+# images are the v0.11.1-unverified digests pinned below, the same ones in
+# testdata/hardware/rtx-pro-6000/images.lock.
+#
+# `burnin profile generate --platform rtx-pro-6000 --gpus 4`, run thresholdless
+# five times and calibrated with `burnin calibrate` (2026-12-13; inputs
+# sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1),
+# rule floor = p5 - max(3 * 1.4826 * MAD, 0.02 * |median|), ceiling = p95 + the
+# same margin, fault counters Equal 0:
+#
+#   test         metric                     runs 1-5                         gate
+#   host-health  thermalMarginC             62 43 43 43 43                   >= 42.14
+#   host-health  powerLimitRatioPct         100 x 5                          >= 98
+#   clockprobe   sustainedClockSpreadPct    2.40 2.35 2.65 2.61 2.61         <= 2.82
+#   gpu-burn     sustainedClockSpreadPct    1.71 1.70 1.76 1.85 1.85         <= 2.117
+#   memory-bw    hostToDeviceBandwidthGBs   43.13 42.90 43.16 43.05 42.87    >= 42.01
+#   memory-bw    deviceToHostBandwidthGBs   46.09 47.78 47.80 48.03 47.51    >= 45.26
+#
+# A separate gated run of this profile (2026-12-16, CLI built from main) passed
+# 4 of 4: thermalMarginC 66, powerLimitRatioPct 100, clockprobe spread 1.43,
+# gpu-burn spread 1.12, H2D 43.13, D2H 48.00, xidEvents 0.
+#
+# Evidence, sanitised with `burnin sanitize` (the node's directory is node-b;
+# inside, its name is a pseudonym that differs per run):
+#   testdata/hardware/rtx-pro-6000/r9-calibrate/        the five runs, the
+#       thresholdless input, calibrate's output profile and its report
+#   testdata/hardware/rtx-pro-6000/r9-calibrated-gated/ the gated run
+#
+# Two edits to calibrate's output, both in the memory-bw test:
+#   - its two floors no longer carry `provenance: predicted`. They were
+#     measured; calibrate kept the predicted mark when it replaced the value,
+#     so the gated run reported provisionalThresholds (fixed in the same change).
+#   - nothing else: the test keeps the name `burnin predict` gave it, so the
+#     results in the evidence directories match it.
+# The calibration annotation's "model" reads amd:0x13c0, the CPU's integrated
+# GPU, because node telemetry counted it as an accelerator at the time (#1133,
+# since fixed). The part measured is 10de:2bb5.
+#
+# These numbers belong to THIS node shape. Another chassis, another PCIe
+# topology, the Workstation editions (10de:2bb1, 10de:2bb4) or a different
+# GPU count needs its own calibration; start from
+# `burnin profile generate --platform rtx-pro-6000`, not from these floors.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"amd:0x13c0","date":"2026-12-13","inputsDigest":"sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1","from":"generated","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
+    burnin.glimmer.ai/catalog-part: NVIDIA RTX PRO 6000 Blackwell Server Edition (10de:2bb5)
+    burnin.glimmer.ai/device-count-source: --gpus
+    burnin.glimmer.ai/platform: rtx-pro-6000
+    burnin.glimmer.ai/provenance: calibrated
+  name: rtx-pro-6000-acceptance
+spec:
+  tests:
+  - inline:
+      durationSeconds: 30
+      kind: host-health
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        hostPaths:
+        - mountPath: /dev/kmsg
+          path: /dev/kmsg
+          type: CharDevice
+        image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.1-unverified@sha256:cb3dd4e13dc525e28536dbb57080c855787078eaf4b618e210a37f67828cabb3
+        privileged: true
+        runAsUser: 0
+      scope: Node
+      thresholds:
+      - comparison: Equal
+        metric: xidEvents
+        value: "0"
+      - applicability: RequiredIfMeasurable
+        comparison: GreaterThanOrEqual
+        metric: thermalMarginC
+        value: "42.14"
+      - applicability: RequiredIfMeasurable
+        comparison: Equal
+        metric: pcieLinkWidthDeficit
+        value: "0"
+      - applicability: RequiredIfMeasurable
+        comparison: GreaterThanOrEqual
+        metric: powerLimitRatioPct
+        value: "98"
+  - inline:
+      durationSeconds: 300
+      kind: clockprobe
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        image: ghcr.io/baldwinspc/glimmer-burnin-clockprobe:v0.11.1-unverified@sha256:c63cecdea14a07de8bad318dd8c815a87bea439cec965fd8287b7f6c71e5ef7f
+      scope: Node
+      thresholds:
+      - applicability: RequiredIfMeasurable
+        comparison: LessThanOrEqual
+        metric: sustainedClockSpreadPct
+        value: "2.82"
+      - comparison: Equal
+        metric: deviceCount
+        value: "4"
+  - inline:
+      durationSeconds: 600
+      kind: gpu-burn
+      resources:
+        limits:
+          nvidia.com/gpu: "4"
+      runner:
+        image: ghcr.io/baldwinspc/glimmer-burnin-gpu-burn:v0.11.1-unverified@sha256:7c9e3ff27dae23f2ab7857619dadec5e9b6f9d389a2e3bbcf351a9c22d8f22df
+      scope: Node
+      thresholds:
+      - applicability: RequiredIfMeasurable
+        comparison: LessThanOrEqual
+        metric: sustainedClockSpreadPct
+        value: "2.117"
+      - comparison: Equal
+        metric: deviceCount
+        value: "4"
+  - testRef: predicted-10de-2bb5-memory-bw
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  annotations:
+    burnin.glimmer.ai/calibration: '{"n":5,"nodes":1,"model":"amd:0x13c0","date":"2026-12-13","inputsDigest":"sha256:561476d8bc74ddfa5295ea9aa8fe0ce31e323af402cd1edf2761613cb4376af1","from":"generated","k":3,"margin":0.02,"rule":"floor=p5-max(k*1.4826*MAD,margin*|median|);
+      ceiling=p95+max(k*1.4826*MAD,margin*|median|); counters stay Equal 0"}'
+    burnin.glimmer.ai/predicted-basis: pkg/hwcatalog entry 10de:2bb5 (NVIDIA RTX PRO
+      6000 Blackwell Server Edition); floors at most 0.5 x peak; see each threshold's
+      comment
+    burnin.glimmer.ai/provenance: calibrated
+  name: predicted-10de-2bb5-memory-bw
+spec:
+  durationSeconds: 180
+  kind: memory-bw
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-bw:v0.11.1-unverified@sha256:a7e6c4c81e6b146ce5388815a346a14b1d0b64ee282452bb9c11a39a696516d3
+  scope: Node
+  thresholds:
+  - comparison: GreaterThanOrEqual
+    metric: hostToDeviceBandwidthGBs
+    value: "42.01"
+  - comparison: GreaterThanOrEqual
+    metric: deviceToHostBandwidthGBs
+    value: "45.26"

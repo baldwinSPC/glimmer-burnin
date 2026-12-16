@@ -1,0 +1,66 @@
+[
+  {
+    "computeCap": "12.0",
+    "index": 0,
+    "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "pciBusId": "0000:03:00.0",
+    "values": {
+      "gpu_temp_c": 41,
+      "mem_app_clock_default_pct": 100,
+      "mem_clock_pct": 100,
+      "min_sm_clock_pct": 95.967078189300409,
+      "sm_app_clock_default_pct": 100,
+      "sustained_clock_pct": 96.04602861307842,
+      "throttle_events": 0,
+      "throttled_samples": 0
+    }
+  },
+  {
+    "computeCap": "12.0",
+    "index": 1,
+    "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "pciBusId": "0000:04:00.0",
+    "values": {
+      "gpu_temp_c": 43,
+      "mem_app_clock_default_pct": 100,
+      "mem_clock_pct": 100,
+      "min_sm_clock_pct": 93.209876543209873,
+      "sm_app_clock_default_pct": 100,
+      "sustained_clock_pct": 93.505245643448646,
+      "throttle_events": 0,
+      "throttled_samples": 0
+    }
+  },
+  {
+    "computeCap": "12.0",
+    "index": 2,
+    "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "pciBusId": "0000:05:00.0",
+    "values": {
+      "gpu_temp_c": 43,
+      "mem_app_clock_default_pct": 100,
+      "mem_clock_pct": 100,
+      "min_sm_clock_pct": 93.209876543209873,
+      "sm_app_clock_default_pct": 100,
+      "sustained_clock_pct": 93.690542683435737,
+      "throttle_events": 0,
+      "throttled_samples": 0
+    }
+  },
+  {
+    "computeCap": "12.0",
+    "index": 3,
+    "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "pciBusId": "0000:06:00.0",
+    "values": {
+      "gpu_temp_c": 40,
+      "mem_app_clock_default_pct": 100,
+      "mem_clock_pct": 100,
+      "min_sm_clock_pct": 95.679012345679013,
+      "sm_app_clock_default_pct": 100,
+      "sustained_clock_pct": 95.965305476416589,
+      "throttle_events": 0,
+      "throttled_samples": 0
+    }
+  }
+]
