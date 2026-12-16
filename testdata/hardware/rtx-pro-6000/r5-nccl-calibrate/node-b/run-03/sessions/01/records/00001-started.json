@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-16T05:31:25.231114267Z",
+  "kind": "started",
+  "record": {
+    "attempt": 1,
+    "container": "<REDACTED-SECRET>",
+    "startedAt": "2026-12-16T05:31:25.231107086Z",
+    "test": "nccl-node-pcie-p2p"
+  }
+}
