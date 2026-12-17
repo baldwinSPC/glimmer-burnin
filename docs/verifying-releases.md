@@ -13,9 +13,9 @@ the file.
 ## Verify an archive
 
 ```sh
-cosign verify-blob burnin_0.11.0_linux_amd64.tar.gz \
-  --signature burnin_0.11.0_linux_amd64.tar.gz.sig \
-  --certificate burnin_0.11.0_linux_amd64.tar.gz.pem \
+cosign verify-blob burnin_0.11.1_linux_amd64.tar.gz \
+  --signature burnin_0.11.1_linux_amd64.tar.gz.sig \
+  --certificate burnin_0.11.1_linux_amd64.tar.gz.pem \
   --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/release-cli\.yml@refs/tags/v' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
 ```
@@ -33,7 +33,7 @@ Each archive also has a SLSA build provenance attestation, stored by GitHub.
 With the [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify burnin_0.11.0_linux_amd64.tar.gz \
+gh attestation verify burnin_0.11.1_linux_amd64.tar.gz \
   --repo baldwinSPC/glimmer-burnin \
   --signer-workflow baldwinSPC/glimmer-burnin/.github/workflows/release-cli.yml
 ```
