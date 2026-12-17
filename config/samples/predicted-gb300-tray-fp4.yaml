@@ -1,14 +1,15 @@
-# GB300 tray, FP4 on CC 10.3 (#651, G3.5): the sm10x compute-smoke burst.
+# GB300 tray, FP4 on CC 10.3 (#651, G3.5): the sm10x compute-smoke burst,
+# then #651's five gemm-sweep precision cells on the sm10x gemm-sweep image.
 #
 #   burnin run -f predicted-gb300-tray-fp4.yaml --node tray-NN --results-dir "$SCRATCH/r/fp4/tray-NN"
 #
-# NOT HERE YET: #651's per-precision gemm-sweep cells. gemm-sweep-sm10x has
-# never been published, so no digest exists to pin and `burnin run` would
-# refuse the test. Once it is, add a gemm-sweep test on that image with
-# durationSeconds 60 and variants fp4, fp8, bf16, tf32 and fp64 on the
-# precision axis (variant-sweep.yaml shows the shape). #651 passes each cell
-# on GEMM_SWEEP_PASS and max_relative_error (fp4 <= 0.01, others <= 1e-6), and
-# the `cuobjdump -sass` check for tcgen05 is made on the image off-rack.
+# #651 passes each gemm-sweep cell on GEMM_SWEEP_PASS and max_relative_error:
+# fp4 <= 0.01 (its BF16 output carries compute-smoke's measured 1% bound),
+# every other cell <= 1e-6 (integer-grid operands match the double reference
+# exactly; runners/gemm-sweep/README.md).
+# The `cuobjdump -sass` check for tcgen05 is made on the image off-rack. No
+# throughput floor: gemm-sweep-sm10x's achievedTflops is not a peak figure,
+# and a GB300 baseline is unpublished — calibrate.
 #
 # PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
 # compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
@@ -27,10 +28,10 @@
 # Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
 # into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
 #
-# IMAGES. Every image named here has a linux/arm64 manifest (checked with
-# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
-# build predates the 2026-12-14 changes the GB300 issues test; replace it with
-# a build from main before a window that counts.
+# IMAGES. Every image named here has a linux/arm64 manifest (checked against
+# the registry, 2026-12-17). The v0.11.3-unverified images were published from
+# main on 2026-12-17, after the 2026-12-14 changes the GB300 issues test, and
+# are unverified on hardware: none has run on a GB300.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -43,9 +44,32 @@ spec:
   scope: Node
   runner:
     # The sm10x build: the default compute-smoke image has no CC 10.x code.
-    # v0.11.1-unverified: predates the runners/common header changes.
-    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.1-unverified@sha256:46b7e4a8e14a76b7905c43242b721538a9d8845f3a67314846a29bbbf34c3fe8
+    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.3-unverified@sha256:7435f4b99bf9461331c3641cd41ef71fab5f7ab85352e8300939f88e4e49ad24
   thresholds:
+    - {metric: nonfiniteCount, comparison: Equal, value: "0"}
+    - {metric: deviceCount, comparison: Equal, value: "4"}
+  resources:
+    limits:
+      nvidia.com/gpu: "4"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-fp4-gemm-sweep
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "#651 acceptance: max_relative_error fp4 <= 0.01, other cells <= 1e-6 (runners/gemm-sweep/README.md); DGX GB user guide: 4 GPUs per compute tray"
+spec:
+  kind: gemm-sweep
+  scope: Node
+  durationSeconds: 60
+  runner:
+    # The sm10x build: the default gemm-sweep image is SM12x and is an Error
+    # (exit 3) on every cell on CC 10.3.
+    image: ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep-sm10x:v0.11.3-unverified@sha256:a79ef9195a61c73057ffaa15683751d22312dfc6d6d025f70205ead33a8d7d56
+  # The exact-match cells' gate; the fp4 variant replaces it.
+  thresholds:
+    - {metric: maxRelativeError, comparison: LessThanOrEqual, value: "1e-6"}
     - {metric: nonfiniteCount, comparison: Equal, value: "0"}
     - {metric: deviceCount, comparison: Equal, value: "4"}
   resources:
@@ -58,9 +82,28 @@ metadata:
   name: gb300-tray-fp4
   annotations:
     burnin.glimmer.ai/provenance: predicted
-    burnin.glimmer.ai/basis: "see the test"
+    burnin.glimmer.ai/basis: "see each test"
 spec:
   failFast: false
   tests:
     - testRef: gb300-tray-fp4-compute-smoke
+    - testRef: gb300-tray-fp4-gemm-sweep
+      variants:
+        # A variant's thresholds REPLACE the test's, so fp4 restates all three.
+        - name: fp4
+          axes: {precision: fp4}
+          thresholds:
+            - {metric: maxRelativeError, comparison: LessThanOrEqual, value: "0.01"}
+            - {metric: nonfiniteCount, comparison: Equal, value: "0"}
+            - {metric: deviceCount, comparison: Equal, value: "4"}
+        - name: fp8
+          axes: {precision: fp8}
+        - name: bf16
+          axes: {precision: bf16}
+        - name: tf32
+          axes: {precision: tf32}
+        # GB300 FP64 is about 1.39 TFLOPS per GPU (pkg/hwcatalog), so a low
+        # figure here is the part, not a fault; nothing gates throughput.
+        - name: fp64
+          axes: {precision: fp64}
   sinks: []

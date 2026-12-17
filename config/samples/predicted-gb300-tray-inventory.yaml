@@ -24,10 +24,10 @@
 # Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
 # into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
 #
-# IMAGES. Every image named here has a linux/arm64 manifest (checked with
-# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
-# build predates the 2026-12-14 changes the GB300 issues test; replace it with
-# a build from main before a window that counts.
+# IMAGES. Every image named here has a linux/arm64 manifest (checked against
+# the registry, 2026-12-17). The v0.11.3-unverified images were published from
+# main on 2026-12-17, after the 2026-12-14 changes the GB300 issues test, and
+# are unverified on hardware: none has run on a GB300.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -66,9 +66,7 @@ spec:
   kind: fingerprint-probe
   scope: Node
   runner:
-    # v0.11.1-unverified: predates the #955 / #1209 keys (kernelRelease,
-    # amdgpuDriverVersion, rocmVersion).
-    image: ghcr.io/baldwinspc/glimmer-burnin-fingerprint-probe:v0.11.1-unverified@sha256:8d27679defeec97e5a03838751fa82e39f4d3fe29574e5fe8aef36353b4deb94
+    image: ghcr.io/baldwinspc/glimmer-burnin-fingerprint-probe:v0.11.3-unverified@sha256:324fe3e322892e3eb2a88eadd12a5981498c8a98292dc27df0adaa09a4417b7e
     hostPaths:
       - path: /sys
         mountPath: /host/sys
