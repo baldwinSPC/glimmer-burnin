@@ -89,8 +89,10 @@ jobs:
       # binary nothing verified. The release job needs this one, and this job
       # holds no token that can write anything, so a test that executes
       # hostile code from the tagged commit has nothing to steal.
+      # -timeout 30m, as in ci.yml: ./runners outlasts go test's default 10m
+      # per package, and v0.11.0's CLI assets went unpublished when it did.
       - name: Test
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -timeout 30m
 
       # And the vulnerability scan, for the same reason and one more.
       #

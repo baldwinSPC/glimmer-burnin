@@ -167,7 +167,7 @@ jobs:
       - name: C++ unit tests (ASan + UBSan)
         env:
           BURNIN_CXX_SANITIZE: "1"
-        run: go test ./runners -run TestCxxUnitTests -count=1 -v
+        run: go test ./runners -run TestCxxUnitTests -count=1 -v -timeout 30m
 
       - name: clang-tidy (host-only C++)
         run: |
@@ -999,7 +999,7 @@ jobs:
         run: |
           set -euo pipefail
           runners/common/conformance-stage run "$KIND" "$IMAGE" "$BURNIN_IMAGE_STAGE_DIR"
-          go test ./runners -run '^TestImageStageNoDevice$' -count=1 -v
+          go test ./runners -run '^TestImageStageNoDevice$' -count=1 -v -timeout 30m
           test -f "$BURNIN_IMAGE_STAGE_DIR/judged" || {
             echo "TestImageStageNoDevice did not judge ${KIND}'s run; the stage proves nothing"
             exit 1
