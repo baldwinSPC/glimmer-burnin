@@ -1,0 +1,126 @@
+# GB300 tray, host side: Grace CPU and LPDDR5X, no GPU load (#951, #719).
+#
+#   burnin run -f predicted-gb300-tray-host.yaml --node tray-NN --results-dir "$SCRATCH/r/host/tray-NN"
+#
+# About 22 min. Never run beside a GPU profile on Grace: CPU load moves the
+# GPU clock (#534). memory-stress covers at least half of MemAvailable, so
+# confirm nothing else is resident on a shared host.
+#
+# PREDICTED — NOT MEASURED. Written for `burnin run` on ONE GB300 NVL72
+# compute tray (bare metal, arm64): 2 Grace CPUs and 4 Blackwell Ultra GPUs
+# (CC 10.3) per tray, 18 trays per rack. Nothing here has run on a GB300. Each
+# gate is either a vendor figure, a counter a healthy part holds at zero, or a
+# coverage floor no vendor publishes, marked "unpublished — calibrate": replace
+# those from measured runs and drop the provenance annotation when you do.
+#
+# Sources (checked 2026-12-16; the same values as pkg/hwcatalog and
+# predicted-gb300-nvl72-tray.yaml):
+#   NVIDIA DGX GB rack scale user guide, Hardware: 18 compute trays, each
+#     with 2 Grace CPUs and 4 GPUs.
+#   NVIDIA technical blog, Inside NVIDIA Blackwell Ultra: NVLink 5 at 1.8 TB/s
+#     bidirectional per GPU over 18 links; NVLink-C2C to Grace.
+#
+# Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
+# into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
+#
+# IMAGES. Every image named here has a linux/arm64 manifest (checked with
+# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
+# build predates the 2026-12-14 changes the GB300 issues test; replace it with
+# a build from main before a window that counts.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-grace-cpu
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "fmaCoreMismatches, cpuThrottleEventsDelta and cpuMceUncorrected are zero on any healthy part; no Grace figure is gated"
+spec:
+  kind: cpu-bench
+  scope: Node
+  durationSeconds: 60
+  runner:
+    # v0.11.1-unverified: predates the #1189 power1_average fix.
+    image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:v0.11.1-unverified@sha256:01fd84e79c4f3e7b3e8305ab82b7f556c657e360a4d01ca42b839c61ac811d4d
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: fmaCoreMismatches, comparison: Equal, value: "0"}
+    - {metric: cpuThrottleEventsDelta, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+    - {metric: cpuMceUncorrected, comparison: Equal, value: "0"}
+    # NOT gated, recorded (#951): Grace power and temperature. A per-socket
+    # power ceiling is unpublished — calibrate.
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-grace-memory-stress
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "error counters are zero on any healthy part; the 50% coverage floors are unpublished — calibrate"
+spec:
+  kind: memory-stress
+  scope: Node
+  durationSeconds: 600
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-stress:v0.11.2-unverified@sha256:ba29ef7a22032d11f8fe8f369762b4dc2e91fd3e7994eb421a9665c3bf2c34e7
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: memoryErrors, comparison: Equal, value: "0"}
+    - {metric: miscompares, comparison: Equal, value: "0"}
+    # Unpublished — calibrate.
+    - {metric: memoryAvailableCoveredPct, comparison: GreaterThanOrEqual, value: "50"}
+    - {metric: memoryNodeMinCoveredPct, comparison: GreaterThanOrEqual, value: "50", applicability: RequiredIfMeasurable}
+    # #719: n/a when the tray has no EDAC memory controller; the verdict then
+    # says so instead of passing on a missing reading.
+    - {metric: dimmUncorrectedDelta, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb300-tray-grace-memory-retention
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "bit flips are zero on any healthy part; the 25% coverage floors are unpublished — calibrate"
+spec:
+  kind: memory-retention
+  scope: Node
+  durationSeconds: 600
+  runner:
+    # v0.11.1-unverified: predates the #1179 PR_MCE_KILL_LATE change.
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:v0.11.1-unverified@sha256:4651e093072076bc5ec16f0486fee255cf3a06222d9a0ba03848bd569f4ae492
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - {metric: retentionBitFlips, comparison: Equal, value: "0"}
+    # Unpublished — calibrate.
+    - {metric: retentionCoveredPct, comparison: GreaterThanOrEqual, value: "25"}
+    - {metric: retentionNodeMinCoveredPct, comparison: GreaterThanOrEqual, value: "25", applicability: RequiredIfMeasurable}
+    - {metric: dimmUncorrectedDelta, comparison: Equal, value: "0", applicability: RequiredIfMeasurable}
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb300-tray-host
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+    burnin.glimmer.ai/basis: "see each test"
+spec:
+  failFast: false
+  tests:
+    - testRef: gb300-tray-grace-cpu
+    - testRef: gb300-tray-grace-memory-stress
+    - testRef: gb300-tray-grace-memory-retention
+  sinks: []

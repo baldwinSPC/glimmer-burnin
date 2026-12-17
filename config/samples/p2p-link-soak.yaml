@@ -3,6 +3,9 @@
 # one link at a time, and the receiver checks every word that crossed. See
 # runners/p2p-link-soak/README.md for what a pass claims.
 #
+# GB300 NVL72: a compute tray has 4 GPUs, not the 8 asked for below.
+# predicted-gb300-tray-nvlink.yaml is the tray profile for `burnin run`.
+#
 # The gates below are fault counters a healthy node holds at 0, safe on day
 # one. A node whose GPUs cannot all reach each other is an Error naming the
 # pair, never a pass over the pairs that worked, so schedule this kind only on
