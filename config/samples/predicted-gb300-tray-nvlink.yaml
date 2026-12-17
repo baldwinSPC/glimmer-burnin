@@ -23,10 +23,10 @@
 # Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
 # into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
 #
-# IMAGES. Every image named here has a linux/arm64 manifest (checked with
-# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
-# build predates the 2026-12-14 changes the GB300 issues test; replace it with
-# a build from main before a window that counts.
+# IMAGES. Every image named here has a linux/arm64 manifest (checked against
+# the registry, 2026-12-17). The v0.11.3-unverified images were published from
+# main on 2026-12-17, after the 2026-12-14 changes the GB300 issues test, and
+# are unverified on hardware: none has run on a GB300.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -39,8 +39,7 @@ spec:
   scope: Node
   durationSeconds: 1800
   runner:
-    # v0.11.1-unverified: predates the NVLink 5 fields (#1189, #1194).
-    image: ghcr.io/baldwinspc/glimmer-burnin-p2p-link-soak:v0.11.1-unverified@sha256:cb8005fbdf19fbbe54b1f49395c007be0449bb5a8c42672ecec6479da41b221f
+    image: ghcr.io/baldwinspc/glimmer-burnin-p2p-link-soak:v0.11.3-unverified@sha256:dea13e822601bd184914b6a7bfa2f4f57d032680ffbc7e14d55b5e9fe8b1936f
     privileged: true
     runAsUser: 0
     hostPaths:

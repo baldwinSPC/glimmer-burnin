@@ -23,10 +23,10 @@
 # Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
 # into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
 #
-# IMAGES. Every image named here has a linux/arm64 manifest (checked with
-# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
-# build predates the 2026-12-14 changes the GB300 issues test; replace it with
-# a build from main before a window that counts.
+# IMAGES. Every image named here has a linux/arm64 manifest (checked against
+# the registry, 2026-12-17). The v0.11.3-unverified images were published from
+# main on 2026-12-17, after the 2026-12-14 changes the GB300 issues test, and
+# are unverified on hardware: none has run on a GB300.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -39,8 +39,7 @@ spec:
   scope: Node
   durationSeconds: 60
   runner:
-    # v0.11.1-unverified: predates the #1189 power1_average fix.
-    image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:v0.11.1-unverified@sha256:01fd84e79c4f3e7b3e8305ab82b7f556c657e360a4d01ca42b839c61ac811d4d
+    image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:v0.11.3-unverified@sha256:a200c33b8ccf2c491dfa7a4ba5bc5acef83a89d95097e7758bce79cd60ce2b02
     privileged: true
     runAsUser: 0
     hostPaths:
@@ -95,8 +94,7 @@ spec:
   scope: Node
   durationSeconds: 600
   runner:
-    # v0.11.1-unverified: predates the #1179 PR_MCE_KILL_LATE change.
-    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:v0.11.1-unverified@sha256:4651e093072076bc5ec16f0486fee255cf3a06222d9a0ba03848bd569f4ae492
+    image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:v0.11.3-unverified@sha256:a4ee52388c43060dbfb207a9acd38c077870355a46139edae36a1794f6886754
     privileged: true
     runAsUser: 0
     hostPaths:

@@ -27,10 +27,10 @@
 # Every gpu count is 4. The general samples ask for 8, which `burnin run` turns
 # into --gpus "device=0,...,7" and the runtime refuses on a 4-GPU tray.
 #
-# IMAGES. Every image named here has a linux/arm64 manifest (checked with
-# `crane manifest`, 2026-12-16). Where a line says "v0.11.1-unverified", that
-# build predates the 2026-12-14 changes the GB300 issues test; replace it with
-# a build from main before a window that counts.
+# IMAGES. Every image named here has a linux/arm64 manifest (checked against
+# the registry, 2026-12-17). The v0.11.3-unverified images were published from
+# main on 2026-12-17, after the 2026-12-14 changes the GB300 issues test, and
+# are unverified on hardware: none has run on a GB300.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -43,8 +43,7 @@ spec:
   scope: Node
   durationSeconds: 300
   runner:
-    # v0.11.1-unverified: predates the runners/common header changes.
-    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:v0.11.1-unverified@sha256:371a31991f64dea1f94cd9926bda537db5e74672c026a8fe3614b97fdba65619
+    image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:v0.11.3-unverified@sha256:ccd43fb4a9e598f65ba4b4c4dac95e77b9749d27eb8f7d1995c723a674fce254
     privileged: true
     runAsUser: 0
     hostPaths:
@@ -106,8 +105,7 @@ spec:
   scope: Node
   runner:
     # The sm10x build: the default compute-smoke image has no CC 10.x code.
-    # v0.11.1-unverified: predates the runners/common header changes.
-    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.1-unverified@sha256:46b7e4a8e14a76b7905c43242b721538a9d8845f3a67314846a29bbbf34c3fe8
+    image: ghcr.io/baldwinspc/glimmer-burnin-compute-smoke-sm10x:v0.11.3-unverified@sha256:7435f4b99bf9461331c3641cd41ef71fab5f7ab85352e8300939f88e4e49ad24
     privileged: true
     runAsUser: 0
     hostPaths:
