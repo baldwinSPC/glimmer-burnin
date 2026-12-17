@@ -22,6 +22,13 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-17
+
+A patch release that completes v0.11.0. v0.11.0's release run published the
+operator image and the chart, then stopped before the `burnin` CLI, so v0.11.0
+has no CLI archives and no GitHub release. v0.11.1 publishes all three from one
+tag. It changes no default runner pin.
+
 ### Fixed
 
 - v0.11.0's CLI assets weren't published because release-cli's test step hit
@@ -1072,7 +1079,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.11.0
 [0.10.6]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.10.5

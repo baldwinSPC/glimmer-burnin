@@ -7,7 +7,7 @@ operator, and never delete a CRD.**
 Read [CHANGELOG.md](../CHANGELOG.md) for every release between yours and the one
 you are going to, and [compatibility.md](compatibility.md) for the Kubernetes
 versions CI exercised and the runner images each release pins. The commands
-below are written for v0.11.0, the version the chart in this tree pins; use the
+below are written for v0.11.1, the version the chart in this tree pins; use the
 version you are installing in their place.
 
 ## Why the CRDs are a separate step
@@ -61,7 +61,7 @@ kubectl get burninruns --all-namespaces
 From a checkout of the release tag:
 
 ```sh
-git checkout v0.11.0
+git checkout v0.11.1
 kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
 ```
 
