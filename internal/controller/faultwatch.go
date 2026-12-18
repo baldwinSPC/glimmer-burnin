@@ -404,11 +404,12 @@ func (r *BurnInRunReconciler) faultWatchResult(
 			formatWatchTime(rep.Through), last.UTC().Format(time.RFC3339)))
 	}
 
-	phase, message, ev := attemptOutcome(*fw, parsed)
+	gated, unread := watchModeGates(*fw, parsed)
+	phase, message, ev := attemptOutcome(gated, parsed)
 	res.Phase = phase
 	res.Metrics = parsed.Metrics
 	res.Violations = ev.violations
-	res.NotEvaluated = ev.notEvaluated
+	res.NotEvaluated = append(ev.notEvaluated, unread...)
 	res.Applied = ev.applied
 	res.Unmeasurable = ev.unmeasurable
 
@@ -416,6 +417,62 @@ func (r *BurnInRunReconciler) faultWatchResult(
 	summary := summariseFaults(events, rep)
 	res.Message = truncateAtRune(strings.TrimSpace(message+" "+summary), maxFaultWatchMessage, "… (truncated)")
 	return res, events
+}
+
+// watchUnreadMetrics are the host-health gates whose metric is a STATE of the
+// node — a lifetime count or a SMART log — rather than a fault inside a window,
+// and that the run-scoped watch does not read (#1239). The watch never reads
+// NVMe SMART at all (watch.go calls no emitNVMe), and the ECC and row-remapper
+// states come only from NVML, which a watcher built without a GPU allocation
+// (the usual one, since holding the node's GPUs for the whole run would starve
+// every test) does not have. These are the standalone host-health test's to
+// judge, at its point in the profile; the watch exists for what happens
+// BETWEEN such reads.
+var watchUnreadMetrics = map[string]bool{
+	"eccUncorrectedLifetime": true,
+	"remappedRowsFailure":    true,
+	"remappedRowsPending":    true,
+	"nvmeCriticalWarning":    true,
+	"nvmeMediaErrorsDelta":   true,
+}
+
+// reasonNotReadInWatch is the NotEvaluated reason for such a gate.
+const reasonNotReadInWatch = "not read by the run-scoped fault watch (a node state, not a windowed fault); " +
+	"the profile's own host-health test gates it"
+
+// watchModeGates returns the watch spec with the thresholds the watch cannot
+// be asked to satisfy taken out, and those thresholds as NotEvaluated.
+//
+// It is as narrow as it can be and still let a clean watch pass:
+//   - only a host-health watch (a custom image speaks for itself);
+//   - only a threshold marked RequiredIfMeasurable, the one applicability whose
+//     author already said "only if this could be read" — a Required gate on
+//     the same metric still fails closed as NotReported;
+//   - only one of watchUnreadMetrics;
+//   - and only when the watch did NOT report it. A value the watcher did read
+//     (a watcher that had NVML) is gated as written: a fault observed is a fault.
+func watchModeGates(fw plannedTest, parsed runner.Result) (plannedTest, []burninv1alpha1.NotEvaluated) {
+	if fw.Spec.Kind != burninv1alpha1.KindHostHealth {
+		return fw, nil
+	}
+	var kept []burninv1alpha1.Threshold
+	var unread []burninv1alpha1.NotEvaluated
+	for _, th := range fw.Spec.Thresholds {
+		_, reported := parsed.Metrics[th.Metric]
+		if th.Applicability == burninv1alpha1.RequiredIfMeasurable && watchUnreadMetrics[th.Metric] &&
+			!reported && !parsed.Unmeasurable[th.Metric] {
+			unread = append(unread, burninv1alpha1.NotEvaluated{Metric: th.Metric, Reason: reasonNotReadInWatch})
+			continue
+		}
+		kept = append(kept, th)
+	}
+	if len(unread) == 0 {
+		return fw, nil
+	}
+	out := fw
+	out.Spec = *fw.Spec.DeepCopy()
+	out.Spec.Thresholds = kept
+	return out, unread
 }
 
 // gapResult turns a watch with a hole in it into an Error — unless what it DID
