@@ -239,6 +239,15 @@ it gives to an open question on the platform's first-contact page.
    percentile less a margin, each ceiling the 95th plus a margin; fault
    counters stay `Equal 0`, and a run where one was nonzero is refused. The
    stdout diff marks each prediction WRONG or OFF.
+   Add `--shuffle SEED` to run each repeat's entries and variant cells in
+   its own order, so heat or clock drift over the session does not always
+   land on the same cell, and `--settle-seconds N` to wait between runs
+   while the part cools back to idle. Run NN's order is a function of the
+   seed and NN, so the same seed repeats it; each run's suite and an
+   `order.txt` listing its cells as they ran are kept in `run-NN/`.
+   Entries sharing a stage move together, and a profile with an inline
+   entry is refused for `--shuffle`, because an inline test is named by
+   its position.
 3. **Keep the evidence**: `--fixtures-dir testdata/hardware/<platform>/`,
    `--report <platform>-first-contact.md`, and
    `--catalog-file pkg/hwcatalog/entries.go --catalog-patch FILE` to propose

@@ -271,10 +271,7 @@ type Options struct {
 }
 
 func (o Options) tolFor(key string) float64 {
-	metric := key[strings.Index(key, "/")+1:]
-	if i := strings.Index(metric, "["); i >= 0 {
-		metric = metric[:i]
-	}
+	metric := metricOf(key)
 	if t, ok := o.Tolerance[metric]; ok {
 		return t
 	}
@@ -518,10 +515,13 @@ func Symmetry(left, right *Side, o Options) []Result {
 	return sortResults(out)
 }
 
+// metricOf is the metric a key names: the last path element before any
+// variant suffix, so test/metric, test/metric[axes] and a telemetry key such
+// as test/attempt-3/smMHz[device=0] all name their metric.
 func metricOf(key string) string {
-	m := key[strings.Index(key, "/")+1:]
+	m := key
 	if i := strings.Index(m, "["); i >= 0 {
 		m = m[:i]
 	}
-	return m
+	return m[strings.LastIndex(m, "/")+1:]
 }

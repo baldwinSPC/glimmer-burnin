@@ -161,7 +161,16 @@ NOT_COMPARABLE with the fields named, which doubles as a version-symmetry check.
 `burnin compare --drift` asks whether anything is trending instead. Given
 `--results-dir` for one node's successive runs, it fits a Theil-Sen slope to
 each metric across them, oldest first (by the terminal envelope's send time),
-one step per run. Given `--telemetry` with a soak runner's `telemetry.jsonl`
+one step per run. A segmented soak is one run, and its envelope carries one
+fold over the segments, so across runs a 48 h soak is a single point. When the
+one `--results-dir` holds a single run whose soak `burnin run` segmented into
+more than 2 segments, that soak's metrics are fitted across its segments
+instead: one point per segment, in attempt order, from each attempt's own
+metrics as `DIR/journal.json` records them (`settled[].Attempts`). An attempt
+that ended in Error, an interruption included, measured nothing and re-ran the
+same segment, so it is no point. Metrics that exist only in the fold, such as
+`maxLoadGapSeconds`, stay one point. A journal of a different run from the
+directory's envelope is refused. Given `--telemetry` with a soak runner's `telemetry.jsonl`
 artifact (thermal-soak, gpu-burn, power-swing, clockprobe and the ROCm forms
 emit one of the SM clock, fabric-soak one of each window's bandwidth; a runner
 log holding the fenced block also works), it cuts each device's post-warm-up
@@ -186,9 +195,11 @@ attempt's artifacts as `DIR/artifacts/<test>/attempt-<N>/<name>`, beside an
 so `SHA256SUMS`, and a `--sign-key` attestation through it, covers them. So a
 bare-host soak's drift is
 `burnin compare --drift --telemetry DIR/artifacts/<test>/attempt-<N>/telemetry.jsonl`,
-and its series are keyed by the test's name. Every attempt of one test reports
-under that one name, so two attempts (or two runs' copies of one test) are
-refused in one invocation; compare them separately. A file inside a sanitised
+and its series are keyed by the test and attempt (`<test>/attempt-<N>`). Each
+segment of a segmented soak is its own attempt, so every segment's telemetry
+can be given in one invocation, as one Holm family. Two files that would
+still share a key (the same attempt of two runs' copies of one test) are
+refused; compare them separately. A file inside a sanitised
 result, at any depth, is refused.
 
 A comparison is not a verdict. REGRESSION says a number moved; thresholds

@@ -598,6 +598,21 @@ there. The health test and the node-cycle test also run on their own, in profile
 order, like a node-cycle test's `probeTest`. `burnin run` refuses
 `thermalCycle`: the loop needs the operator to drive it.
 
+Two samples start from here:
+
+- [`config/samples/thermal-cycle.yaml`](../config/samples/thermal-cycle.yaml):
+  four cycles of 900 s load and 900 s cool-down with a `host-health` health
+  test, gated on `thermalCyclesCompleted`, `thermalEccGrowth`, the soak's fault
+  counters, and the cross-segment reference above (`referenceDrift Equal 0`,
+  `referenceChecked >= 2`). The reference carry works through the cool-downs:
+  each load window gets the alternating seed and the digest of the last window
+  with the same seed. Not destructive: the node is held, never rebooted.
+- [`config/samples/thermal-cycle-power.yaml`](../config/samples/thermal-cycle-power.yaml):
+  the same loop with `powerCycleTest`, which **power cycles the node through
+  its BMC in every cool-down**. It is refused unless the operator runs with
+  `--allow-node-cycling=power-cycle`, and it needs a BMC credential Secret and
+  a maintenance window.
+
 ---
 
 ## Link and storage soaks

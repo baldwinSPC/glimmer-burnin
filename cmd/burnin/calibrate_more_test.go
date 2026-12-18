@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 )
@@ -479,5 +481,202 @@ func TestModelIsTheDeviceClassTheTestsRanOn(t *testing.T) {
 	}
 	if _, _, err := run(bare, "--model", "nvidia:0xffff"); err == nil {
 		t.Error("a model the fingerprint does not name was accepted")
+	}
+}
+
+// Two entries, each a sweep: the cells --shuffle has to interleave.
+const shuffleProfileSuite = `
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: mem
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  kind: memory-bw
+  thresholds:
+    - metric: hostToDeviceBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: mem2
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  kind: memory-bw
+  thresholds:
+    - metric: deviceToHostBandwidthGBs
+      comparison: GreaterThanOrEqual
+      value: "32"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: first-contact
+  annotations:
+    burnin.glimmer.ai/provenance: predicted
+spec:
+  tests:
+    - testRef: mem
+      variants:
+        - name: a
+        - name: b
+        - name: c
+    - testRef: mem2
+      variants:
+        - name: p
+        - name: q
+`
+
+// recordSettles replaces the settle wait with a record of when it was asked
+// for, counted in container runs so far.
+func recordSettles(t *testing.T, state string) *[]string {
+	t.Helper()
+	var calls []string
+	old := calibrateSleep
+	calibrateSleep = func(d time.Duration) {
+		n, _ := os.ReadFile(filepath.Join(state, "n"))
+		calls = append(calls, d.String()+" after "+strings.TrimSpace(string(n))+" container run(s)")
+	}
+	t.Cleanup(func() { calibrateSleep = old })
+	return &calls
+}
+
+// shuffledOrders runs calibrate --repeat 5 --shuffle seed and returns each
+// run's order.txt cells, checking each matches the suite that run was given.
+func shuffledOrders(t *testing.T, seed string) [][]string {
+	t.Helper()
+	state := installFakeDocker(t)
+	settles := recordSettles(t, state)
+	work := filepath.Join(t.TempDir(), "work")
+	stdout, err := runCalibrateCapturing(t, []string{
+		"-f", writeSuite(t, shuffleProfileSuite), "--repeat", "5", "--work-dir", work, "--node", "gpu-01", "--runtime", "docker",
+		"--shuffle", seed, "--out", filepath.Join(t.TempDir(), "c.yaml"),
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+	if len(*settles) != 0 {
+		t.Errorf("waited with no --settle-seconds: %v", *settles)
+	}
+	want := []string{"mem-a", "mem-b", "mem-c", "mem2-p", "mem2-q"}
+	var orders [][]string
+	for i := 1; i <= 5; i++ {
+		dir := filepath.Join(work, "run-0"+strconv.Itoa(i))
+		raw, err := os.ReadFile(filepath.Join(dir, "order.txt"))
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if !strings.Contains(lines[0], "--shuffle "+seed) || !strings.Contains(lines[0], "run "+strconv.Itoa(i)+" of 5") {
+			t.Errorf("run %d: order.txt does not record the seed and run: %q", i, lines[0])
+		}
+		cells := lines[1:]
+		s, err := loadSuite([]string{filepath.Join(dir, "thresholdless.yaml")})
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if tl, _ := os.ReadFile(filepath.Join(dir, "thresholdless.yaml")); strings.Contains(string(tl), "thresholds") {
+			t.Errorf("run %d's suite still has thresholds:\n%s", i, tl)
+		}
+		ran, err := cellOrder(s, "first-contact")
+		if err != nil || strings.Join(ran, ",") != strings.Join(cells, ",") {
+			t.Errorf("run %d: order.txt says %v, its suite runs %v (%v)", i, cells, ran, err)
+		}
+		sorted := append([]string(nil), cells...)
+		sort.Strings(sorted)
+		if strings.Join(sorted, ",") != strings.Join(want, ",") {
+			t.Errorf("run %d ran %v, want a permutation of %v", i, cells, want)
+		}
+		orders = append(orders, cells)
+	}
+	if _, err := os.Stat(filepath.Join(work, "thresholdless.yaml")); err == nil {
+		t.Error("a shared, unshuffled suite was written beside the shuffled ones")
+	}
+	return orders
+}
+
+func TestRepeatShuffleGivesEachRunItsOwnRecordedOrder(t *testing.T) {
+	fixedClock(t)
+	first := shuffledOrders(t, "42")
+	distinct := map[string]bool{}
+	for _, o := range first {
+		distinct[strings.Join(o, ",")] = true
+	}
+	if len(distinct) < 2 {
+		t.Errorf("every run had the same order: %v", first)
+	}
+	// The same seed gives the same orders again.
+	again := shuffledOrders(t, "42")
+	for i := range first {
+		if strings.Join(first[i], ",") != strings.Join(again[i], ",") {
+			t.Errorf("run %d: seed 42 gave %v, then %v", i+1, first[i], again[i])
+		}
+	}
+}
+
+func TestShuffleKeepsAStageTogether(t *testing.T) {
+	s, err := loadSuite([]string{writeSuite(t, strings.Replace(strings.Replace(shuffleProfileSuite,
+		"    - testRef: mem\n", "    - testRef: mem\n      stage: both\n", 1),
+		"    - testRef: mem2\n", "    - testRef: mem2\n      stage: both\n", 1))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := 1; run <= 20; run++ {
+		p, _ := s.profile("first-contact")
+		p = p.DeepCopy()
+		shuffleProfile(p, 7, run)
+		if p.Spec.Tests[0].TestRef != "mem" || p.Spec.Tests[1].TestRef != "mem2" {
+			t.Fatalf("run %d split or reordered a stage: %s, %s", run, p.Spec.Tests[0].TestRef, p.Spec.Tests[1].TestRef)
+		}
+	}
+}
+
+func TestRepeatShuffleRefusesAnInlineEntry(t *testing.T) {
+	state := installFakeDocker(t)
+	body := strings.Replace(shuffleProfileSuite, "    - testRef: mem2\n", "    - inline: {kind: memory-bw}\n    - testRef: mem2\n", 1)
+	_, err := runCalibrateCapturing(t, []string{"-f", writeSuite(t, body), "--repeat", "5", "--work-dir", filepath.Join(t.TempDir(), "w"),
+		"--runtime", "docker", "--shuffle", "42", "--out", filepath.Join(t.TempDir(), "c.yaml")})
+	if err == nil || !strings.Contains(err.Error(), "inline") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(state, "n")); serr == nil {
+		t.Error("the runtime was started for a profile that would be refused")
+	}
+}
+
+func TestRepeatSettlesBetweenRunsOnly(t *testing.T) {
+	fixedClock(t)
+	state := installFakeDocker(t)
+	settles := recordSettles(t, state)
+	stdout, err := runCalibrateCapturing(t, []string{
+		"-f", writeSuite(t, repeatProfile), "--repeat", "5", "--work-dir", filepath.Join(t.TempDir(), "work"), "--runtime", "docker",
+		"--settle-seconds", "90", "--out", filepath.Join(t.TempDir(), "c.yaml"),
+	})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+	want := []string{
+		"1m30s after 1 container run(s)", "1m30s after 2 container run(s)",
+		"1m30s after 3 container run(s)", "1m30s after 4 container run(s)",
+	}
+	if strings.Join(*settles, "; ") != strings.Join(want, "; ") {
+		t.Errorf("settles = %v, want %v", *settles, want)
+	}
+}
+
+func TestShuffleAndSettleFlagsAreValidated(t *testing.T) {
+	for _, args := range [][]string{
+		{"-f", "x.yaml", "--repeat", "5", "--work-dir", "w", "--out", "o.yaml", "--shuffle", "-1"},
+		{"-f", "x.yaml", "--repeat", "5", "--work-dir", "w", "--out", "o.yaml", "--settle-seconds", "-1"},
+		{"-f", "x.yaml", "--results-dir", "r", "--out", "o.yaml", "--shuffle", "42"},
+		{"-f", "x.yaml", "--results-dir", "r", "--out", "o.yaml", "--settle-seconds", "60"},
+	} {
+		if err := runCalibrate(args); exitCodeOf(err) != exitError {
+			t.Errorf("%v: err = %v, want a usage error (exit %d)", args, err, exitError)
+		}
 	}
 }

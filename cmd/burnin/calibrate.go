@@ -79,6 +79,9 @@ FLAGS
   --repeat N     run the profile N times first (needs --work-dir)
   --work-dir     where --repeat writes run-NN
   --node         node name for --repeat runs; --runtime auto|docker|podman|nerdctl
+  --shuffle SEED permute the cell order of each --repeat run from SEED (0: off)
+  --settle-seconds N
+                 wait N seconds between --repeat runs (0: none)
 
 VARIANTS
   A variant cell is calibrated from the results tagged with that cell's name
@@ -99,6 +102,17 @@ RUNNING THE REPEATS
   with every threshold removed, into --work-dir/run-NN, then calibrates from
   them (plus any --results-dir given). --node and --runtime pass through. The
   provenance is checked before anything runs.
+
+  --shuffle SEED runs each repeat in its own order, so a drift over the session
+  (heat, clocks) is spread across the cells rather than landing on whichever
+  ran last. The entries are permuted, and so are the variants within each
+  entry; entries sharing a stage move together, as a stage must be adjacent.
+  Run NN's order comes from SEED and NN alone, so the same seed gives the same
+  orders again. Each run gets its own suite, run-NN/thresholdless.yaml, and
+  run-NN/order.txt records the seed and the cells in the order they ran. A
+  profile with an inline entry is refused, because its name is its position.
+  --settle-seconds N waits N seconds before every run after the first, for the
+  part to cool back to idle. Both need --repeat; 0 (the default) is off.
 
 ALSO WRITTEN (each only when its flag is given)
   --fixtures-dir DIR   copies every envelope used (and any raw/ files beside
@@ -179,7 +193,8 @@ type calibrated struct {
 type calibFlags struct {
 	files, dirs                            multiFlag
 	profile, out, model                    string
-	repeat                                 int
+	repeat, settleSeconds                  int
+	shuffle                                int64
 	workDir, node, runtime                 string
 	fixturesDir, catalogFile, catalogPatch string
 	catalogKey, report                     string
@@ -200,6 +215,8 @@ func runCalibrate(args []string) error {
 	fs.StringVar(&f.workDir, "work-dir", "", "where --repeat writes run-NN")
 	fs.StringVar(&f.node, "node", "", "node name for --repeat runs")
 	fs.StringVar(&f.runtime, "runtime", "auto", "container runtime for --repeat runs")
+	fs.Int64Var(&f.shuffle, "shuffle", 0, "permute each --repeat run's cell order from this seed (0: off)")
+	fs.IntVar(&f.settleSeconds, "settle-seconds", 0, "seconds to wait between --repeat runs")
 	fs.StringVar(&f.fixturesDir, "fixtures-dir", "", "copy the envelopes used here, with digests")
 	fs.StringVar(&f.catalogFile, "catalog-file", "", "a pkg/hwcatalog source file to propose measured facts for")
 	fs.StringVar(&f.catalogPatch, "catalog-patch", "", "where to write the catalog diff")
@@ -237,6 +254,12 @@ func (f *calibFlags) validate() error {
 		return fmt.Errorf("--repeat %d: want a positive count", f.repeat)
 	case f.repeat > 0 && f.workDir == "":
 		return fmt.Errorf("--repeat needs --work-dir, where the runs are kept")
+	case f.shuffle < 0:
+		return fmt.Errorf("--shuffle %d: want a positive seed, or 0 for the profile's own order", f.shuffle)
+	case f.settleSeconds < 0:
+		return fmt.Errorf("--settle-seconds %d: want a non-negative count", f.settleSeconds)
+	case (f.shuffle != 0 || f.settleSeconds != 0) && f.repeat == 0:
+		return fmt.Errorf("--shuffle and --settle-seconds order and space --repeat runs; give --repeat N")
 	case o.MinRuns < 3:
 		return fmt.Errorf("--min-runs %d: a spread from fewer than 3 runs says nothing", o.MinRuns)
 	case o.K < 0 || o.Margin < 0 || o.Tolerance < 0 || math.IsNaN(o.K+o.Margin+o.Tolerance):

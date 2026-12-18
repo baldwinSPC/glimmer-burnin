@@ -6,23 +6,40 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
 // ─── --repeat ────────────────────────────────────────────────────────────────
+
+// calibrateSleep is the --settle-seconds wait, replaceable so a test does not
+// wait.
+var calibrateSleep = time.Sleep
 
 // repeatRuns runs the profile f.repeat times through `burnin run`, every
 // threshold removed, and returns the results directories. The runs are the
 // same code path an operator uses by hand; nothing here knows how a container
 // is started.
+//
+// With --shuffle each run gets its own suite in run-NN, its entries and
+// variants permuted from the seed and the run's number, and run-NN/order.txt
+// records the order. Without it every run shares one suite, as before.
 func repeatRuns(s *suite, profile string, f *calibFlags) ([]string, error) {
 	suiteFile := filepath.Join(f.workDir, "thresholdless.yaml")
-	if err := writeThresholdless(s, profile, suiteFile); err != nil {
+	if f.shuffle == 0 {
+		if err := writeThresholdless(s, profile, suiteFile); err != nil {
+			return nil, err
+		}
+	} else if err := shuffleable(s, profile); err != nil {
 		return nil, err
 	}
 	var dirs []string
@@ -31,7 +48,20 @@ func repeatRuns(s *suite, profile string, f *calibFlags) ([]string, error) {
 		if _, err := os.Stat(dir); err == nil {
 			return nil, fmt.Errorf("%s exists; --repeat writes fresh runs", dir)
 		}
-		args := []string{"-f", suiteFile, "--profile", profile, "--results-dir", dir, "--runtime", f.runtime}
+		if i > 1 && f.settleSeconds > 0 {
+			fmt.Fprintf(os.Stderr, "burnin calibrate: settling %ds before run %d\n", f.settleSeconds, i)
+			calibrateSleep(time.Duration(f.settleSeconds) * time.Second)
+		}
+		runSuite := suiteFile
+		if f.shuffle != 0 {
+			// Written into the run's own directory before it starts, so the
+			// run's seal covers the suite and the order it ran in.
+			runSuite = filepath.Join(dir, "thresholdless.yaml")
+			if err := writeShuffledRun(s, profile, dir, f.shuffle, i, f.repeat); err != nil {
+				return nil, err
+			}
+		}
+		args := []string{"-f", runSuite, "--profile", profile, "--results-dir", dir, "--runtime", f.runtime}
 		if f.node != "" {
 			args = append(args, "--node", f.node)
 		}
@@ -47,15 +77,119 @@ func repeatRuns(s *suite, profile string, f *calibFlags) ([]string, error) {
 	return dirs, nil
 }
 
+// shuffleable refuses a profile --shuffle cannot permute without changing what
+// it measures. An inline entry's name is "<kind>-<position>", so moving it
+// would rename its results and the calibration would no longer find them.
+func shuffleable(s *suite, profile string) error {
+	p, err := s.profile(profile)
+	if err != nil {
+		return err
+	}
+	for i, pt := range p.Spec.Tests {
+		if pt.Inline != nil {
+			return fmt.Errorf("profile %s test %d is inline, and an inline test is named by its position; "+
+				"give it a BurnInTest document and a testRef to use --shuffle", p.Name, i+1)
+		}
+	}
+	return nil
+}
+
+// writeShuffledRun writes run NN's permuted thresholdless suite and its
+// order.txt into dir.
+func writeShuffledRun(s *suite, profile, dir string, seed int64, run, of int) error {
+	path := filepath.Join(dir, "thresholdless.yaml")
+	if err := writeThresholdlessWith(s, profile, path, func(p *api.BurnInProfile) {
+		shuffleProfile(p, seed, run)
+	}); err != nil {
+		return err
+	}
+	written, err := loadSuite([]string{path})
+	if err != nil {
+		return err
+	}
+	cells, err := cellOrder(written, profile)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# burnin calibrate --shuffle %d: run %d of %d, cells in the order they ran\n", seed, run, of)
+	for _, c := range cells {
+		b.WriteString(c + "\n")
+	}
+	return writeNew(filepath.Join(dir, "order.txt"), []byte(b.String()))
+}
+
+// shuffleProfile permutes the profile's entries, and the variants of each
+// entry, from the seed and the run's number. Entries sharing a stage are one
+// unit, kept adjacent and in their order, because a stage's members must be.
+//
+// The generator is PCG seeded with (seed, run), and the Fisher-Yates walk
+// below draws from it directly rather than through math/rand's Shuffle, so the
+// orders a seed produced can be produced again by a later build.
+func shuffleProfile(p *api.BurnInProfile, seed int64, run int) {
+	rng := rand.NewPCG(uint64(seed), uint64(run))
+	permute := func(n int, swap func(i, j int)) {
+		for i := n - 1; i > 0; i-- {
+			swap(i, int(rng.Uint64()%uint64(i+1)))
+		}
+	}
+	var units [][]api.ProfileTest
+	for _, pt := range p.Spec.Tests {
+		if n := len(units); n > 0 && pt.Stage != "" && units[n-1][0].Stage == pt.Stage {
+			units[n-1] = append(units[n-1], pt)
+			continue
+		}
+		units = append(units, []api.ProfileTest{pt})
+	}
+	permute(len(units), func(i, j int) { units[i], units[j] = units[j], units[i] })
+	tests := make([]api.ProfileTest, 0, len(p.Spec.Tests))
+	for _, u := range units {
+		tests = append(tests, u...)
+	}
+	for k := range tests {
+		v := tests[k].Variants
+		permute(len(v), func(i, j int) { v[i], v[j] = v[j], v[i] })
+	}
+	p.Spec.Tests = tests
+}
+
+// cellOrder lists the profile's executions, cells expanded, in profile order.
+func cellOrder(s *suite, profile string) ([]string, error) {
+	p, err := s.profile(profile)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for i, pt := range p.Spec.Tests {
+		spec, name, err := s.resolveTest(p.Name, i, pt)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range plan.ExpandVariants(name, spec, true, pt.Variants) {
+			out = append(out, c.Name)
+		}
+	}
+	return out, nil
+}
+
 // writeThresholdless writes the profile and its tests with every threshold
 // removed: what a calibration run measures with.
 func writeThresholdless(s *suite, profile, path string) error {
+	return writeThresholdlessWith(s, profile, path, nil)
+}
+
+// writeThresholdlessWith is writeThresholdless with an edit applied to the
+// profile copy (nil: none) before it is written.
+func writeThresholdlessWith(s *suite, profile, path string, edit func(*api.BurnInProfile)) error {
 	p, err := s.profile(profile)
 	if err != nil {
 		return err
 	}
 	p = p.DeepCopy()
 	p.TypeMeta = metaOf("BurnInProfile")
+	if edit != nil {
+		edit(p)
+	}
 	var docs []any
 	need := map[string]bool{}
 	for i := range p.Spec.Tests {

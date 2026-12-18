@@ -161,3 +161,107 @@ func TestCompareDriftFromTheCommandLine(t *testing.T) {
 		}
 	}
 }
+
+// writeSegmentedRun is one burnin run whose thermal-soak was segmented: its
+// envelope carries one fold, and its journal (as burnin run lays it out) every
+// attempt, the first lost to an interruption and the rest one per segment.
+func writeSegmentedRun(t *testing.T, journalUID string, clock func(seg int) float64) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "soak")
+	env := contract.Envelope{
+		Version: contract.Version, Reason: contract.ReasonPhaseChanged, Phase: "Passed",
+		DeliveryID:  "d1",
+		Run:         contract.RunRef{Namespace: "local", Name: "node-a", UID: "run-1"},
+		Fingerprint: map[string]string{"node-a": "kernel=6.8.0 os=Ubuntu 24.04.3 LTS arch=amd64"},
+		Results: []contract.TestResult{{Name: "thermal-soak", Kind: "thermal-soak", Phase: "Passed",
+			Metrics:  map[string]string{"smClockMHz": "2347.5", "maxLoadGapSeconds": "7450"},
+			Segments: &contract.SegmentSummary{Completed: 8, Required: 8, SegmentSeconds: 900}}},
+	}
+	if err := writeJSON(filepath.Join(dir, "envelopes", "001-RunPhaseChanged.json"), env); err != nil {
+		t.Fatal(err)
+	}
+	attempts := []map[string]any{{"Attempt": 1, "Trigger": "Initial", "Phase": "Error",
+		"Message": "HostInterrupted: the session ended"}}
+	for seg := 0; seg < 8; seg++ {
+		attempts = append(attempts, map[string]any{"Attempt": seg + 2, "Trigger": "Segment", "Phase": "Passed",
+			"Metrics": map[string]string{"smClockMHz": strconv.FormatFloat(clock(seg), 'f', 1, 64)}})
+	}
+	journal := map[string]any{"version": 1, "runUID": journalUID, "node": "node-a",
+		"settled": []map[string]any{{"Name": "thermal-soak", "Kind": "thermal-soak", "Phase": "Passed",
+			"Metrics":  map[string]string{"smClockMHz": "2347.5"},
+			"Attempts": attempts,
+			"Segments": map[string]any{"required": 8, "completed": 8, "segmentSeconds": 900}}}}
+	if err := writeJSON(filepath.Join(dir, journalName), journal); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// One segmented run is one point across runs, so --drift --results-dir could
+// not see a soak's slope at all; it is fitted across the soak's segments.
+func TestCompareDriftAcrossOneRunsSegments(t *testing.T) {
+	dir := writeSegmentedRun(t, "run-1", func(seg int) float64 { return 2400 - 30*float64(seg) })
+	series, err := driftSeries([]string{dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := compare.Drift(series, compare.Options{DefaultTolerance: 0.05, Alpha: 0.05})
+	var clk, gap compare.Result
+	for _, r := range rs {
+		switch r.Key {
+		case "thermal-soak/smClockMHz":
+			clk = r
+		case "thermal-soak/maxLoadGapSeconds":
+			gap = r
+		}
+	}
+	if clk.Outcome != compare.Drifting || clk.Step != "segment" || clk.Points != 8 {
+		t.Fatalf("8 segments of a falling clock: %+v", clk)
+	}
+	if gap.Outcome != compare.InsufficientPrecision {
+		t.Errorf("a fold-only metric stays one point across the run: %+v", gap)
+	}
+	if err := runCompare([]string{"--drift", "--results-dir", dir}); err != nil {
+		t.Errorf("--drift over one segmented run: %v", err)
+	}
+
+	other := writeSegmentedRun(t, "run-2", func(int) float64 { return 2400 })
+	if _, err := driftSeries([]string{other}, nil); err == nil {
+		t.Error("read the segments of a journal of another run")
+	}
+}
+
+// Each segment of a soak files its telemetry under its own attempt, so the
+// attempts of one test are given together, each keyed by test and attempt.
+func TestCompareDriftAcceptsSeveralAttemptsOfOneSoak(t *testing.T) {
+	dir := t.TempDir()
+	var tel []string
+	for _, attempt := range []string{"attempt-2", "attempt-3"} {
+		p := filepath.Join(dir, "artifacts", "thermal-soak", attempt, "telemetry.jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "{\"sampleIntervalS\": 1.000, \"devices\": 1, \"linesPerDeviceMax\": 20}\n"
+		for i := 0; i < 20; i++ {
+			body += "{\"device\": 0, \"t\": " + strconv.Itoa(i) + ", \"warmup\": false, \"smMHz\": 2400}\n"
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tel = append(tel, p)
+	}
+	series, err := driftSeries(nil, tel)
+	if err != nil {
+		t.Fatalf("two attempts of one soak: %v", err)
+	}
+	if len(series) != 2 || series[0].Key != "thermal-soak/attempt-2/smMHz[device=0]" ||
+		series[1].Key != "thermal-soak/attempt-3/smMHz[device=0]" {
+		t.Fatalf("series = %+v", series)
+	}
+	if err := runCompare([]string{"--drift", "--telemetry", tel[0], "--telemetry", tel[1]}); err != nil {
+		t.Errorf("--drift with two attempts: %v", err)
+	}
+	if _, err := driftSeries(nil, []string{tel[0], tel[0]}); err == nil {
+		t.Error("one attempt given twice was merged under one key")
+	}
+}
