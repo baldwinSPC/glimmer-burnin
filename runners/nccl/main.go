@@ -166,14 +166,16 @@ func run() int {
 	// failure the groupCapableKinds guard exists to catch on the Group side
 	// (#118) — this is its Node-scope mirror, and the reason the check lives in
 	// its own named function rather than inline here.
+	// The allocation first, at Node and Pair scope alike, as nccl-rocm asks
+	// planIteration at every scope: a pod allocated one card that sees eight
+	// must not drive all eight, and one allocated none that sees one is the
+	// leak, not a skip. At Node scope that is before DecideNodeScope's <2
+	// skip; at Pair scope it is before the memlock gate and the rendezvous, so
+	// a rank that will refuse never holds its peer. See nodebudget.go.
+	if msg := allocationBudget(gpus, budgetFromEnv()); msg != "" {
+		return fin(exitError, "%s", msg)
+	}
 	if role == "" {
-		// The allocation first, as nccl-rocm's Node scope asks planIteration
-		// before DecideNodeScope: a pod allocated one card that sees eight must
-		// not drive all eight, and one allocated none that sees one is the
-		// leak, not a skip. See nodebudget.go.
-		if msg := nodeScopeBudget(gpus, budgetFromEnv()); msg != "" {
-			return fin(exitError, "%s", msg)
-		}
 		if skip, reason := nodeScopeDecision(gpus); skip {
 			return fin(exitSkip, "%s", singleNodeLead(envInt("BURNIN_RUN_NODE_COUNT", 0))+reason)
 		}
@@ -308,7 +310,7 @@ func countGPUs() int {
 // Everything below is the second path nccl_pair.cu grew (see its file header):
 // one process, every device the pod was allocated, joined into N
 // communicators in-process rather than N processes finding each other over
-// TCP. "Allocated" is checked, not assumed: nodeScopeBudget (nodebudget.go)
+// TCP. "Allocated" is checked, not assumed: allocationBudget (nodebudget.go)
 // refuses a run whose BURNIN_RESOURCE_LIMITS do not match what the driver
 // shows. It exists because DGX BasePOD validation runs the 8-GPU intra-node
 // all-reduce BEFORE any multi-node test, and AMD's CVF gates intra-node
@@ -1117,6 +1119,13 @@ func runGroupRank(rank, nranks int, rootHost string, duration int) int {
 		// honest skip on this path.
 		return fin(exitSkip, "no NVIDIA accelerator is visible to this pod "+
 			"(%s is absent or empty) — a collective needs one", nvidiaGPUDir)
+	}
+	// The allocation, before the rendezvous, as at Pair and Node scope: every
+	// visible device joins the clique as a global rank, so a rank that sees
+	// more devices than it was allocated would put another pod's cards into
+	// an N-node collective. See nodebudget.go.
+	if msg := allocationBudget(gpus, budgetFromEnv()); msg != "" {
+		return fin(exitError, "%s", msg)
 	}
 
 	// The memlock gate, before the rendezvous, for the reason it is before the

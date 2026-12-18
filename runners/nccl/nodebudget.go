@@ -10,10 +10,11 @@ import (
 	"strings"
 )
 
-// ── Allocation budget, at Node scope ─────────────────────────────────────────
+// ── Allocation budget, at every scope ────────────────────────────────────────
 //
-// Node scope drives every device in the box, so the devices it may drive are
-// the ones BURNIN_RESOURCE_LIMITS (plus BURNIN_RESOURCE_CLAIMS) say the pod was
+// Every scope drives every device it sees — Node scope as one intra-node
+// clique, Pair and Group scope as one global rank per visible device — so the
+// devices a pod may drive are the ones BURNIN_RESOURCE_LIMITS (plus BURNIN_RESOURCE_CLAIMS) say the pod was
 // ALLOCATED. The rule is device_fold.h's parseBudget and planIteration for the
 // nvidia.com/ domain — what runners/nccl-rocm and memory-bw apply — and the
 // messages are planIteration's, word for word, so the same misconfiguration
@@ -114,11 +115,11 @@ func parseNvidiaBudget(e budgetEnv) (state budgetState, count int, detail string
 	return state, count, detail
 }
 
-// nodeScopeBudget is the Error message for a Node-scope run whose allocation
-// does not let it drive the `visible` devices, or "" when it may drive them
-// all. visible is at least one: zero visible keeps its skip, as at nccl-rocm's
-// Node scope, because no peer waits on it.
-func nodeScopeBudget(visible int, e budgetEnv) string {
+// allocationBudget is the Error message for a run, at any scope, whose
+// allocation does not let it drive the `visible` devices, or "" when it may
+// drive them all. visible is at least one: zero visible keeps the skip each
+// scope already answers with before this is asked.
+func allocationBudget(visible int, e budgetEnv) string {
 	state, budget, detail := parseNvidiaBudget(e)
 	switch state {
 	case budgetAbsent, budgetAllOfNode:
