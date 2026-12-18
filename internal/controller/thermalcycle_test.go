@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +351,109 @@ func TestThermalCycle_ResumeFromContinuesAtTheFirstWindowOwed(t *testing.T) {
 	}
 	if res.Metrics["thermalCyclesCompleted"] != "2" || len(res.ThermalCycle.Cycles) != 3 {
 		t.Errorf("cycles completed %q over %d record(s), want the carried one plus this run's", res.Metrics["thermalCyclesCompleted"], len(res.ThermalCycle.Cycles))
+	}
+}
+
+// The cross-segment reference (#763) rides on a thermal cycling soak (#943):
+// the cool-downs and health pods in between must not break the seed rotation,
+// the digest carry or the fold, so the gates config/samples/thermal-cycle.yaml
+// sets (referenceDrift Equal 0, referenceChecked >= cycles-2) hold through the
+// loop exactly as they do on a plain segmented soak, and still fail a part
+// whose answer moved. The load pods here answer as the runner does
+// (runners/common/device_fold.h): they echo the seed they were handed, print
+// the digest those operands give, and print reference_checked /
+// reference_drift only when a digest was carried to them.
+func TestThermalCycle_CarriesTheReferenceSeedAndFoldsItsDrift(t *testing.T) {
+	const cycles = 4
+	for name, tc := range map[string]struct {
+		driftCycle  int // the cycle whose device 1 computes a different answer; 0 for none
+		want        burninv1alpha1.RunPhase
+		drift       string
+		driftByDev  string
+		worstDevice string
+	}{
+		"steady":                     {0, burninv1alpha1.RunPassed, "0", "0:0,1:0", ""},
+		"device 1 drifts in cycle 3": {3, burninv1alpha1.RunFailed, "1", "0:0,1:1", "1"},
+		"device 1 drifts in cycle 4": {4, burninv1alpha1.RunFailed, "1", "0:0,1:1", "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			soak := thermalSoakTest(cycles, "")
+			soak.Spec.Thresholds = []burninv1alpha1.Threshold{
+				{Metric: "referenceDrift", Comparison: burninv1alpha1.EQ, Value: "0"},
+				{Metric: "referenceChecked", Comparison: burninv1alpha1.GTE, Value: itoa(cycles - seedVariants)},
+				{Metric: "thermalCyclesCompleted", Comparison: burninv1alpha1.GTE, Value: itoa(cycles)},
+			}
+			h := newHarness(t,
+				cycleNode("spark-a"),
+				soak,
+				thermalHealthTest(),
+				profile("acceptance", nil, false, testRef("soak"), testRef("health")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			uid := string(h.run("run1").UID)
+			seedFor := func(i int) string { return strconv.FormatUint(uint64(segmentSeed(uid, int32(i))), 10) }
+			// The same operands give the same answer: one digest per seed.
+			digestFor := map[string]string{seedFor(0): "1001", seedFor(1): "2002"}
+			if len(digestFor) != seedVariants {
+				t.Fatal("the run's two seeds collide")
+			}
+
+			h.healthCheck("tc0-health", healthOut("1", "0", "35"))
+			for c := 1; c <= cycles; c++ {
+				pod := h.loadPod(itoa(c))
+				seed := envOf(pod, segmentSeedEnv)
+				if want := seedFor(c - 1); seed != want {
+					t.Fatalf("cycle %d: load pod seed %q, want %q (segment %d's)", c, seed, want, c-1)
+				}
+				carried := envOf(pod, referenceDigestEnv)
+				if c <= seedVariants {
+					if carried != "" {
+						t.Fatalf("cycle %d: carried digest %q before any segment ran its seed", c, carried)
+					}
+				} else if carried != digestFor[seed] {
+					t.Fatalf("cycle %d: carried digest %q, want %q from cycle %d — the cool-down lost the carry", c, carried, digestFor[seed], c-seedVariants)
+				}
+				dev0, dev1 := digestFor[seed], digestFor[seed]
+				if c == tc.driftCycle {
+					dev1 = "9009"
+				}
+				node := dev0 // the node digest moves when any device's does
+				if dev1 != dev0 {
+					node = "7007"
+				}
+				out := thermalSegmentStdout("900", "80.0", "83.2", "0") +
+					"reference_seed=" + seed + "\nreference_digest=" + node + "\n" +
+					"reference_device_digests=0:" + dev0 + ",1:" + dev1 + "\n"
+				if carried != "" {
+					drift := "0"
+					if carried != node {
+						drift = "1"
+					}
+					out += "reference_checked=1\nreference_drift=" + drift + "\n"
+				}
+				h.startPod(pod)
+				h.reconcile("run1")
+				h.finishPod(pod, 0, out, "Completed")
+				h.reconcile("run1")
+				h.coolDown(itoa(c))
+				h.healthCheck("tc"+itoa(c)+"-health", healthOut("1", "0", "36"))
+			}
+
+			res := h.thermalResult()
+			if res.Phase != tc.want {
+				t.Fatalf("phase %s, want %s: %s (metrics %v)", res.Phase, tc.want, res.Message, res.Metrics)
+			}
+			for k, want := range map[string]string{
+				"referenceChecked":          itoa(cycles - seedVariants),
+				"referenceDrift":            tc.drift,
+				"thermalCyclesCompleted":    itoa(cycles),
+				referenceDriftDevicesMetric: tc.driftByDev,
+				referenceDriftWorstMetric:   tc.worstDevice,
+			} {
+				if got := res.Metrics[k]; got != want {
+					t.Errorf("%s = %q, want %q (metrics %v)", k, got, want, res.Metrics)
+				}
+			}
+		})
 	}
 }

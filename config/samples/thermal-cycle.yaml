@@ -1,0 +1,178 @@
+# A thermal cycling soak (#943) that also checks the part keeps computing the
+# same answer across cycles (#763). docs/soaks.md, "Thermal and power cycling"
+# and "Did the part keep computing the same answer?".
+#
+# A steady soak holds the part at one temperature. Faults that thermal
+# expansion opens and closes (solder joints, connectors, cold-plate contact) do
+# not show at a constant temperature, so here every soak segment is one LOAD
+# window, followed by a COOL-DOWN with the node held idle and a HEALTH CHECK
+# that must pass before the next load:
+#
+#   durationSeconds 3600 / segmentSeconds 900 = 4 cycles of
+#   900 s load + 900 s cool-down + a health check.
+#
+# Before the first load the health test runs once as the BASELINE: its device
+# count and lifetime ECC counters are what every later check is compared with,
+# and the soak fails at the cycle where a device goes missing or the lifetime
+# ECC counters grow past maxEccGrowth.
+#
+# Not destructive: the node is cordoned and held, never rebooted. The power-
+# cycling variant, which IS destructive, is thermal-cycle-power.yaml.
+#
+# The operator drives this loop; `burnin run` refuses spec.soak.thermalCycle.
+# Wall clock: about 2 h 05 min for one node (4 x (900 + 900) s plus five health
+# checks and pod start-up).
+
+# The health test: one pod, run as the baseline before the first load and
+# again after every cool-down. It also runs on its own, in profile order, like
+# any other test. host-health reports what the loop compares (devicesVisible,
+# eccUncorrectedLifetime, remappedRows) and an idle temperature (gpuTempC), from
+# which the operator computes each cycle's swing.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-health
+spec:
+  kind: host-health
+  scope: Node
+  durationSeconds: 30
+  runner:
+    # The /dev/kmsg grant: the mount, privileged, and runAsUser 0. All three
+    # are needed; see host-fault-counters in node-acceptance.yaml for why.
+    # Without them xidEvents is never reported and the gate below fails every
+    # node closed, so drop the gate if you drop the grant.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # Window-scoped: an Xid logged while the health check itself ran.
+    - metric: xidEvents
+      comparison: Equal
+      value: "0"
+    - metric: kernelFatalErrors
+      comparison: Equal
+      value: "0"
+    # The lifetime counters are deliberately NOT gated here: a part with old
+    # history would fail before it was cycled at all. What the cycles ADD to
+    # them is the soak's thermalEccGrowth gate below.
+---
+# The soak: thermal-soak, segmented, with thermalCycle.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-soak
+spec:
+  kind: thermal-soak
+  # Node scope only: a cool-down and a health check are about one node.
+  scope: Node
+  durationSeconds: 3600 # 4 cycles of 900 s load
+  runner:
+    # The soak's own Xid watch needs the same grant as the health test.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  soak:
+    # One cycle's load window. Each segment is its own pod.
+    segmentSeconds: 900
+    thermalCycle:
+      # The cool-down after every load window. Long enough for the part to
+      # come back near idle; the swing it achieves is recorded per cycle.
+      idleSeconds: 900
+      healthTest: thermal-cycle-health
+      # Lifetime uncorrected ECC plus remapped rows may not grow at all over
+      # the baseline. 0 is also the default.
+      maxEccGrowth: 0
+  thresholds:
+    # The loop's own metrics, added after the last health check.
+    # Every cycle's post-cycle health check passed.
+    - metric: thermalCyclesCompleted
+      comparison: GreaterThanOrEqual
+      value: "4"
+    # Lifetime ECC growth over the baseline at the last check. The loop already
+    # fails past maxEccGrowth; the gate makes the number part of the verdict.
+    - metric: thermalEccGrowth
+      comparison: Equal
+      value: "0"
+    # thermalSwingMinC, the smallest load-peak minus cool-down reading of any
+    # cycle, is recorded and not gated: the swing a node achieves depends on
+    # its cooling and its idle floor. Unpublished — calibrate against your own
+    # fleet, then add for example:
+    #   - { metric: thermalSwingMinC, comparison: GreaterThanOrEqual, value: "<C>" }
+
+    # The cross-segment reference (#763). Each load pod gets
+    # BURNIN_SOAK_SEGMENT_SEED, alternating between two values, and
+    # BURNIN_SOAK_REFERENCE_DIGEST from the last clean window with the same
+    # seed, so the comparison is like with like across the cool-downs.
+    # Any window whose answer moved fails the soak:
+    - metric: referenceDrift
+      comparison: Equal
+      value: "0"
+    # The coverage pair: segments minus 2 (the first window of each seed has
+    # nothing to compare with). A soak whose comparisons were lost fails here
+    # instead of passing on silence.
+    - metric: referenceChecked
+      comparison: GreaterThanOrEqual
+      value: "2"
+
+    # The soak's fault counters, summed over every load window.
+    # In-process miscompares against the window's own reference.
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: xidEvents
+      comparison: Equal
+      value: "0"
+    # Pairs with the gate above: 1 per fully watched window, so a window whose
+    # watch was lost cannot pass on silence. 4 = the segment count.
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "4"
+    # n/a on a part with no ECC subsystem, so not evaluated there.
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    # The soak actually soaked: 0.95 x 3600.
+    - metric: elapsedS
+      comparison: GreaterThanOrEqual
+      value: "3420"
+    # The peak over every load window. The same generic ceiling as
+    # segmented-soak.yaml; replace it with your part's datasheet limit.
+    - metric: gpuTempC
+      comparison: LessThanOrEqual
+      value: "87"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: thermal-cycle
+spec:
+  failFast: false
+  tests:
+    # The health test runs on its own first, then the soak takes its own
+    # baseline with it before the first load.
+    - testRef: thermal-cycle-health
+    - testRef: thermal-cycle-soak
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInRun
+metadata:
+  name: thermal-cycle
+spec:
+  profileRef: thermal-cycle
+  target:
+    nodeNames:
+      - node-a
+  # The node is held through every cool-down; one node at a time.
+  maxConcurrentNodes: 1
+  # Errors only. A health pod that errors uses this budget, as an errored
+  # segment does.
+  retryOnErrorLimit: 2
+  # 2 h 05 min of loop, with room for the retries.
+  deadlineSeconds: 10800

@@ -118,10 +118,17 @@ func emittableMetrics(t *testing.T) map[string]map[string]bool {
 
 // operatorMetricSources maps a kind to the controller file that writes metrics
 // onto its results, and operatorMetricRe finds the keys it writes: a map entry
-// `"name": strconv...` or an assignment `m["name"] = ...`.
+// `"name": strconv...` or an assignment `m["name"] = ...`. A thermal cycling
+// soak's loop (spec.soak.thermalCycle) adds thermalCyclesCompleted,
+// thermalEccGrowth and thermalSwingMinC to the soak's aggregate
+// (internal/controller/thermalcycle.go, withThermalMetrics); a soak kind is
+// listed here once a sample cycles it.
 var (
-	operatorMetricSources = map[string]string{"node-cycle": "internal/controller/cycle.go"}
-	operatorMetricRe      = regexp.MustCompile(`"([A-Za-z][A-Za-z0-9]*)"(?:\s*:\s*strconv\.|\]\s*=)`)
+	operatorMetricSources = map[string]string{
+		"node-cycle":   "internal/controller/cycle.go",
+		"thermal-soak": "internal/controller/thermalcycle.go",
+	}
+	operatorMetricRe = regexp.MustCompile(`"([A-Za-z][A-Za-z0-9]*)"(?:\s*:\s*strconv\.|\]\s*=)`)
 )
 
 type sampleDoc struct {
