@@ -9,8 +9,9 @@
 //   c++ -std=c++17 -O1 -Wall -Wextra -o sysfs_clocks_test sysfs_clocks_test.cc
 //
 // It builds a fake sysfs tree in a temp directory for the discovery and reader
-// tests, and drives Judge through the truth table the runner's verdict rests
-// on. Every row that matters is one the GPU-free header can be wrong about:
+// tests, reads the real gfx1151 capture in testdata/gfx1151-node-a/ (made by
+// hwverify.sh) through the same parsers and Judge, and drives Judge through
+// the truth table the runner's verdict rests on. Every row that matters is one the GPU-free header can be wrong about:
 // the pp_dpm_sclk grammar, the vendor filter, the millidegree/microwatt
 // scaling, and the fail-closed rules around unknown temperature and unknown
 // utilization.
@@ -20,7 +21,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <fstream>
+#include <sstream>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace sysfsclocks;
@@ -342,6 +346,143 @@ void testComputeUnits() {
 	check(!IsRdnaTarget("") && !IsRdnaTarget("gfx9"), "short or empty targets are not RDNA");
 }
 
+// Rows of a captured CSV or TSV, header dropped, each split on sep. An
+// unreadable file returns nothing, which every caller below checks for.
+std::vector<std::vector<std::string>> readRows(const fs::path &p, char sep) {
+	std::vector<std::vector<std::string>> rows;
+	std::ifstream f(p);
+	std::string line;
+	bool header = true;
+	while (std::getline(f, line)) {
+		if (header) {
+			header = false;
+			continue;
+		}
+		if (line.empty()) continue;
+		std::vector<std::string> cols;
+		std::stringstream ss(line);
+		std::string col;
+		while (std::getline(ss, col, sep)) cols.push_back(col);
+		rows.push_back(cols);
+	}
+	return rows;
+}
+
+// Phase statistics, in the units the runner judges in.
+struct PhaseStats {
+	int n = 0;
+	double meanPct = 0.0;  // mean of sclk / rated, percent
+	double maxTempC = 0.0;
+	double meanBusyPct = 0.0;
+};
+
+// testCapturedGfx1151 runs the parsers and Judge against bytes read off a real
+// Strix Halo (gfx1151) during the #320 hardware pass, in
+// testdata/gfx1151-node-a/. Every other test in this file feeds the header
+// strings somebody typed; this one feeds it what the driver actually printed,
+// so a parser change that stops reading the real part fails here.
+void testCapturedGfx1151() {
+	const fs::path dir = "testdata/gfx1151-node-a";
+	const fs::path dev = dir / "sysfs/class/drm/card0/device";
+
+	// The real ladder, read raw: unstarred lines end in a space, as the
+	// kernel's "%d: %uMhz %s\n" prints them, and ReadFileTrim would hide that.
+	std::string ladder;
+	{
+		std::ifstream f(dev / "pp_dpm_sclk");
+		std::stringstream ss;
+		ss << f.rdbuf();
+		ladder = ss.str();
+	}
+	check(ladder == "0: 600Mhz *\n1: 1100Mhz \n2: 2900Mhz \n", "captured: pp_dpm_sclk bytes as the driver printed them");
+	DpmTable t;
+	std::string err;
+	check(ParseDpmSclk(ladder, &t, &err), "captured: gfx1151 pp_dpm_sclk parses");
+	check(t.levelsMHz == std::vector<double>({600.0, 1100.0, 2900.0}), "captured: three levels 600/1100/2900");
+	check(t.currentIndex == 0 && t.currentMHz() == 600.0, "captured: idle star on level 0");
+	check(t.ratedMHz() == 2900.0, "captured: rated is the 2900 MHz ladder top");
+
+	// Discovery and the hwmon readers over the captured tree.
+	const auto cards = AllAmdgpuCards(dir / "sysfs");
+	check(cards.size() == 1, "captured: exactly one amdgpu card selected");
+	if (!cards.empty()) {
+		const Card &c = cards.front();
+		check(c.device.parent_path().filename() == "card0", "captured: card0 selected");
+		const auto temp = ReadTempC(c);
+		check(temp.has_value() && *temp == 31.0, "captured: temp1_input 31000 millidegrees is 31 C");
+		// power1_average is absent on this part: the power1_input fallback is
+		// the only path, and it reads socket power.
+		check(!fs::exists(c.hwmon / "power1_average"), "captured: no power1_average on gfx1151");
+		const auto power = ReadPowerW(c);
+		check(power.has_value() && std::fabs(*power - 12.008) < 1e-9, "captured: power1_input fallback reads 12.008 W");
+	}
+
+	const double floor = 60.0, thermalFloor = 40.0, thermalTemp = 90.0;
+
+	// GPU-only load, 1 Hz: every sample at the ladder top the parser read.
+	{
+		const auto rows = readRows(dir / "gpu-only-samples.tsv", '\t');
+		check(rows.size() == 135, "captured: 135 GPU-only samples");
+		PhaseStats st;
+		double sum = 0.0, busy = 0.0;
+		bool ratedAgrees = true;
+		for (const auto &r : rows) {
+			if (r.size() < 8) continue;
+			const double cur = std::stod(r[2]), rated = std::stod(r[3]);
+			ratedAgrees = ratedAgrees && rated == t.ratedMHz();
+			sum += 100.0 * cur / rated;
+			busy += std::stod(r[5]);
+			st.maxTempC = std::max(st.maxTempC, std::stod(r[6]) / 1000.0);
+			st.n++;
+		}
+		check(st.n == 135 && ratedAgrees, "captured: every sample's rated clock is the parsed ladder top");
+		if (st.n > 0) {
+			st.meanPct = sum / st.n;
+			st.meanBusyPct = busy / st.n;
+		}
+		check(st.meanPct == 100.0, "captured: GPU-only load holds 100% of rated");
+		const auto j = Judge(st.meanPct, true, st.maxTempC, true, st.meanBusyPct, floor, thermalFloor, thermalTemp,
+		                     true, false, 0.0);
+		check(j.pass && std::strcmp(j.floorBasis, "general") == 0, "captured: healthy GPU-only run passes");
+	}
+
+	// The #534 control run: load, contend (every core busy), release.
+	{
+		const auto rows = readRows(dir / "control.csv", ',');
+		check(rows.size() == 24, "captured: 24 control samples");
+		auto phase = [&](const std::string &name) {
+			PhaseStats st;
+			double sum = 0.0, busy = 0.0;
+			for (const auto &r : rows) {
+				if (r.size() < 5 || r[0] != name) continue;
+				sum += 100.0 * std::stod(r[1]) / t.ratedMHz();
+				busy += std::stod(r[2]);
+				st.maxTempC = std::max(st.maxTempC, std::stod(r[3]) / 1000.0);
+				st.n++;
+			}
+			if (st.n > 0) {
+				st.meanPct = sum / st.n;
+				st.meanBusyPct = busy / st.n;
+			}
+			return st;
+		};
+		const auto a = phase("A_gpu_only"), b = phase("B_gpu_plus_cpu"), c = phase("C_cpu_removed");
+		check(a.n == 8 && b.n == 8 && c.n == 8, "captured: eight samples per control phase");
+		check(b.meanPct > 40.0 && b.meanPct < 41.0, "captured: contended clock is about 41% of rated");
+		check(b.maxTempC < 50.0 && b.meanBusyPct > 95.0, "captured: contended part is cool and busy");
+
+		// The capture has no CPU column; phase B ran with every core busy.
+		auto j = Judge(b.meanPct, true, b.maxTempC, true, b.meanBusyPct, floor, thermalFloor, thermalTemp, true, true,
+		               100.0);
+		check(!j.pass && j.powerShared, "captured: contended APU is power sharing, not a Fail");
+		check(std::strcmp(j.idleClockLock, "unknown") == 0, "captured: contended APU never claims the lock");
+		j = Judge(a.meanPct, true, a.maxTempC, true, a.meanBusyPct, floor, thermalFloor, thermalTemp, true, true, 3.0);
+		check(j.pass, "captured: phase A passes");
+		j = Judge(c.meanPct, true, c.maxTempC, true, c.meanBusyPct, floor, thermalFloor, thermalTemp, true, true, 3.0);
+		check(j.pass && c.meanPct > 99.0, "captured: the clock recovers once the CPU load stops");
+	}
+}
+
 } // namespace
 
 int main() {
@@ -351,6 +492,7 @@ int main() {
 	testProcStat();
 	testJudgeApu();
 	testComputeUnits();
+	testCapturedGfx1151();
 	if (failures > 0) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);
 		return 1;

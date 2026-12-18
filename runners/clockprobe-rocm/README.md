@@ -160,6 +160,12 @@ The published Linux amd64 image at `v0.1.0` was built from the source qualified 
   `spec.runner.supplementalGroups: [<gid>]` (#535). `burnin run` passes the same
   list as `--group-add`, and warns before running when a device it is about to
   hand the container is group-only and the group is missing.
+- **Hardware evidence**: `hwverify.sh` captures the sysfs surface this runner
+  reads and samples it at 1 Hz under a load. The capture from the first Strix
+  Halo unit is committed in
+  [`testdata/gfx1151-node-a/`](testdata/gfx1151-node-a/README.md), and
+  `sysfs_clocks_test.cc` runs the parsers and `Judge` against it. A second
+  unit is still to be run (#320).
 
 ## Build notes
 
