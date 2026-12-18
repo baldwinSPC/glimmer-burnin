@@ -322,8 +322,10 @@ on every GPU of the node drives every visible device. A node short of
 `BURNIN_EXPECTED_ACCELERATORS` stays a Fail, asked first. The wrapper refuses
 before starting `nccl_pair` (`nodebudget.go`, in `planIteration`'s words), and
 `nccl_pair --local-multi-gpu` holds itself to the same rule. Pair and Group
-scope do not read the budget yet: each rank drives every visible device,
-held to the driver's count by `--local-devices`.
+scope apply the same rule per rank, because each rank drives every visible
+device as a global rank of its own: the wrapper refuses before the memlock gate
+and the rendezvous, so a rank that will refuse never holds its peers, and
+`nccl_pair`'s multi-node path holds itself to it too, beside `--local-devices`.
 
 **`busBandwidthGBs`/`algBandwidthGBs` keep their names at Node scope**, for
 every collective, deliberately — see the field's own doc comment in

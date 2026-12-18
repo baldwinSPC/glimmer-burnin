@@ -203,6 +203,7 @@ func init() {
 		}
 		cases = append(cases, mixedECCCases(r.marker)...)
 		cases = append(cases, cudaPerDeviceReference(r.marker))
+		cases = append(cases, soakNVLinkCases(r.marker)...)
 		registerHostRunner(hostRunner{
 			dir: r.dir, kind: r.kind, sources: []string{r.main}, env: env, cases: cases,
 		}, soakFamilyMeasurands(r.temp, r.power, r.throttle, r.tflops, iterations, miscompares)...)

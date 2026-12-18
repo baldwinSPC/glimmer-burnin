@@ -4851,7 +4851,7 @@ NVLink 5 effective errors over the soak window, summed over links and devices (N
 
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `nvlinkLinkSpeedMinMBs`
 
@@ -4861,7 +4861,7 @@ the lowest per-link NVLink speed NVML reports over every active link of every de
 
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `nvlinkLinksDown`
 
@@ -4871,7 +4871,7 @@ NVLinks that were active at the start of the soak window and are not at the end,
 
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `nvlinkLinksSlowed`
 
@@ -4881,7 +4881,7 @@ active NVLinks whose NVML-reported speed (NVML_FI_DEV_NVLINK_GET_SPEED) is lower
 
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `nvlinkSymbolErrors`
 
@@ -4891,7 +4891,7 @@ NVLink 5 receive symbol errors over the soak window, summed over links and devic
 
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `nvmeAvailableSparePct`
 
@@ -6964,11 +6964,11 @@ Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#comp
 
 ### `sxidFatalEvents`
 
-count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak fails on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300
+count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak and the CUDA soak family (thermal-soak, gpu-burn, power-swing) fail on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300
 
 **Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
 
-Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
+Emitted by: [gpu-burn](runners.md#gpu-burn), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [power-swing](runners.md#power-swing), [thermal-soak](runners.md#thermal-soak)
 
 ### `syncBarrierClockOffsetMaxMs`
 

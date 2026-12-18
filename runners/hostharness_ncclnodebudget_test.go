@@ -59,3 +59,35 @@ func TestNcclPairNodeScopeHoldsToTheAllocation(t *testing.T) {
 		})
 	}
 }
+
+// Pair and Group scope hold each rank to its pod's allocation too (#406): every
+// visible device joins the clique as a global rank, so a rank allocated one
+// card of four that sees all four refuses (exit 3) before it serves or fetches
+// the bootstrap handle, rather than putting another pod's cards into the
+// collective. Rank 0 is the one asked here, so the refusal cannot be the
+// rendezvous timing out: nothing else is started.
+func TestNcclPairMultiNodeHoldsToTheAllocation(t *testing.T) {
+	bin := buildNcclPair(t)
+	for _, tc := range []struct {
+		name    string
+		devices int
+		env     []string
+		want    string
+	}{
+		{"one allocated, four visible", 4, []string{"BURNIN_RESOURCE_LIMITS=nvidia.com/gpu=1"},
+			"the runtime shows 4 device(s) but this pod was allocated 1; a budget is a count, not an identity"},
+		{"no NVIDIA resource allocated, two visible", 2, []string{"BURNIN_RESOURCE_LIMITS=cpu=4"}, "that is the GPU leak"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := <-startPair(t, bin, tc.devices, tc.env, "--rank", "0", "--nranks", "2", "--port", freePort(t),
+				"--sizes", "4096")
+			if r.code != 3 || !strings.Contains(r.stderr, tc.want) {
+				t.Errorf("exit %d, want 3 with %q on stderr:\n%s\n%s", r.code, tc.want, r.stdout, r.stderr)
+			}
+			if strings.Contains(r.stderr, "rank 0 of 2 driving") || strings.Contains(r.stdout, "RESULT_CLIQUE") {
+				t.Errorf("a refused rank went on to the bootstrap:\n%s\n%s", r.stdout, r.stderr)
+			}
+		})
+	}
+}

@@ -225,6 +225,9 @@ exception from the shared engine: a kernel-log line the signature table
 exercised, is exit 1 (`POWER_SWING_FAIL`, counted as `xid_fatal_count`), as in
 [thermal-soak](../thermal-soak/README.md#the-xid-watch-and-what-the-pod-needs-for-it).
 The `xidEvents` count itself never changes the exit code.
+A fatal NVSwitch SXid is exit 1 the same way (`sxid_fatal_count`), and the
+shared engine prints the NVLink node figures and `nvlink-links.jsonl` over the
+run, as in [thermal-soak](../thermal-soak/README.md) (#679).
 
 ### Multi-device
 
