@@ -745,11 +745,28 @@ int run(Clique &c, const Options &o) {
 	return kOK;
 }
 
+// allocationBudget holds the devices this process is about to drive, at every
+// scope, to what the pod was allocated; see runLocalMultiGpu's BUDGET note. kOK to drive all
+// `visible` of them, else the exit code, with the reason on stderr.
+int allocationBudget(int visible) {
+	namespace devices = burnin::devices;
+	const devices::Budget budget =
+	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
+	const devices::Plan plan =
+	    devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Iterate) return kOK;
+	std::fprintf(stderr, "nccl_pair: %s\n", plan.message.c_str());
+	return plan.outcome == devices::Plan::Fail ? kFail : kError;
+}
+
 // runMultiNode: Pair and Group scope. This process is rank o.rank of o.nranks;
-// every device it sees joins the clique as a global rank of its own.
+// every device it sees joins the clique as a global rank of its own, so those
+// devices are held to the pod's allocation first, as at Node scope, before
+// the bootstrap holds a peer.
 int runMultiNode(const Options &o) {
 	int devices = 0;
 	if (int rc = visibleDevices(o, &devices); rc != kOK) return rc;
+	if (int rc = allocationBudget(devices); rc != kOK) return rc;
 	std::fprintf(stderr, "nccl_pair: rank %d of %d driving %d device(s)\n", o.rank, o.nranks, devices);
 
 	// ── bootstrap ────────────────────────────────────────────────────────────
@@ -794,20 +811,6 @@ int runMultiNode(const Options &o) {
 	const int rc = run(c, o);
 	release(c);
 	return rc;
-}
-
-// allocationBudget holds the devices runLocalMultiGpu is about to drive to what
-// the pod was allocated; see runLocalMultiGpu's BUDGET note. kOK to drive all
-// `visible` of them, else the exit code, with the reason on stderr.
-int allocationBudget(int visible) {
-	namespace devices = burnin::devices;
-	const devices::Budget budget =
-	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
-	const devices::Plan plan =
-	    devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
-	if (plan.outcome == devices::Plan::Iterate) return kOK;
-	std::fprintf(stderr, "nccl_pair: %s\n", plan.message.c_str());
-	return plan.outcome == devices::Plan::Fail ? kFail : kError;
 }
 
 // runLocalMultiGpu: Node scope. One process, every device the pod was
