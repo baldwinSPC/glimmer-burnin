@@ -156,6 +156,7 @@ COPY --from=common cuda_arch_gate.h /src/cuda_arch_gate.h
 RUN printf '#define BURNIN_BUILT_TARGETS "%s"\n' "$(grep -oE 'code=(sm|compute)_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt \
       | sed 's/^code=//' | tr '\n' ' ' | sed 's/ $//')" > /src/built_targets.h && cat /src/built_targets.h
 COPY --from=common device_handles.h /src/device_handles.h
+COPY --from=common device_fold.h /src/device_fold.h
 COPY --from=common collective/collective.h /src/collective/collective.h
 
 # -cudart static and -lnccl_static: everything NVIDIA travels INSIDE the binary,

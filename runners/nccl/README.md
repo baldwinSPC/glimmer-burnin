@@ -301,12 +301,29 @@ this is its Node-scope mirror.
   all-reduce needs at least two ranks; there is no second one in the box, so the
   test is inapplicable, not failed. The GPU count is in the message.
 - **Two or more GPUs runs the collective.** `nccl_pair`'s `--local-multi-gpu`
-  mode enumerates every visible device, joins them with `ncclCommInitAll`, and
+  mode enumerates every allocated device, joins them with `ncclCommInitAll`, and
   runs the collective named by the `collective` variant axis
   (`BURNIN_VARIANT_COLLECTIVE`) — `allreduce` by default, or `allgather`,
   `reducescatter`, `alltoall`, `sendrecv`. An unrecognised value is refused as a
   config error rather than silently measured as `allreduce`. The same axis
   applies at Pair and Group scope.
+
+**Budget (#406).** The devices are the ones `BURNIN_RESOURCE_LIMITS` (plus
+`BURNIN_RESOURCE_CLAIMS`) says the pod was allocated — `nvidia.com/gpu` and
+`nvidia.com/mig-*`, `gpu.nvidia.com` and `mig.nvidia.com` claims — by the shared
+`device_fold.h`, the rule `runners/nccl-rocm` and `memory-bw` apply. Budget ≠
+visible is exit 3, asked before the `<2`-device skip: a budget is a count, not
+an identity, so a pod handed one card on an eight-card legacy-runtime host
+(`NVIDIA_VISIBLE_DEVICES=all`) does not drive all eight, nor the first one, and
+call it the node. A pod allocated no NVIDIA GPU that sees one is the leak,
+exit 3, not a skip. Another `nvidia.com/` resource (`nvidia.com/gpumem`) or a
+quantity that is not a whole number is exit 3. Absent (bare metal) or a claim
+on every GPU of the node drives every visible device. A node short of
+`BURNIN_EXPECTED_ACCELERATORS` stays a Fail, asked first. The wrapper refuses
+before starting `nccl_pair` (`nodebudget.go`, in `planIteration`'s words), and
+`nccl_pair --local-multi-gpu` holds itself to the same rule. Pair and Group
+scope do not read the budget yet: each rank drives every visible device,
+held to the driver's count by `--local-devices`.
 
 **`busBandwidthGBs`/`algBandwidthGBs` keep their names at Node scope**, for
 every collective, deliberately — see the field's own doc comment in

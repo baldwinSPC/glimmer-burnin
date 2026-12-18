@@ -21,6 +21,9 @@ differs here:
   `p2pLinkUncorrectedErrors` at 0.
 - **Fatal kernel events** are the amdgpu rows of the shared kernel-signature
   table (ring timeout, GPU reset, RAS poison, uncorrectable error, …).
+  The shared watch also prints `sxid_fatal_count` (`sxidFatalEvents`, the
+  NVIDIA NVSwitch count the generic profile gates `Equal 0`); an AMD node has
+  no NVSwitch, so it is 0 on a cleanly watched window.
 - **Offload targets** are the shared `rocm_targets` list every `-rocm` image
   carries (checked at build time by `check_offload.sh`); a part outside the
   list is refused before any launch (`gfx_offload.h`), an Error.

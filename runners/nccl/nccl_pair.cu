@@ -98,6 +98,7 @@
 
 #include "collective/collective.h"
 #include "cuda_arch_gate.h"
+#include "device_fold.h"
 #include "device_handles.h"
 
 namespace {
@@ -122,6 +123,7 @@ using DeviceStream = burnin::handles::Stream<CudaApi>;
 // Exit codes are the runner contract's, so a crash of this program is still an
 // Error and never a hardware verdict.
 constexpr int kOK = 0;
+constexpr int kFail = 1;
 constexpr int kError = 3;
 
 #define CUDA_CHECK(expr)                                                         \
@@ -794,14 +796,39 @@ int runMultiNode(const Options &o) {
 	return rc;
 }
 
-// runLocalMultiGpu: Node scope. One process, every visible device, joined via
-// ncclCommInitAll. The wrapper (main.go) refuses fewer than two devices before
-// invoking this binary — a POSITIVE check on the device count, never on
-// BURNIN_ROLE/BURNIN_RANK being absent — so fewer here means the two disagree
-// about the hardware, and it is refused loudly.
+// allocationBudget holds the devices runLocalMultiGpu is about to drive to what
+// the pod was allocated; see runLocalMultiGpu's BUDGET note. kOK to drive all
+// `visible` of them, else the exit code, with the reason on stderr.
+int allocationBudget(int visible) {
+	namespace devices = burnin::devices;
+	const devices::Budget budget =
+	    devices::parseBudget(std::getenv("BURNIN_RESOURCE_LIMITS"), devices::nvidiaResources());
+	const devices::Plan plan =
+	    devices::planIteration(visible, budget, devices::parseExpected(std::getenv(devices::kExpectedEnv)));
+	if (plan.outcome == devices::Plan::Iterate) return kOK;
+	std::fprintf(stderr, "nccl_pair: %s\n", plan.message.c_str());
+	return plan.outcome == devices::Plan::Fail ? kFail : kError;
+}
+
+// runLocalMultiGpu: Node scope. One process, every device the pod was
+// allocated, joined via ncclCommInitAll. The wrapper (main.go) refuses fewer
+// than two devices before invoking this binary — a POSITIVE check on the device
+// count, never on BURNIN_ROLE/BURNIN_RANK being absent — so fewer here means the
+// two disagree about the hardware, and it is refused loudly.
+//
+// BUDGET: the devices this process may drive are the ones
+// BURNIN_RESOURCE_LIMITS (and BURNIN_RESOURCE_CLAIMS) say the pod was
+// allocated — device_fold.h's planIteration, the rule runners/nccl-rocm
+// applies. A budget is a count, not an identity, so budget != visible is exit 3
+// rather than a collective over the first N devices: on a legacy-runtime host
+// (NVIDIA_VISIBLE_DEVICES=all baked in) a pod handed one card sees the whole
+// board, and device 0 may be another pod's. Absent (bare metal) drives every
+// visible device. The wrapper applies the same rule first, with the same words;
+// this is the binary refusing on its own, as parseArgs re-validates its caller.
 int runLocalMultiGpu(const Options &o) {
 	int devices = 0;
 	if (int rc = visibleDevices(o, &devices); rc != kOK) return rc;
+	if (int rc = allocationBudget(devices); rc != kOK) return rc;
 	if (devices < 2) {
 		std::fprintf(stderr, "nccl_pair: --local-multi-gpu needs at least 2 visible devices, found %d\n", devices);
 		return kError;

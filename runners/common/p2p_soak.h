@@ -650,13 +650,24 @@ struct KernelWatch {
       const std::string label = tally.FatalLabel();
       if (!label.empty()) std::fprintf(out, "kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(label).c_str());
     }
-    // Every NVSwitch error (SXid) the window logged, by switch, code and port:
-    // evidence for the link soak, never a verdict here — an SXid names a
-    // switch, not a device under test (pkg/kernsig SXidLine).
+    // Fatal NVSwitch errors (SXid) the window logged, on any switch: the
+    // fabric this soak loads. Printed on the same terms as xid_fatal_count — a
+    // window not watched cleanly gets no zero, so an Equal 0 gate on it fails
+    // closed, but a fatal line actually read is always reported. The caller
+    // fails the run on it (sxidFatal()). sxid_codes names the switch, code
+    // and port of every SXid, fatal or not (pkg/kernsig SXidLine).
+    if (clean || tally.sxidFatal > 0) std::fprintf(out, "sxid_fatal_count=%ld\n", tally.sxidFatal);
     const std::string sx = tally.SXidLabel();
     if (clean && !sx.empty()) std::fprintf(out, "sxid_codes=%s\n", burnin::devices::sanitizeValue(sx).c_str());
     return onTest;
   }
+
+  // sxidFatal is the fatal SXid count emit printed. An SXid names a switch,
+  // not a GPU, so it cannot be attributed to a device under test the way
+  // emit's return value is; a fatal one breaks the NVLink fabric the soak
+  // runs over, so the caller fails on it regardless.
+  long sxidFatal() const { return tally.sxidFatal; }
+
 };
 
 // ── the verdict line ────────────────────────────────────────────────────────

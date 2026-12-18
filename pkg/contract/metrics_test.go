@@ -395,6 +395,7 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"amdgpuFenceResetRings":      {UnitNone, ThresholdUseEvidence},
 		"xidUnmeasurableReason":      {UnitNone, ThresholdUseEvidence},
 		"amdRasUnmeasurableReason":   {UnitNone, ThresholdUseEvidence},
+		"sxidFatalEvents":            {UnitNone, ThresholdUseAcceptance},
 		"xidFatalOtherDevices":       {UnitNone, ThresholdUseEvidence},
 		"xidCodes":                   {UnitNone, ThresholdUseEvidence},
 		"sxidCodes":                  {UnitNone, ThresholdUseEvidence},

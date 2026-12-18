@@ -269,6 +269,13 @@ int main() {
     return finish(p2psoak::Result::Fail,
                            std::to_string(fatal) + " fatal kernel event(s) against a device under test during the "
                                                    "soak: " + kmsg.tally.FatalLabel());
+  // The shared watch's NVSwitch count, failed on as the NVIDIA build does; an
+  // AMD node has no NVSwitch, so this is the fail-closed reading of a line
+  // nothing here expects.
+  if (kmsg.sxidFatal() > 0)
+    return finish(p2psoak::Result::Fail, std::to_string(kmsg.sxidFatal()) +
+                                             " fatal NVSwitch SXid event(s) during the soak: " +
+                                             kmsg.tally.SXidLabel());
   if (std::string why; amdras::process().Close(stdout, &why)) return finish(p2psoak::Result::Fail, why);
   return finish(p2psoak::Result::Pass, "");
 }
