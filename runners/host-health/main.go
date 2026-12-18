@@ -573,13 +573,30 @@ func decide(out *emitter) (int, string) {
 // runner never skips, so a node whose GPUs left the bus used to pass on the
 // counters of the ones that remained, or on none of them. A Fail outranks an
 // Error: a missing device is a fact about the node, and "we could not read a
-// counter" is not. Unset means unknown and changes nothing.
+// counter" is not. Unset means unknown and changes nothing. One case is not a
+// missing device (#1233): a pod allocated no accelerator that sees none while
+// the PCI bus lists them all, which is refused as NotAllocated (Error).
 func applyExpectedAccelerators(out *emitter, code int, verdict string) (int, string) {
 	visible := 0
 	for _, k := range []string{"devices_visible", "amd_gpus"} {
 		if raw, ok := out.get(k); ok {
 			if n, err := strconv.Atoi(raw); err == nil && n > visible {
 				visible = n
+			}
+		}
+	}
+	// A pod with NO accelerator allocation that sees none may simply not have
+	// been given them: under a device plugin or CDI with runc as the default
+	// runtime, a pod that requests no GPU gets no driver and no device nodes
+	// (#1233). That is not missing hardware, so when the PCI bus still shows
+	// the GPUs, the bus count stands in for what is visible. A bus showing
+	// fewer than expected is still ExpectedHardwareAbsent; a bus showing all
+	// of them leaves the node unjudged (Error), never passed.
+	refused := 0
+	if visible == 0 && !podAllocatedAccelerators("nvidia.com/gpu", "amd.com/gpu") {
+		if raw, ok := out.get("nvidia_pci_gpus"); ok {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				visible, refused = n, n
 			}
 		}
 	}
@@ -590,6 +607,14 @@ func applyExpectedAccelerators(out *emitter, code int, verdict string) (int, str
 		}
 		return exitError, "HOST_HEALTH_ERROR: " + err.Error()
 	}
+	if msg == "" && refused > 0 && code != exitFail {
+		if code == exitPass {
+			// Unreachable today (emitNVIDIAPresence unjudges this node), and
+			// kept so that a pass can never be what this branch returns.
+			verdict = "HOST_HEALTH_ERROR"
+		}
+		return exitError, verdict + "; " + unallocatedRefusal(refused)
+	}
 	if msg == "" {
 		return code, verdict
 	}
@@ -597,6 +622,42 @@ func applyExpectedAccelerators(out *emitter, code int, verdict string) (int, str
 		return exitFail, verdict + " " + msg
 	}
 	return exitFail, "HOST_HEALTH_FAULT: " + msg
+}
+
+// podAllocatedAccelerators reports whether this pod was given any accelerator:
+// a positive limit on one of names in BURNIN_RESOURCE_LIMITS, or any DRA claim
+// at all (BURNIN_RESOURCE_CLAIMS set). A claim is counted as an allocation
+// without being read, so the refusal below can only ever apply to a pod that
+// asked for nothing.
+func podAllocatedAccelerators(names ...string) bool {
+	if _, set := os.LookupEnv(resourceClaimsEnv); set {
+		return true
+	}
+	limits, _ := os.LookupEnv("BURNIN_RESOURCE_LIMITS")
+	for _, item := range strings.Split(limits, ",") {
+		name, qty, ok := strings.Cut(strings.TrimSpace(item), "=")
+		if !ok {
+			continue
+		}
+		for _, want := range names {
+			if name == want {
+				if n, err := strconv.Atoi(qty); err == nil && n > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// unallocatedRefusal explains a node whose GPUs are on the PCI bus but were
+// not given to this pod.
+func unallocatedRefusal(onBus int) string {
+	return fmt.Sprintf("NotAllocated: the node is known to carry accelerators (BURNIN_EXPECTED_ACCELERATORS) and %d "+
+		"NVIDIA GPU(s) are on its PCI bus, but this pod requested none (no accelerator in BURNIN_RESOURCE_LIMITS, "+
+		"no resource claims) and the container runtime exposed none to it — the GPUs were not looked at, so the "+
+		"node is unjudged, not healthy and not missing hardware; give the test the node's GPUs in "+
+		"resources.limits (for example nvidia.com/gpu) or run it where the default runtime injects them", onBus)
 }
 
 // refuseUndeclaredModes turns an observed accelerator mode the profile did not

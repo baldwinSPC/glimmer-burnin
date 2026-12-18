@@ -466,6 +466,15 @@ metadata:
 spec:
   kind: host-health
   scope: Node
+  # NO accelerator request, on purpose: this test is also the one a profile
+  # points spec.faultWatch at, and a watcher holding the node's GPUs for the
+  # whole run would starve every test after it. Where containerd's default
+  # runtime is runc (device plugin or CDI), a pod that requests no GPU is shown
+  # none, and host-health then reports Error `NotAllocated` — the GPUs were not
+  # looked at — rather than a verdict on them (#1233). On such a cluster, give a
+  # COPY of this test used as an ordinary profile entry the node's GPUs:
+  #   resources: { limits: { nvidia.com/gpu: "<the node's count>" } }
+  # and leave the faultWatch copy without them.
   durationSeconds: 30
   hostNetwork: true # NIC link state is read from the host's sysfs
   runner:

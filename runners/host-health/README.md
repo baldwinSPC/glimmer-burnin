@@ -39,6 +39,7 @@ vendor-neutral path, not an error.
 | Fail — the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see | `HOST_HEALTH_FAULT: ExpectedHardwareAbsent: …` | 1 |
 | *(never emitted)* | — | 2 |
 | Error — nothing could be read; the node is **unjudged** | `HOST_HEALTH_ERROR: …` | 3 |
+| Error — the pod was given no accelerator, sees none, and the PCI bus shows every GPU the node carries: the runtime did not expose them (#1233); **unjudged, not missing hardware** | `HOST_HEALTH_ERROR: … NotAllocated: …` | 3 |
 | Error — the node is in an accelerator mode the profile did not declare; **refused, not certified** | `HOST_HEALTH_ERROR: accelerator mode not declared by the profile: …` | 3 |
 
 **Exit 2 is unreachable, deliberately.** Every node has host health, so "not
