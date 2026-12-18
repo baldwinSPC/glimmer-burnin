@@ -167,6 +167,13 @@ func run() int {
 	// (#118) — this is its Node-scope mirror, and the reason the check lives in
 	// its own named function rather than inline here.
 	if role == "" {
+		// The allocation first, as nccl-rocm's Node scope asks planIteration
+		// before DecideNodeScope: a pod allocated one card that sees eight must
+		// not drive all eight, and one allocated none that sees one is the
+		// leak, not a skip. See nodebudget.go.
+		if msg := nodeScopeBudget(gpus, budgetFromEnv()); msg != "" {
+			return fin(exitError, "%s", msg)
+		}
 		if skip, reason := nodeScopeDecision(gpus); skip {
 			return fin(exitSkip, "%s", singleNodeLead(envInt("BURNIN_RUN_NODE_COUNT", 0))+reason)
 		}
@@ -301,7 +308,9 @@ func countGPUs() int {
 // Everything below is the second path nccl_pair.cu grew (see its file header):
 // one process, every device the pod was allocated, joined into N
 // communicators in-process rather than N processes finding each other over
-// TCP. It exists because DGX BasePOD validation runs the 8-GPU intra-node
+// TCP. "Allocated" is checked, not assumed: nodeScopeBudget (nodebudget.go)
+// refuses a run whose BURNIN_RESOURCE_LIMITS do not match what the driver
+// shows. It exists because DGX BasePOD validation runs the 8-GPU intra-node
 // all-reduce BEFORE any multi-node test, and AMD's CVF gates intra-node
 // all-reduce bandwidth the same way — neither is a Pair or Group measurement.
 //

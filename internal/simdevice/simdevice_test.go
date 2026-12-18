@@ -335,6 +335,8 @@ func TestEveryDeviceRunnerIsSimulated(t *testing.T) {
 			"verdict (residual, GFLOPS, markers) comes from the Go wrapper around mpirun",
 		"nccl-rocm": "a Pair/Group collective: device_fold.h is only its allocation budget check (no " +
 			"kDeviceFold table), and the verdict is the bandwidth of a collective across pods",
+		"nccl": "the NVIDIA mirror of nccl-rocm: device_fold.h is only Node scope's allocation budget " +
+			"check (no kDeviceFold table), and the verdict is the bandwidth of one collective over every device",
 	}
 	for _, m := range matches {
 		dir := filepath.Base(filepath.Dir(m))
