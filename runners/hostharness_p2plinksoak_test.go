@@ -4,6 +4,7 @@
 package runners
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -116,6 +117,33 @@ func fatalXidAfterCopy() func(*caseDirs, *os.Process) {
 	})
 }
 
+// NVSwitch kernel-log lines in the Fabric Manager user guide's format, on a
+// made-up switch address. An SXid names the switch, never a GPU.
+const (
+	fatalSXidLine    = "nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 28002, Fatal, Link 5"
+	nonFatalSXidLine = "nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 20034, Non-fatal, Link 12"
+)
+
+// kmsgAfterCopy appends the lines to the case's kernel log once the runner has
+// issued its first copy.
+func kmsgAfterCopy(lines ...string) func(*caseDirs, *os.Process) {
+	return afterCopies(1, 30*time.Second, func(c *caseDirs) {
+		for i, l := range lines {
+			appendLine(filepath.Join(c.dir, "kmsg"), fmt.Sprintf("3,%d,1000,-;%s", i+1, l))
+		}
+	})
+}
+
+// metricIs checks one parsed metric's value.
+func metricIs(name, want string) func(runner.Result) []string {
+	return func(res runner.Result) []string {
+		if got, ok := res.Metrics[name]; !ok || got != want {
+			return []string{fmt.Sprintf("%s=%q (present %v), want %q", name, got, ok, want)}
+		}
+		return nil
+	}
+}
+
 func init() {
 	measurands := []string{"p2p_link_min_bandwidth_gbs", "p2p_link_bandwidth_spread_pct",
 		"p2p_link_window_spread_pct", "p2p_miscompares", "p2p_link_errors", "p2p_cycles", "elapsed_s",
@@ -201,6 +229,30 @@ func init() {
 				setup:  withNVLinkDriver,
 				during: fatalXidAfterCopy(),
 				want:   []runner.Verdict{runner.VerdictFail}, marker: `^P2P_LINK_SOAK_FAIL: .*fatal kernel event`,
+			},
+			{
+				// A fatal SXid names a switch, not a device under test, so it is
+				// not an xid_fatal_count; the fabric the soak loads is broken
+				// all the same, and the runner fails on it (#679).
+				id: caseFaultMidWindow, name: "a fatal NVSwitch SXid during the window",
+				env:    with(nil),
+				setup:  withNVLinkDriver,
+				during: kmsgAfterCopy(fatalSXidLine),
+				want:   []runner.Verdict{runner.VerdictFail}, marker: `^P2P_LINK_SOAK_FAIL: 1 fatal NVSwitch SXid`,
+				positive: []string{"sxid_fatal_count"},
+				check: func(res runner.Result) []string {
+					return append(metricIs("sxidFatalEvents", "1")(res), metricIs("xidFatalEvents", "0")(res)...)
+				},
+			},
+			{
+				// A non-fatal SXid is informational (Fabric Manager user guide):
+				// counted as zero, with the fatal Xid keeping the run from Pass.
+				id: caseFaultMidWindow, name: "a non-fatal NVSwitch SXid during the window",
+				env:    with(nil),
+				setup:  withNVLinkDriver,
+				during: kmsgAfterCopy(nonFatalSXidLine, fatalXidLine),
+				want:   []runner.Verdict{runner.VerdictFail}, marker: `^P2P_LINK_SOAK_FAIL: .*fatal kernel event`,
+				check: metricIs("sxidFatalEvents", "0"),
 			},
 			{
 				// A rising NVLink error count is left to a profile's gate: shown

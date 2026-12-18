@@ -105,6 +105,12 @@ spec:
     - metric: xidFatalEvents
       comparison: Equal
       value: "0"
+    # A fatal NVSwitch SXid: the switch fabric the soak loads, which the
+    # runner also fails on. Absent on a window nobody watched, so it fails
+    # closed with xidWindowsWatched; 0 where no NVSwitch reports SXids.
+    - metric: sxidFatalEvents
+      comparison: Equal
+      value: "0"
     - metric: xidWindowsWatched
       comparison: GreaterThanOrEqual
       value: "1"

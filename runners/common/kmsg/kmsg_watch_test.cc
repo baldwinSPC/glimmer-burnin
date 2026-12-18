@@ -161,6 +161,9 @@ void testTallyObserveNvidiaCountsEveryXidFamilyLine() {
   check(!t.haveLastXidCode, "no code is claimed for an unparsed Xid");
   check(t.Count("sxid") == 1 && t.Count("fatal") == 1 && t.xidFatal == 0,
         "the fatal SXid is counted once, in sxid and fatal, never as a GPU's fatal Xid");
+  check(t.sxidFatal == 1, "and once in sxidFatal");
+  t.ObserveNvidia("nvidia-nvswitch0: SXid (PCI:0000:05:00.0): 20034, Non-fatal, Link 12");
+  check(t.Count("sxid") == 2 && t.sxidFatal == 1, "a non-fatal SXid is an sxid, never an sxidFatal");
 }
 
 void testTallyObserveAmdgpuCountsOnlyFatalLines() {

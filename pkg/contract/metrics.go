@@ -3555,6 +3555,16 @@ var registry = map[string]Metric{
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// #679. An NVSwitch error names a switch, not a GPU, so a fatal one is in
+	// neither xidFatalEvents nor xidFatalOtherDevices; p2p-link-soak, whose
+	// load runs over that switch fabric, counts it apart and fails on it.
+	"sxidFatalEvents": {
+		Name: "sxidFatalEvents", Unit: UnitNone,
+		Description:  "count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak fails on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300",
+		Aggregation:  AggSum,
+		Combination:  CombineSum,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
 	"xidFatalOtherDevices": {
 		Name: "xidFatalOtherDevices", Unit: UnitNone,
 		Description:  "count of fatal Xid or amdgpu kernel-log events during the window on a PCI device this test was NOT exercising. Recorded, never attributed to the test's verdict; the soak family's own fatal count is xidFatalEvents",
