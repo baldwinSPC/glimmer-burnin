@@ -1,0 +1,180 @@
+# DESTRUCTIVE: a thermal cycling soak that POWER CYCLES THE NODE through its
+# BMC in every cool-down (#1222). Read thermal-cycle.yaml first; this is the
+# same loop with spec.soak.thermalCycle.powerCycleTest set.
+#
+# Every cool-down here is: the load window ends, the node is power cycled by
+# the named node-cycle test's method (a Redfish ComputerSystem.Reset), it must
+# come back under a NEW boot ID and report Ready within readyTimeoutSeconds,
+# the rest of idleSeconds passes, and then the health check runs. Four cycles
+# is four power cycles, plus the node-cycle test's own cycle when it runs on
+# its own in profile order (below).
+#
+# The same three bounds as node-cycle.yaml hold whatever this file says:
+#   1. The operator must be started with the method allowed:
+#        --allow-node-cycling=power-cycle
+#      (Helm: extraArgs). Without it a run of this profile is refused at start,
+#      before any node is touched.
+#   2. Every power cycle is taken only on a node that is cordoned at that
+#      moment. The run cordons the node itself; it does NOT drain it, so drain
+#      anything you care about first and schedule a maintenance window.
+#   3. With a power cycle the soak may have at most 50 cycles.
+#
+# You also need a BMC the operator can reach, and a credential Secret carrying
+# burnin.glimmer.ai/bmc-credential: "true" (see redfish-oob.yaml). No
+# node-cycle or fingerprint-probe image is published yet: build
+# runners/node-cycle and runners/fingerprint-probe and name them below.
+#
+# Wall clock: about 2 h 05 min for one node, plus each boot.
+
+# The inventory probe the node-cycle test compares before and after its own
+# cycle (spec.cycle.probeTest is required for PowerCycle).
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-power-probe
+spec:
+  kind: fingerprint-probe
+  scope: Node
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-fingerprint-probe:REPLACE-ME
+    hostPaths:
+      - path: /sys
+        mountPath: /host/sys
+        readOnly: true
+        type: Directory
+---
+# The power cycle. The soak borrows this test's method, Redfish endpoint and
+# readyTimeoutSeconds for every cool-down. It also runs on its own in profile
+# order, so cycles is 1 here: one cycle with its inventory comparison.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-power-reset
+spec:
+  kind: node-cycle
+  scope: Node
+  runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-node-cycle:REPLACE-ME
+  # The reset is sent from an off-node pod whose egress is pinned to this host.
+  redfish:
+    endpoint: https://{node}-bmc.example.invalid
+    credentialsSecret: bmc-credentials
+  cycle:
+    method: PowerCycle
+    # PowerCycle (DC), FullPowerCycle (AC, Redfish 2022.3+) or ForceRestart.
+    # A value the BMC does not advertise is refused, never substituted.
+    resetType: PowerCycle
+    cycles: 1
+    probeTest: thermal-cycle-power-probe
+    # A node that power cycled and is not Ready again within this fails the
+    # soak; one whose boot ID never changed is an Error (nothing was cycled).
+    readyTimeoutSeconds: 1800
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-power-health
+spec:
+  kind: host-health
+  scope: Node
+  durationSeconds: 30
+  runner:
+    # The /dev/kmsg grant; see thermal-cycle.yaml.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    - metric: xidEvents
+      comparison: Equal
+      value: "0"
+    - metric: kernelFatalErrors
+      comparison: Equal
+      value: "0"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: thermal-cycle-power-soak
+spec:
+  kind: thermal-soak
+  scope: Node
+  durationSeconds: 3600 # 4 cycles of 900 s load: 4 power cycles
+  runner:
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  soak:
+    segmentSeconds: 900
+    thermalCycle:
+      # Counted from the end of the load window, so the boot is part of it.
+      idleSeconds: 900
+      healthTest: thermal-cycle-power-health
+      maxEccGrowth: 0
+      # DESTRUCTIVE: power cycle the node in every cool-down.
+      powerCycleTest: thermal-cycle-power-reset
+  thresholds:
+    - metric: thermalCyclesCompleted
+      comparison: GreaterThanOrEqual
+      value: "4"
+    - metric: thermalEccGrowth
+      comparison: Equal
+      value: "0"
+    # The reference carry survives the reboots: it is read from the result's
+    # attempt history, not from the node.
+    - metric: referenceDrift
+      comparison: Equal
+      value: "0"
+    - metric: referenceChecked
+      comparison: GreaterThanOrEqual
+      value: "2"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    - metric: xidEvents
+      comparison: Equal
+      value: "0"
+    - metric: xidWindowsWatched
+      comparison: GreaterThanOrEqual
+      value: "4"
+    - metric: eccUncorrected
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+    - metric: elapsedS
+      comparison: GreaterThanOrEqual
+      value: "3420"
+    - metric: gpuTempC
+      comparison: LessThanOrEqual
+      value: "87"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: thermal-cycle-power
+spec:
+  failFast: false
+  tests:
+    - testRef: thermal-cycle-power-probe
+    - testRef: thermal-cycle-power-health
+    - testRef: thermal-cycle-power-reset
+    - testRef: thermal-cycle-power-soak
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInRun
+metadata:
+  name: thermal-cycle-power
+spec:
+  profileRef: thermal-cycle-power
+  target:
+    nodeNames:
+      - node-a
+  maxConcurrentNodes: 1
+  retryOnErrorLimit: 2
+  # The loop, five boots at up to readyTimeoutSeconds each, and the retries.
+  deadlineSeconds: 21600
