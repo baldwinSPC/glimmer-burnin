@@ -14,9 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/selection"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
@@ -165,12 +163,7 @@ func managerOptions(metricsAddr, probeAddr string, enableLeaderElection bool, po
 	var cacheOpts cache.Options
 	if ownedOnly {
 		uncached = append(uncached, &corev1.ConfigMap{})
-		owned := labels.SelectorFromSet(nil)
-		req, err := labels.NewRequirement(controller.OwnedObjectLabel(), selection.Exists, nil)
-		if err != nil {
-			panic(err) // a constant label key; unreachable
-		}
-		owned = owned.Add(*req)
+		owned := controller.OwnedObjectSelector()
 		cacheOpts.ByObject = map[client.Object]cache.ByObject{
 			&corev1.Pod{}:     {Label: owned},
 			&corev1.Service{}: {Label: owned},

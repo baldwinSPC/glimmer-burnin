@@ -47,7 +47,11 @@ import (
 //     cordon release, the overdue sweep — ever sees it. A watcher on every
 //     target would otherwise make every target look busy and serialise the
 //     fleet behind it. It is still owned by the run, and deleteLivePods sweeps
-//     it at every terminal path, after the verdict is durable.
+//     it at every terminal path, after the verdict is durable. Because it lacks
+//     labelRun, the manager's owned-only pod cache (--cache-owned-only, which
+//     selects on that label) never holds it, so watchers are LISTED UNCACHED:
+//     through the cache the operator could not see the pods it created, and
+//     reported the node unwatched and leaked the watcher (#1232).
 //   - THE WATCH IS READ BEFORE IT IS STOPPED. Reading is what ends the window,
 //     and a deleted pod's log goes with it. So the result is recorded at
 //     finalize, from the last self-contained block the watcher printed (see
@@ -135,9 +139,16 @@ func (r *BurnInRunReconciler) watcherPod(ctx context.Context, run *burninv1alpha
 }
 
 // watcherPods returns this run's watcher pods by node.
+//
+// It reads uncached, and not because of staleness: the manager's pod cache is
+// scoped to OwnedObjectLabel (labelRun), which a watcher deliberately lacks, so
+// the cache can never hold one. A cached list here returned nothing on every
+// pass under the default flags — no watcher was ever harvested or deleted
+// (#1232). The list is one namespace and one label, made only for a run whose
+// profile asks for a watch.
 func (r *BurnInRunReconciler) watcherPods(ctx context.Context, run *burninv1alpha1.BurnInRun) (map[string]*corev1.Pod, error) {
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch(): run.Name}); err != nil {
+	if err := r.uncached().List(ctx, &pods, client.InNamespace(run.Namespace), client.MatchingLabels{labelFaultWatch(): run.Name}); err != nil {
 		return nil, err
 	}
 	out := map[string]*corev1.Pod{}

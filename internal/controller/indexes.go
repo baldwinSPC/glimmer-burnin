@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
@@ -16,6 +18,17 @@ import (
 //
 // It follows the configured label domain, so it is read after flags are parsed.
 func OwnedObjectLabel() string { return labelRun() }
+
+// OwnedObjectSelector is the selector the manager scopes its Pod and Service
+// caches to under --cache-owned-only: OwnedObjectLabel exists. It is here, not
+// in cmd, so a test can build the cache the manager builds.
+func OwnedObjectSelector() labels.Selector {
+	req, err := labels.NewRequirement(OwnedObjectLabel(), selection.Exists, nil)
+	if err != nil {
+		panic(err) // a constant label key; unreachable
+	}
+	return labels.NewSelector().Add(*req)
+}
 
 // Field indexes over the manager's cache.
 //
