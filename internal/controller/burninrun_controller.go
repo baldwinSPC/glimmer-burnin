@@ -89,6 +89,10 @@ type BurnInRunReconciler struct {
 	//	the admission scan           decides this run may take hardware another holds
 	//	                             (with AdmissionIndex: the re-read of each candidate)
 	//
+	// One read is uncached for a different reason, not staleness: the fault
+	// watchers (watcherPods). They lack the label the manager's pod cache is
+	// scoped to, so a cached read can never see them at all (#1232).
+	//
 	// Everything else — pods, the run itself, profiles, tests — stays cached,
 	// because a stale answer there costs a wasted pass and is corrected by the
 	// next one.
