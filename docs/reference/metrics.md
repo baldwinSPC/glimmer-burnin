@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 920 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 921 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -6961,6 +6961,14 @@ every NVSwitch error (SXid) logged in the window, by switch PCI address then cod
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [clockprobe](runners.md#clockprobe), [compute-smoke](runners.md#compute-smoke), [compute-smoke-sm10x](runners.md#compute-smoke-sm10x), [cpu-bench](runners.md#cpu-bench), [disk-io](runners.md#disk-io), [fabric-soak](runners.md#fabric-soak), [gemm-sweep](runners.md#gemm-sweep), [gemm-sweep-sm10x](runners.md#gemm-sweep-sm10x), [gpu-burn](runners.md#gpu-burn), [gpu-burn-rocm](runners.md#gpu-burn-rocm), [host-health](runners.md#host-health), [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm), [memory-retention](runners.md#memory-retention), [memory-stress](runners.md#memory-stress), [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm), [pcie-link-soak](runners.md#pcie-link-soak), [pcie-link-soak-rocm](runners.md#pcie-link-soak-rocm), [power-swing](runners.md#power-swing), [power-swing-rocm](runners.md#power-swing-rocm), [thermal-soak](runners.md#thermal-soak), [thermal-soak-rocm](runners.md#thermal-soak-rocm), [vram-pattern](runners.md#vram-pattern), [vram-pattern-rocm](runners.md#vram-pattern-rocm)
+
+### `sxidFatalEvents`
+
+count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak fails on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300
+
+**Unit** none · **Use** Acceptance · **Across windows** Sum · **Across ranks** Sum
+
+Emitted by: [p2p-link-soak](runners.md#p2p-link-soak), [p2p-link-soak-rocm](runners.md#p2p-link-soak-rocm)
 
 ### `syncBarrierClockOffsetMaxMs`
 

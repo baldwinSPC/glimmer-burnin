@@ -51,7 +51,7 @@ func TestP2PLinkSoakKeysReachRegisteredNames(t *testing.T) {
 	if _, ok := res.Metrics["p2pLinkMinBandwidthGBs"]; !ok {
 		t.Errorf("the bandwidth floor did not reach p2pLinkMinBandwidthGBs (the gbs suffix needs its alias): %v", res.Metrics)
 	}
-	for _, want := range []string{"xidEvents", "xidFatalEvents", "p2pMiscompares", "p2pLinkErrors"} {
+	for _, want := range []string{"xidEvents", "xidFatalEvents", "sxidFatalEvents", "p2pMiscompares", "p2pLinkErrors"} {
 		if _, ok := res.Metrics[want]; !ok {
 			t.Errorf("%s is missing from the parsed keys: %v", want, res.Metrics)
 		}

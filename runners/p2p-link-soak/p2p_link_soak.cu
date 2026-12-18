@@ -348,5 +348,9 @@ int main() {
     return p2psoak::finish(stdout, p2psoak::Result::Fail,
                            std::to_string(fatal) + " fatal kernel event(s) against a device under test during the "
                                                    "soak: " + kmsg.tally.FatalLabel());
+  if (kmsg.sxidFatal() > 0)
+    return p2psoak::finish(stdout, p2psoak::Result::Fail,
+                           std::to_string(kmsg.sxidFatal()) + " fatal NVSwitch SXid event(s) during the soak: " +
+                               kmsg.tally.SXidLabel());
   return p2psoak::finish(stdout, p2psoak::Result::Pass, "");
 }

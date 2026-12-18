@@ -45,7 +45,7 @@ threshold on `p2pLinkMinBandwidthGBs`.
 | exit | marker | when |
 |---|---|---|
 | 0 | `P2P_LINK_SOAK_PASS` | as above |
-| 1 | `P2P_LINK_SOAK_FAIL:` | a word arrived corrupted (names the link and count), a fatal kernel event (e.g. Xid 74, NVLink error) hit a device under test, or `ExpectedHardwareAbsent`: the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see |
+| 1 | `P2P_LINK_SOAK_FAIL:` | a word arrived corrupted (names the link and count), a fatal kernel event (e.g. Xid 74, NVLink error) hit a device under test, a fatal NVSwitch SXid was logged on any switch (names the switch, code and port), or `ExpectedHardwareAbsent`: the node is known (`BURNIN_EXPECTED_ACCELERATORS`) to carry more accelerators than this pod can see |
 | 2 | `P2P_LINK_SOAK_SKIP:` | fewer than two devices allocated, or none visible |
 | 3 | `P2P_LINK_SOAK_ERROR:` | a pair has **no peer access path** (every such pair is named), the allocation does not match what is visible, or the CUDA runtime failed (including a driver older than the image's CUDA runtime) — unjudged |
 
@@ -71,6 +71,8 @@ mesh.
 | `nvlink_symbol_errors`, `nvlink_effective_errors` | `nvlinkSymbolErrors`, `nvlinkEffectiveErrors` | NVLink 5 FEC-corrected symbol errors and effective errors over the window, reported apart from `p2p_link_errors` because a healthy link raises them at its raw error rate; n/a before NVLink 5 |
 | `p2p_link_count`, `p2p_windows`, `p2p_window_s`, `p2p_cycles`, `p2p_buffer_bytes`, `elapsed_s` | | the shape of the run |
 | `xid_*`, `kernel_fatal_devices` | `xidEvents`, `xidFatalEvents`, … | the soak family's kernel-log watch (`kmsg/`) |
+| `sxid_fatal_count` | `sxidFatalEvents` | NVSwitch SXid lines the kernel log classed fatal (`pkg/kernsig` class `sxid_fatal`) during the window, on any switch: an SXid names a switch, never a GPU, so it is not in `xidFatalEvents`. The runner fails on one; the profile gates it `Equal 0`. Like `xid_fatal_count`, absent (so a gate fails closed) when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems: the Fabric Manager user guide says SXids no longer apply to HGX B200/B300, so there it is always 0 |
+| `sxid_codes` | `sxidCodes` | every SXid, fatal or not, by switch then code and port; evidence |
 | `device_count`, `worst_device_index`, … | | `device_fold.h`; the worst device is an end of the slowest link |
 
 Artifacts: `telemetry.jsonl` (one line per link and window, `bwGBs`; read it

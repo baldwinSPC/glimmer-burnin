@@ -396,6 +396,11 @@ struct Tally {
 
   // Every parsed SXid, by NVSwitch then "code[:linkN]". Evidence only.
   std::map<std::string, std::map<std::string, long>> sxids;
+  // NVSwitch lines the signature table classes sxid_fatal, every switch. Kept
+  // apart from xidFatal: an SXid names a switch, never a GPU, so it is not in
+  // fatalByDevice. Counted by class, not by kSXidLinePattern parsing, so a fatal
+  // line whose switch address did not parse still counts.
+  long sxidFatal = 0;
 
   long Count(const std::string &name) const {
     auto it = counts.find(name);
@@ -428,6 +433,7 @@ struct Tally {
     } else if (!s.counter.empty()) {
       counts[s.counter]++;
     }
+    if (fatal && s.family == "host" && s.cls == "sxid_fatal") sxidFatal++;
     if (!s.sxid.empty()) sxids[s.sxidSwitch][s.sxid]++;
     if (events.size() < kMaxEvents) {
       events.push_back({s.cls, SeverityName(s.severity), r.seq, r.msg});
