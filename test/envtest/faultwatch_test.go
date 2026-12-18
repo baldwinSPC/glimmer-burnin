@@ -185,3 +185,76 @@ func watcherLog(through time.Time, events ...runner.FaultEvent) string {
 	fmt.Fprintf(&b, "fault_watch_through_unix=%d\n", through.Unix())
 	return b.String()
 }
+
+// #1239 against a real apiserver: the sample's host-fault-counters as the
+// watch, a clean watcher, and the five state gates the watch does not read.
+// The run used to settle Failed on "eccUncorrectedLifetime was not reported".
+// The NotEvaluated entries must survive the status subresource.
+func TestFaultWatchACleanWatchPassesOnTheSampleGates(t *testing.T) {
+	ns := newNamespace(t)
+	node := nodeName(t, "watched-clean")
+	newNode(t, node)
+
+	ifm := func(m string) burninv1alpha1.Threshold {
+		return burninv1alpha1.Threshold{Metric: m, Comparison: burninv1alpha1.EQ, Value: "0",
+			Applicability: burninv1alpha1.RequiredIfMeasurable}
+	}
+	prof := profile(ns, "acceptance", nil, burninv1alpha1.ProfileTest{TestRef: "probe"})
+	prof.Spec.FaultWatch = &burninv1alpha1.FaultWatchSpec{TestRef: "watch"}
+	create(t,
+		customTest(ns, "probe", nil),
+		customTest(ns, "watch", func(bt *burninv1alpha1.BurnInTest) {
+			bt.Spec = burninv1alpha1.BurnInTestSpec{
+				Kind:  burninv1alpha1.KindHostHealth,
+				Scope: burninv1alpha1.ScopeNode,
+				Thresholds: []burninv1alpha1.Threshold{
+					{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"},
+					ifm("eccUncorrectedLifetime"), ifm("remappedRowsFailure"), ifm("remappedRowsPending"),
+					ifm("nvmeCriticalWarning"), ifm("nvmeMediaErrorsDelta"),
+				},
+			}
+		}),
+		prof,
+		runFor(ns, "run", "acceptance", []string{node}, nil),
+	)
+
+	d := newDriver(t, ns)
+	d.script("", script{stdout: "nonfiniteCount=0\nDONE\n"})
+	r := d.reconcilerOver(asShippedServiceAccount(t))
+	watcherName := ""
+	r.PodLogs = func(ctx context.Context, namespace, name string) (string, error) {
+		if name == watcherName {
+			return fmt.Sprintf("%s\nxid_count=0\nfault_watch_events=0\nfault_watch_exit=0\nnvml_status=absent\nHOST_HEALTH_OK\n%s=%d\n",
+				runner.FaultWatchBlockMarker, runner.FaultWatchThroughKey, d.now.Add(time.Hour).Unix()), nil
+		}
+		return d.podLogs(ctx, namespace, name)
+	}
+	var final *burninv1alpha1.BurnInRun
+	for i := 0; i < 40 && final == nil; i++ {
+		if _, err := d.reconcile("run"); err != nil {
+			t.Fatalf("reconcile %d: %v%s", i, err, forbiddenHint(err))
+		}
+		if w := watcher(t, ns, "run"); w != nil && watcherName == "" {
+			watcherName = w.Name
+			startWatcher(t, w, d.now)
+		}
+		if run := getRun(t, ns, "run"); isTerminalPhase(run.Status.Phase) {
+			final = run
+			break
+		}
+		d.playKubelet("run")
+	}
+	if final == nil {
+		t.Fatalf("run did not finish: %s", summarise(getRun(t, ns, "run")))
+	}
+	fw := resultFor(final, "fault-watch", node)
+	if fw == nil || fw.Phase != burninv1alpha1.RunPassed {
+		t.Fatalf("fault-watch = %+v, want Passed: %s", fw, summarise(final))
+	}
+	if final.Status.Phase != burninv1alpha1.RunPassed {
+		t.Errorf("run = %s, want Passed: %s", final.Status.Phase, summarise(final))
+	}
+	if len(fw.NotEvaluated) != 5 {
+		t.Errorf("notEvaluated = %+v, want the five state gates", fw.NotEvaluated)
+	}
+}

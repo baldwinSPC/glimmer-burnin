@@ -118,6 +118,16 @@ test's thresholds. Unset, no watcher runs. `faultWatch.required` (default true)
 decides whether its verdict counts towards the run's, exactly as `required`
 does for a test.
 
+The watch reads faults inside a window; it does not read node STATES. A
+`RequiredIfMeasurable` threshold on `eccUncorrectedLifetime`,
+`remappedRowsFailure`, `remappedRowsPending`, `nvmeCriticalWarning` or
+`nvmeMediaErrorsDelta` that the watcher did not report is therefore recorded
+under `notEvaluated` on the `fault-watch` result, not as a missing metric, so
+the same test can serve as both a profile entry and the watch. The profile's
+own `host-health` entry is what gates those states. A value the watcher did
+report is gated as written, and a `Required` threshold on one of them still
+fails closed (#1239).
+
 `failFast` stops scheduling further tests once a *required* test has failed.
 The tests that never ran are simply absent from `status.results`, and that
 absence is the record that they did not run.
