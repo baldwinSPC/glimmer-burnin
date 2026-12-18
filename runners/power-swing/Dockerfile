@@ -74,6 +74,7 @@ COPY --from=common devlog.h /src/devlog.h
 COPY --from=common soak_core.cuh /src/soak_core.cuh
 COPY --from=common ecc_gate.h /src/ecc_gate.h
 COPY --from=common nvml_dynamic.h /src/nvml_dynamic.h
+COPY --from=common nvlink_health.h /src/nvlink_health.h
 COPY --from=common device_fold.h /src/device_fold.h
 COPY --from=common device_handles.h /src/device_handles.h
 COPY --from=common vram_budget.h /src/vram_budget.h
