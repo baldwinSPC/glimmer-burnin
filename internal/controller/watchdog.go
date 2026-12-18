@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -121,6 +122,14 @@ func (r *BurnInRunReconciler) heartbeatStalled(ctx context.Context, t plannedTes
 	}
 
 	stdout, readErr := r.fetchLogs(ctx, pod)
+	if errors.Is(readErr, ErrLogTruncated) {
+		// A long log is a READ, not a failure to read: the text beside
+		// ErrLogTruncated is the END of the log, which is exactly where the
+		// latest heartbeat is. Treating it as unreadable froze the heartbeat at
+		// whatever it was when the log outgrew the harvest window, and killed a
+		// healthy soak one bound later (HeartbeatLost on a soak ~20 minutes in).
+		readErr = nil
+	}
 	var value string
 	var found bool
 	if readErr == nil {

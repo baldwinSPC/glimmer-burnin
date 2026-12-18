@@ -210,6 +210,48 @@ func TestWatchdog_AnUnreadableLogCannotHideAStall(t *testing.T) {
 	}
 }
 
+// A soak's log outgrows the harvest window within minutes, and from then on
+// every read comes back as the tail plus ErrLogTruncated. That tail is where
+// the latest heartbeat is, so an advancing heartbeat in a long log must never
+// be judged — and a stalled one still must be.
+func TestWatchdog_ALogLongerThanTheHarvestWindowIsStillRead(t *testing.T) {
+	h := newHarness(t,
+		gb10Node("spark-a"),
+		longSoak("soak"),
+		profile("acceptance", nil, false, testRef("soak")),
+		newRun("run1", "acceptance", "spark-a"),
+	)
+	pod := h.startedSoakPod(snapshot("1"))
+	seq := 1
+	h.r.PodLogs = func(context.Context, string, string) (string, error) {
+		return snapshot(string(rune('0' + seq))), ErrLogTruncated
+	}
+	for seq = 2; seq <= 6; seq++ {
+		h.advance(10 * time.Minute)
+		h.reconcile("run1")
+	}
+	if res := singleResult(t, h); res.Phase.IsTerminal() {
+		t.Fatalf("a soak whose heartbeat advanced in a long (truncated) log settled %q: %s", res.Phase, res.Message)
+	}
+	if h.podGone(pod) {
+		t.Fatal("a healthy pod with a long log was destroyed")
+	}
+
+	// The same long log with the heartbeat standing still is still a hang.
+	seq = 6
+	h.advance(16 * time.Minute)
+	h.reconcile("run1")
+	h.advance(16 * time.Minute)
+	h.reconcile("run1")
+	res := singleResult(t, h)
+	if res.Phase != burninv1alpha1.RunError || !strings.HasPrefix(res.Message, "HeartbeatLost:") {
+		t.Fatalf("phase = %q, message %q — a stalled heartbeat in a long log must still be HeartbeatLost", res.Phase, res.Message)
+	}
+	if strings.Contains(res.Message, "could not be read") {
+		t.Errorf("a truncated log was reported as unreadable: %q", res.Message)
+	}
+}
+
 // At Pair scope the heartbeat is the client's, and a hang takes both ends down:
 // a pair is one unit.
 func TestWatchdog_APairClientThatStopsTakesDownBothEnds(t *testing.T) {
