@@ -401,3 +401,57 @@ func TestDriftFindsAKnownSlope(t *testing.T) {
 		t.Logf("soak power %.3f", power)
 	}
 }
+
+// A segmented soak is one run, so across runs it is one point; across its
+// segments it is a series. Eight clean segments of a steadily falling clock
+// are a DRIFT, in attempt order however the journal listed them, and the
+// interrupted attempt that re-ran segment one is no point at all.
+func TestSegmentSeriesFitsAcrossOneRunsSegments(t *testing.T) {
+	soak := SegmentedTest{Name: "thermal-soak", Attempts: []SegmentAttempt{
+		{Attempt: 1, Phase: "Error"},
+	}}
+	for seg := 0; seg < 8; seg++ {
+		soak.Attempts = append(soak.Attempts, SegmentAttempt{Attempt: int32(seg + 2), Phase: "Passed",
+			Metrics: map[string]string{
+				"smClockMHz":        strconv.FormatFloat(2400-15*float64(seg), 'f', 1, 64),
+				"xidEvents":         "0",
+				"nvmeSerialDigests": "abc",
+				"gpuName":           "a label",
+			}})
+	}
+	// Newest first: the slope must still come out negative.
+	for i, j := 0, len(soak.Attempts)-1; i < j; i, j = i+1, j-1 {
+		soak.Attempts[i], soak.Attempts[j] = soak.Attempts[j], soak.Attempts[i]
+	}
+	series := SegmentSeries([]SegmentedTest{soak})
+	if len(series) != 2 || series[0].Key != "thermal-soak/smClockMHz" || series[1].Key != "thermal-soak/xidEvents" {
+		t.Fatalf("series = %+v; want the two numeric metrics, no label or identity", series)
+	}
+	rs := Drift(series, Options{DefaultTolerance: 0.01, Alpha: 0.05})
+	clk := driftOf(t, rs, "thermal-soak/smClockMHz")
+	if clk.Outcome != Drifting || clk.Cause != "falling, the worse direction" {
+		t.Fatalf("a clock losing 15 MHz a segment: %+v", clk)
+	}
+	if math.Abs(*clk.Slope+15) > 1e-9 || clk.Step != "segment" || clk.Points != 8 || *clk.Current != 2400-15*7 {
+		t.Errorf("slope %v per %s over %d, current %v", *clk.Slope, clk.Step, clk.Points, *clk.Current)
+	}
+	if x := driftOf(t, rs, "thermal-soak/xidEvents"); x.Outcome != Steady {
+		t.Errorf("an all-zero counter: %+v", x)
+	}
+}
+
+// A telemetry key names its test and attempt; --tolerance-for still finds the
+// quantity it is about.
+func TestToleranceForATelemetryAttemptKey(t *testing.T) {
+	o := Options{DefaultTolerance: 0.05, Tolerance: map[string]float64{"smMHz": 0.01, "bandwidthGbps": 0.02}}
+	for key, want := range map[string]float64{
+		"soak/attempt-3/smMHz[device=0]": 0.01,
+		"soak/smMHz[device=0]":           0.01,
+		"fabric/bandwidthGbps[size=1/2]": 0.02,
+		"fabric/other":                   0.05,
+	} {
+		if got := o.tolFor(key); got != want {
+			t.Errorf("tolFor(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
