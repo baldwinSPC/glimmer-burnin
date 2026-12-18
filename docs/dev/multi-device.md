@@ -164,8 +164,9 @@ would run the test twice on the same node; an env var overlays.) The resolved
 mode is echoed as the label `deviceConcurrency`. A burst kind (compute-smoke)
 has no window to divide and iterates sequentially. This is the one place this
 note departs from "sequential by default"; the deadline arithmetic is why.
-`nccl` Node scope (one communicator over all visible devices) is a different
-measurement with its own note (P0.2) and is out of scope here.
+`nccl` Node scope (one communicator over every allocated device) is a different
+measurement with its own note (P0.2); it takes the budget check alone, as
+`nccl-rocm` does (#406).
 
 ### A node known to carry accelerators is never "not applicable"
 
@@ -354,9 +355,9 @@ directories: each either uses the shared iteration helper, or is EXEMPT with
 its reason (`dcgm-diag` and `rvs-diag`: the tool enumerates; `host-health`:
 NVML per GPU already; `fingerprint-probe`: PCI; `hpl-mxp-rocm`: the collective
 over every allocated device is the measurement; the fabric runners: one
-endpoint per pod IS the measurement, and nccl Node scope is P0.2), or is
-PENDING with the issue that converts it. (`memory-bw` and `nccl-rocm` count as
-converted for their budget check alone and carry no fold table.) A new accelerator runner
+endpoint per pod IS the measurement), or is
+PENDING with the issue that converts it. (`memory-bw`, `nccl-rocm` and `nccl`
+count as converted for their budget check alone and carry no fold table.) A new accelerator runner
 that is in none of the three fails the build.
 
 ## Delivery order
