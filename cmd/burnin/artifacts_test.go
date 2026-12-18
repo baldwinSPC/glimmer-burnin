@@ -141,7 +141,7 @@ func fileSoakTelemetry(t *testing.T, dir, test string, attempt int32) (path, pay
 
 // THE GAP THIS CLOSES for drift: a bare-metal soak's telemetry.jsonl now
 // reaches the results directory, so `burnin compare --drift` can read it from
-// there, keyed by the test's name rather than the file's (every soak's
+// there, keyed by the test and attempt rather than the file's name (every soak's
 // artifact is called telemetry.jsonl).
 func TestAFiledTelemetryArtifactIsSealedAndFeedsDrift(t *testing.T) {
 	dir := t.TempDir()
@@ -176,9 +176,9 @@ func TestAFiledTelemetryArtifactIsSealedAndFeedsDrift(t *testing.T) {
 		}
 	}
 
-	// compare --drift reads it from there, keyed by the test's name.
+	// compare --drift reads it from there, keyed by the test and attempt.
 	series, err := driftSeries(nil, []string{tel})
-	if err != nil || len(series) != 1 || series[0].Key != "soak/smMHz[device=0]" {
+	if err != nil || len(series) != 1 || series[0].Key != "soak/attempt-1/smMHz[device=0]" {
 		t.Fatalf("drift series %+v (%v)", series, err)
 	}
 	if err := runCompare([]string{"--drift", "--telemetry", tel}); err != nil {
@@ -231,20 +231,21 @@ func TestTwoTelemetryFilesUnderOneKeyAreRefused(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	ta, _ := fileSoakTelemetry(t, a, "soak", 1)
 	tb, _ := fileSoakTelemetry(t, b, "soak", 1)
-	// Two attempts of one test in one run report under one key too.
+	// The same attempt of one test in two runs reports under one key.
+	if _, err := driftSeries(nil, []string{ta, tb}); err == nil || !strings.Contains(err.Error(), "separate invocations") {
+		t.Errorf("%s and %s under one key: %v", ta, tb, err)
+	}
+	// Two attempts of one test in one run (two segments of a soak) do not.
 	tc, _ := fileSoakTelemetry(t, a, "soak", 2)
-	for _, pair := range [][]string{{ta, tb}, {ta, tc}} {
-		_, err := driftSeries(nil, pair)
-		if err == nil || !strings.Contains(err.Error(), "separate invocations") {
-			t.Errorf("%v under one key: %v", pair, err)
-		}
+	if _, err := driftSeries(nil, []string{ta, tc}); err != nil {
+		t.Errorf("two attempts of one soak: %v", err)
 	}
 }
 
 func TestTelemetryName(t *testing.T) {
 	for p, want := range map[string]string{
-		"/r/artifacts/soak/attempt-1/telemetry.jsonl":  "soak",
-		"/r/artifacts/soak/attempt-12/telemetry.jsonl": "soak",
+		"/r/artifacts/soak/attempt-1/telemetry.jsonl":  "soak/attempt-1",
+		"/r/artifacts/soak/attempt-12/telemetry.jsonl": "soak/attempt-12",
 		"/r/artifacts/soak/attempt-x/telemetry.jsonl":  "telemetry",
 		"/r/other/soak/attempt-1/telemetry.jsonl":      "telemetry",
 		"/logs/node-a-soak.log":                        "node-a-soak",

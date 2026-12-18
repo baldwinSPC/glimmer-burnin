@@ -18,6 +18,7 @@ import (
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/compare"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/localrun"
 )
 
 const baselineUsage = `burnin baseline — turn replicate runs into a baseline
@@ -43,9 +44,10 @@ USAGE
   burnin compare --results-dir DIR... --peer-results-dir DIR... [flags]
       two nodes' runs of one profile against each other
   burnin compare --drift [--results-dir DIR...] [--telemetry FILE...] [flags]
-      is anything trending: across one node's successive runs, or within a
-      soak (a soak runner's telemetry.jsonl artifact, or a log holding it;
-      burnin run files it as DIR/artifacts/<test>/attempt-<N>/telemetry.jsonl)
+      is anything trending: across one node's successive runs, across the
+      segments of one run's segmented soak, or within a soak (a soak runner's
+      telemetry.jsonl artifact, or a log holding it; burnin run files it as
+      DIR/artifacts/<test>/attempt-<N>/telemetry.jsonl)
 
   A comparison is NOT a verdict. REGRESSION says a number moved against its
   reference by more than the tolerance and more than the reference's own
@@ -77,8 +79,12 @@ USAGE
   --drift fits a Theil-Sen slope to each metric across the runs (oldest
   first, one step per run) and to each device's post-warm-up SM clock (or a
   fabric soak's per-window bandwidth) within a soak (cut into 16 window
-  means, one step per window), and reports the
-  slope with its interval. DRIFT needs at least 8 points, an interval that
+  means, one step per window), and reports the slope with its interval. A
+  --results-dir holding one run whose soak burnin run segmented into more
+  than 2 segments is fitted across those segments instead (one step per
+  segment, each clean attempt's own metrics from DIR/journal.json). Each
+  --telemetry artifact burnin run filed is keyed <test>/attempt-<N>, so the
+  segments of one soak can be given together. DRIFT needs at least 8 points, an interval that
   excludes zero, a Mann-Kendall p that survives the same Holm correction
   across everything in the invocation, and a change across the series beyond
   the tolerance; anything else is STEADY. Drift is never enforced.
@@ -257,7 +263,13 @@ func emit(results []compare.Result, asJSON bool) error {
 
 // driftSeries is everything one --drift invocation tests, so that it is one
 // Holm family: each metric across the runs in dirs, and each device's clock
-// within each telemetry file, keyed by the file's base name.
+// within each telemetry file, keyed by the file's base name (or, for an
+// artifact burnin run filed, by its test and attempt).
+//
+// A results directory holding ONE run whose soak was segmented into more than
+// two segments has nothing to fit across runs: its envelope carries one fold.
+// Its segments do: each metric of such a soak is fitted across them instead,
+// one point per segment, from the attempts its journal recorded.
 func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 	var out []compare.Series
 	if len(dirs) > 0 {
@@ -265,7 +277,15 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, compare.RunSeries(side)...)
+		runs := compare.RunSeries(side)
+		if len(dirs) == 1 && len(side.Runs) == 1 {
+			soaks, err := segmentedSoaks(dirs[0], side.Runs[0])
+			if err != nil {
+				return nil, err
+			}
+			runs = overlaySeries(runs, compare.SegmentSeries(soaks))
+		}
+		out = append(out, runs...)
 	}
 	names := map[string]string{}
 	for _, p := range telemetry {
@@ -292,18 +312,89 @@ func driftSeries(dirs, telemetry []string) ([]compare.Series, error) {
 }
 
 // telemetryName is what a telemetry file's series are keyed by: the test's name
-// for an artifact burnin run filed (DIR/artifacts/<test>/attempt-<N>/
-// telemetry.jsonl), since every soak's artifact has the same file name, and
-// otherwise the file's base name without its extension. Every attempt of one
-// test gets the same name, so two attempts given together are refused as two
-// inputs under one key rather than silently merged.
+// and attempt for an artifact burnin run filed (DIR/artifacts/<test>/
+// attempt-<N>/telemetry.jsonl gives <test>/attempt-<N>), since every soak's
+// artifact has the same file name, and otherwise the file's base name without
+// its extension. Each segment of a segmented soak is its own attempt, so the
+// segments of one soak can be given together; two inputs that would still
+// share a key (the same attempt of two runs' copies of one test) are refused
+// rather than silently merged.
 func telemetryName(p string) string {
 	attempt := filepath.Dir(filepath.Clean(p))
 	test := filepath.Dir(attempt)
 	if isAttemptDir(filepath.Base(attempt)) && filepath.Base(filepath.Dir(test)) == "artifacts" {
-		return filepath.Base(test)
+		return filepath.Base(test) + "/" + filepath.Base(attempt)
 	}
 	return strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+}
+
+// segmentedSoaks reads the journal burnin run keeps in a results directory
+// (DIR/journal.json) and returns the settled soaks it segmented into more than
+// two segments, with every attempt each made. A directory without a journal (a
+// run without --results-dir journalling, an operator envelope) has none. A
+// journal of another run than the directory's envelope is refused: the
+// segments would not be that run's.
+func segmentedSoaks(dir, runUID string) ([]compare.SegmentedTest, error) {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil, nil
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+	data, err := r.ReadFile(journalName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, journalName), err)
+	}
+	var j struct {
+		RunUID  string                `json:"runUID"`
+		Settled []localrun.TestResult `json:"settled"`
+	}
+	if err := json.Unmarshal(data, &j); err != nil {
+		return nil, fmt.Errorf("%s is not a run journal: %w", filepath.Join(dir, journalName), err)
+	}
+	if j.RunUID != runUID {
+		return nil, fmt.Errorf("%s is the journal of run %q, but the envelope is of run %q",
+			filepath.Join(dir, journalName), j.RunUID, runUID)
+	}
+	var out []compare.SegmentedTest
+	for _, t := range j.Settled {
+		if t.Segments == nil || t.Segments.Completed <= 2 {
+			continue
+		}
+		st := compare.SegmentedTest{Name: t.Name, VariantAxes: t.VariantAxes}
+		for _, a := range t.Attempts {
+			st.Attempts = append(st.Attempts, compare.SegmentAttempt{
+				Attempt: a.Attempt, Phase: string(a.Phase), Metrics: a.Metrics})
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// overlaySeries replaces each series in base with the one in over under the
+// same key, and adds over's others, in key order.
+func overlaySeries(base, over []compare.Series) []compare.Series {
+	if len(over) == 0 {
+		return base
+	}
+	byKey := make(map[string]compare.Series, len(base)+len(over))
+	for _, s := range base {
+		byKey[s.Key] = s
+	}
+	for _, s := range over {
+		byKey[s.Key] = s
+	}
+	out := make([]compare.Series, 0, len(byKey))
+	for _, s := range byKey {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
 }
 
 // isAttemptDir reports whether name is one writeAttemptArtifacts makes:

@@ -172,6 +172,15 @@ fabric soak's bandwidth slid during the soak:
 burnin compare --drift --telemetry results/tray-07/artifacts/thermal-soak/attempt-1/telemetry.jsonl
 ```
 
+Each segment of a segmented soak is its own attempt; give every attempt's
+`telemetry.jsonl` in one invocation to judge them together. Whether the soak
+slid from one segment to the next, fitted across its segments from the
+results directory's journal:
+
+```sh
+burnin compare --drift --results-dir results/tray-07
+```
+
 `DRIFT` is evidence, never a verdict.
 
 **`node-telemetry.jsonl`** is the node's own series under every test on bare

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/stats"
 )
 
@@ -38,7 +39,7 @@ const DriftWindows = 16
 type Series struct {
 	Key    string
 	Metric string    // the registry name, for the direction of "worse"
-	Step   string    // what one step of the slope is: "run", "window"
+	Step   string    // what one step of the slope is: "run", "segment", "window"
 	Values []float64 // in time order, equally spaced in steps
 	// NotComparable, when set, is why the points are not one population's
 	// trend (the runs were on different configurations).
@@ -63,6 +64,65 @@ func RunSeries(s *Side) []Series {
 	for key, o := range s.Metrics {
 		out = append(out, Series{Key: key, Metric: metricOf(key), Step: "run",
 			Values: append([]float64(nil), o.Values...), NotComparable: why})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// SegmentAttempt is one attempt of a segmented soak, as burnin run's journal
+// records it (DIR/journal.json, settled[].Attempts): its number, its phase and
+// the metrics that attempt's runner printed for its own window.
+type SegmentAttempt struct {
+	Attempt int32
+	Phase   string
+	Metrics map[string]string
+}
+
+// SegmentedTest is one segmented soak of a single run: the test, its variant
+// cell, and every attempt it made, interruptions included.
+type SegmentedTest struct {
+	Name        string
+	VariantAxes map[string]string
+	Attempts    []SegmentAttempt
+}
+
+// SegmentSeries is each metric's values across the segments of one run's
+// segmented soaks, one point per segment in attempt order, keyed exactly as
+// RunSeries keys the run's metrics (test/metric, with the variant suffix). A
+// run's envelope carries only the fold over its segments, so across runs a
+// 48 h soak is one point; its segments are the series a slope over the soak
+// needs.
+//
+// Only an attempt that measured contributes: Passed or Failed. An attempt
+// that ended in Error (an interruption among them) measured nothing
+// trustworthy and re-ran the same segment index, and a Skipped one measured
+// nothing, so neither is a point and neither leaves a gap. Values that are not
+// finite numbers, and identity labels, are skipped as Collect skips them.
+func SegmentSeries(tests []SegmentedTest) []Series {
+	var out []Series
+	for _, t := range tests {
+		atts := append([]SegmentAttempt(nil), t.Attempts...)
+		sort.SliceStable(atts, func(i, j int) bool { return atts[i].Attempt < atts[j].Attempt })
+		vals := map[string][]float64{}
+		for _, a := range atts {
+			if a.Phase != "Passed" && a.Phase != "Failed" {
+				continue
+			}
+			for metric, raw := range a.Metrics {
+				if identityMetrics[metric] {
+					continue
+				}
+				v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+					continue
+				}
+				k := Key(contract.TestResult{Name: t.Name, VariantAxes: t.VariantAxes}, metric)
+				vals[k] = append(vals[k], v)
+			}
+		}
+		for k, v := range vals {
+			out = append(out, Series{Key: k, Metric: metricOf(k), Step: "segment", Values: v})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
