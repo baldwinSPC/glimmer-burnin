@@ -485,6 +485,7 @@ var runners = map[string]runnerMeta{
 		Errors: []string{
 			"No gated counter can be read: no NVML, kernel log, PCIe AER or NIC link counters",
 			"NVIDIA GPUs are on the PCI bus but NVML cannot read them",
+			"A pod given no accelerator (no limit, no claim) sees none while the PCI bus shows every GPU the node carries (`NotAllocated`): the runtime did not expose them, so the node is unjudged rather than missing hardware",
 			"The second NVML sample fails after the first succeeded",
 			"`BURNIN_EXPECTED_ACCELERATORS` is not a whole number, on a node not already failing",
 			"The node is in an accelerator mode (MIG, vGPU, CC, partition) not declared in `BURNIN_ACCELERATOR_MODES`, on an otherwise passing node",

@@ -517,3 +517,74 @@ func TestFaultWatch_PlanRefusals(t *testing.T) {
 		t.Error("a watch spec that overrides the watch contract's own env must be refused")
 	}
 }
+
+// #1239: the sample's host-fault-counters as the watch. Five of its gates are
+// RequiredIfMeasurable on node STATES the watch does not read (ECC lifetime,
+// the row remapper, NVMe SMART). A clean watch reported none of them and the
+// run settled Failed on "not reported". They are not evaluated on the watch,
+// and say why; a gate the watch can satisfy is still applied.
+func TestFaultWatch_StateGatesTheWatchDoesNotReadAreNotEvaluated(t *testing.T) {
+	ifm := func(m string) burninv1alpha1.Threshold {
+		return burninv1alpha1.Threshold{Metric: m, Comparison: burninv1alpha1.EQ, Value: "0",
+			Applicability: burninv1alpha1.RequiredIfMeasurable}
+	}
+	for _, tc := range []struct {
+		name      string
+		extra     string // more lines in the watch's block
+		gates     []burninv1alpha1.Threshold
+		want      burninv1alpha1.RunPhase
+		unread    int
+		violation string
+	}{
+		{name: "clean watch, sample gates", want: burninv1alpha1.RunPassed, unread: 5,
+			gates: []burninv1alpha1.Threshold{ifm("eccUncorrectedLifetime"), ifm("remappedRowsFailure"),
+				ifm("remappedRowsPending"), ifm("nvmeCriticalWarning"), ifm("nvmeMediaErrorsDelta")}},
+		{name: "a Required gate on the same metric still fails closed", want: burninv1alpha1.RunFailed,
+			gates:     []burninv1alpha1.Threshold{{Metric: "nvmeCriticalWarning", Comparison: burninv1alpha1.EQ, Value: "0"}},
+			violation: "nvmeCriticalWarning"},
+		{name: "a value the watcher did read is gated", extra: "ecc_errors=2\n", want: burninv1alpha1.RunFailed,
+			gates: []burninv1alpha1.Threshold{ifm("eccUncorrectedLifetime")}, violation: "eccUncorrectedLifetime"},
+		{name: "a windowed gate the watch never reported still fails closed", want: burninv1alpha1.RunFailed,
+			gates: []burninv1alpha1.Threshold{ifm("pcieAerFatal")}, violation: "pcieAerFatal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gates := append([]burninv1alpha1.Threshold{{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"}}, tc.gates...)
+			h := newHarness(t,
+				gb10Node("spark-a"),
+				smokeTest("only"), healthTest(watchTestName, gates...),
+				watchProfile("acceptance", testRef("only")),
+				newRun("run1", "acceptance", "spark-a"),
+			)
+			t0 := h.nowVal
+			h.reconcile("run1")
+			h.reconcile("run1")
+			w := h.watchers("run1")["spark-a"]
+			h.startPod(w)
+			pod := h.pods("run1")["spark-a"]
+			h.startPod(pod)
+			h.reconcile("run1")
+			h.nowVal = t0.Add(20 * time.Second)
+			h.finishPod(pod, 0, fp4Stdout, "Completed")
+			log := watchLog(t0.Add(time.Hour), 0)
+			h.logs[w.Name] = strings.Replace(log, "nic_link_down=0\n", "nic_link_down=0\n"+tc.extra, 1)
+			h.nowVal = t0.Add(26 * time.Second)
+			h.reconcileUntilSettled("run1")
+			fw := faultWatchResult(h.run("run1"), "spark-a")
+			if fw == nil || fw.Phase != tc.want {
+				t.Fatalf("fault-watch = %+v, want %s", fw, tc.want)
+			}
+			unread := 0
+			for _, ne := range fw.NotEvaluated {
+				if ne.Reason == reasonNotReadInWatch {
+					unread++
+				}
+			}
+			if unread != tc.unread {
+				t.Errorf("not evaluated as unread by the watch: %d, want %d (%+v)", unread, tc.unread, fw.NotEvaluated)
+			}
+			if tc.violation != "" && (len(fw.Violations) == 0 || fw.Violations[0].Metric != tc.violation) {
+				t.Errorf("violations = %+v, want one on %s", fw.Violations, tc.violation)
+			}
+		})
+	}
+}

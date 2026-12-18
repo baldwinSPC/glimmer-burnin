@@ -181,6 +181,16 @@ only as good as that list: it is unset on a node with accelerators from more
 than one vendor, and a count taken from the PCI bus rather than the device
 plugin's allocatable would survive a plugin that stops advertising devices.
 
+host-health is the one exception, because it is the one runner commonly run
+WITHOUT an accelerator request. Under a device plugin or CDI with `runc` as
+containerd's default runtime, such a pod is shown no GPU at all. When the pod
+was allocated no accelerator (no limit, no claim), sees none, and the PCI bus
+still lists every GPU the node carries, host-health reports Error
+(`NotAllocated`: the GPUs were not looked at), not `ExpectedHardwareAbsent`.
+Fewer GPUs on the bus than expected is still the Fail. To have host-health judge
+the GPUs on such a cluster, give the test the node's GPUs in `resources.limits`
+(#1233).
+
 ## Verdict semantics, keeping the flat metric grammar
 
 There is no device dimension in a metric name and there will not be one — a
