@@ -1973,7 +1973,8 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	// NVLink per-link health (#679), read through NVML at both ends of the
-	// p2p-link-soak window (runners/common/nvlink_health.h). Every one is n/a on
+	// p2p-link-soak window and of the CUDA soak family's load
+	// (runners/common/nvlink_health.h). Every one is n/a on
 	// a node with no NVLink and omitted when a device's links could not be read.
 	"nvlinkLinksDown": {
 		Name: "nvlinkLinksDown", Unit: UnitNone,
@@ -3556,11 +3557,12 @@ var registry = map[string]Metric{
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	// #679. An NVSwitch error names a switch, not a GPU, so a fatal one is in
-	// neither xidFatalEvents nor xidFatalOtherDevices; p2p-link-soak, whose
-	// load runs over that switch fabric, counts it apart and fails on it.
+	// neither xidFatalEvents nor xidFatalOtherDevices; p2p-link-soak and the
+	// CUDA soak family, whose loads run over that switch fabric, count it apart
+	// and fail on it.
 	"sxidFatalEvents": {
 		Name: "sxidFatalEvents", Unit: UnitNone,
-		Description:  "count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak fails on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300",
+		Description:  "count of NVSwitch SXid kernel-log lines during the window that the switch driver reports Fatal (pkg/kernsig class sxid_fatal), on any switch. p2p-link-soak and the CUDA soak family (thermal-soak, gpu-burn, power-swing) fail on one: per the Fabric Manager user guide a fatal SXid on an access link surfaces on the GPU as Xid 74/45 and one on a trunk link aborts every CUDA job on the fabric. Absent when the window was not watched cleanly, unless a fatal SXid was read. HGX H100/H200-class NVSwitch systems only: the guide says SXids no longer apply to HGX B200/B300",
 		Aggregation:  AggSum,
 		Combination:  CombineSum,
 		ThresholdUse: ThresholdUseAcceptance,

@@ -429,6 +429,11 @@ var aliases = map[string]map[string]string{
 		// The same quantity host-health and dcgm-diag publish under this name: a
 		// delta over the window, here this test's own load window.
 		"pcie_replay_count": "pcieReplayErrors",
+		// #679: soak_core.cuh prints p2p-link-soak's SXid and NVLink keys
+		// (kmsg_watch.h, nvlink_health.h). "sxid" folds to "Sxid", and NVML's
+		// "MBps" to "Mbs" rather than "MBs".
+		"sxid_fatal_count":          "sxidFatalEvents",
+		"nvlink_link_speed_min_mbs": "nvlinkLinkSpeedMinMBs",
 	},
 
 	"dcgm-diag": {
@@ -524,9 +529,11 @@ var aliases = map[string]map[string]string{
 		"soak_seconds": "elapsedS",
 		// See the identical entry and comment under "gpu-burn" — the two kinds
 		// share kmsg/kmsg_watch.h and print the same raw key.
-		"xid_count":         "xidEvents",
-		"xid_fatal_count":   "xidFatalEvents",
-		"pcie_replay_count": "pcieReplayErrors",
+		"xid_count":                 "xidEvents",
+		"xid_fatal_count":           "xidFatalEvents",
+		"pcie_replay_count":         "pcieReplayErrors",
+		"sxid_fatal_count":          "sxidFatalEvents",
+		"nvlink_link_speed_min_mbs": "nvlinkLinkSpeedMinMBs",
 	},
 
 	// power-swing shares thermal-soak's and gpu-burn's engine (soak_core.cuh)
@@ -540,13 +547,15 @@ var aliases = map[string]map[string]string{
 	// snake_case -> lowerCamelCase already lands on exactly their registered
 	// spellings.
 	"power-swing": {
-		"peak_temp_c":       "gpuTempC",
-		"peak_power_w":      "powerDrawW",
-		"throttle_count":    "throttleEvents",
-		"soak_seconds":      "elapsedS",
-		"xid_count":         "xidEvents",
-		"xid_fatal_count":   "xidFatalEvents",
-		"pcie_replay_count": "pcieReplayErrors",
+		"peak_temp_c":               "gpuTempC",
+		"peak_power_w":              "powerDrawW",
+		"throttle_count":            "throttleEvents",
+		"soak_seconds":              "elapsedS",
+		"xid_count":                 "xidEvents",
+		"xid_fatal_count":           "xidFatalEvents",
+		"pcie_replay_count":         "pcieReplayErrors",
+		"sxid_fatal_count":          "sxidFatalEvents",
+		"nvlink_link_speed_min_mbs": "nvlinkLinkSpeedMinMBs",
 	},
 
 	// #941. "gbs" folds to "Gbs", not the registered "GBs" suffix, so the
