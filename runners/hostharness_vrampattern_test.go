@@ -40,10 +40,21 @@ func init() {
 				want: onlyError, marker: `^VRAM_PATTERN_ERROR: cudaGetDeviceCount`,
 			},
 			{
+				// The kubelet's kill at the pod's deadline. The runner stops at
+				// the next pass boundary and prints what it completed, marked
+				// incomplete: an Error, so the rounds it reports are Partial,
+				// never a verdict — but no longer an empty stdout.
 				id: caseSIGTERM, name: "SIGTERM while the patterns run",
 				env:    map[string]string{"BURNIN_DURATION_SECONDS": "60"},
 				during: sigtermAfter(1500 * time.Millisecond),
-				want:   onlyError,
+				want:   onlyError, progress: true,
+				marker: `^VRAM_PATTERN_ERROR: device 0: interrupted by SIGTERM after [1-9][0-9]* complete round\(s\); the result is incomplete`,
+				check: func(res runner.Result) []string {
+					if _, ok := res.Partial["vramPatternRounds"]; !ok {
+						return []string{"no vram_pattern_rounds in the interrupted run's partial record"}
+					}
+					return nil
+				},
 			},
 			{
 				id: caseTimeout, name: "a pattern kernel that never completes",

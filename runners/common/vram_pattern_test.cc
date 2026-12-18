@@ -164,6 +164,18 @@ void testRangeLineIsNotKeyValue() {
         "range line names the bit and the pattern: " + withFirst);
 }
 
+// A later round starts only when one more at the last round's pace ends by the
+// deadline. The shape that overran: 300 s, 40.2 s rounds, the seventh ending
+// at 281.4 s — an eighth would end at 321.6 s, a whole round past the window.
+void testAnotherRoundFits() {
+  check(!anotherRoundFits(281.4, 40.2, 300.0), "a round ending past the deadline must not start");
+  check(anotherRoundFits(241.2, 40.2, 300.0), "a round ending at 281.4 s fits a 300 s window");
+  check(anotherRoundFits(259.8, 40.2, 300.0), "a round ending exactly at the deadline fits");
+  check(!anotherRoundFits(300.0, 0.5, 300.0), "nothing starts at the deadline");
+  check(!anotherRoundFits(310.0, 0.5, 300.0), "nothing starts past the deadline");
+  check(anotherRoundFits(1.0, 0.0, 300.0), "an instant round still fits before the deadline");
+}
+
 }  // namespace
 
 int main() {
@@ -177,6 +189,7 @@ int main() {
   testRangeSizes();
   testAbsorbAndSummarize();
   testRangeLineIsNotKeyValue();
+  testAnotherRoundFits();
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);
     return 1;
