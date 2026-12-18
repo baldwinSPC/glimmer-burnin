@@ -151,6 +151,7 @@
 #include "load_ramp.h"
 #include "kmsg/kmsg_watch.h"
 #include "nvml_dynamic.h"
+#include "nvlink_health.h"
 #include "vram_budget.h"
 
 namespace soak {
@@ -1145,6 +1146,12 @@ struct Measurement {
   long xidFatalOnTest = 0;
   long xidFatalElsewhere = 0;
   std::string xidFatalLabel;
+  // NVSwitch SXid lines the signature table classes sxid_fatal, on any switch
+  // (#679). An SXid names a switch, never a GPU, so it is in neither count
+  // above; the load runs over that switch fabric all the same, and the run
+  // fails on one, as p2p-link-soak does. Printed as sxid_fatal_count with
+  // xid_fatal_count's discipline.
+  long sxidFatal = 0;
   // The tally's aggregates, the host table's per-class counters, the first
   // classified lines and the resume point, pre-rendered by kmsg::EvidenceLines
   // in the key=value spelling host-health emits. Printed only for a window that
@@ -1294,6 +1301,9 @@ inline void emitMeasurement(const Keys &k, const Measurement &m, long seq) {
     std::printf("xid_fatal_other_devices=%ld\n", m.xidFatalElsewhere);
     if (!m.xidFatalLabel.empty()) std::printf("kernel_fatal_devices=%s\n", burnin::devices::sanitizeValue(m.xidFatalLabel).c_str());
   }
+  // A fatal NVSwitch SXid (#679): the same discipline, so a gate on it fails
+  // closed when the window was not watched cleanly and none was read.
+  if (xidClean || m.sxidFatal > 0) std::printf("sxid_fatal_count=%ld\n", m.sxidFatal);
   // Duty-cycle evidence (power-swing only). thermal-soak and gpu-burn never
   // set dutyCycleKnown, so none of this block ever prints for them.
   if (m.dutyCycleKnown) {
@@ -1378,6 +1388,11 @@ struct DeviceCtx {
 
   nvmlrt::Device nvdev = nullptr;
   bool haveHandle = false;
+
+  // Every NVLink of the device just before the load starts (#679), differenced
+  // per link against a second read after it: see nvlink_health.h.
+  bool nvlinkTaken = false;
+  nvlinkhealth::Snapshot nvlinkBefore;
 
   bool ratedKnown = false;
   unsigned int ratedBoostMHz = 0;
@@ -2095,6 +2110,7 @@ inline void emitDeviceMeasurementImpl(const Keys &k, const std::vector<DeviceCtx
     m.xidFatalElsewhere = xidTally.FatalElsewhere(under);
     m.xidFatalLabel = xidTally.FatalLabel();
   }
+  m.sxidFatal = xidTally.sxidFatal;
   m.kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
   eccSupportOf(&m, foldedDevs, reports);
   // iterations/sdcDetections/mean* fields are evidence about one representative
@@ -2717,6 +2733,24 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     }
   }
 
+  // ── NVLink health, before the load (#679) ───────────────────────────────
+  // The same per-link reader p2p-link-soak uses, over the same NVML library.
+  // Optional entry points: a library without them leaves the device Unknown,
+  // so the node figures are omitted and a gate on them fails closed.
+  nvlinkhealth::Api nvlinkApi;
+  if (nvml.handle != nullptr) {
+    void *p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkState");
+    __builtin_memcpy(&nvlinkApi.state, &p, sizeof(nvlinkApi.state));
+    p = dlsym(nvml.handle, "nvmlDeviceGetNvLinkErrorCounter");
+    __builtin_memcpy(&nvlinkApi.counter, &p, sizeof(nvlinkApi.counter));
+    nvlinkApi.fields = nvml.deviceGetFieldValues;
+  }
+  for (auto &d : ctxs) {
+    if (!d.active) continue;
+    d.nvlinkBefore = nvlinkhealth::Take(d.haveHandle ? d.nvdev : nullptr, nvlinkApi);
+    d.nvlinkTaken = true;
+  }
+
   const double runStart = nowSeconds();
   long seq = 0;
   // A kernel that never completes would otherwise hold the soak to its
@@ -2804,6 +2838,7 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
   m->xidFatalOnTest = xidTally.FatalOn(devicesUnderTest);
   m->xidFatalElsewhere = xidTally.FatalElsewhere(devicesUnderTest);
   m->xidFatalLabel = xidTally.FatalLabel();
+  m->sxidFatal = xidTally.sxidFatal;
   m->kmsgEvidence = kmsg::EvidenceLines(xidTally, xidWatch);
 
   // ── final report ─────────────────────────────────────────────────────────
@@ -2820,6 +2855,26 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     int lost = 0;
     for (auto &d : ctxs) lost += d.lost ? 1 : 0;
     std::printf("device_lost=%d\n", lost);
+  }
+  // NVLink health across the whole load (#679): every device that started,
+  // each link differenced on its own. The node figures (nvlink_links_down,
+  // _slowed, _link_speed_min_mbs, _symbol_errors, _effective_errors) are for a
+  // profile to gate, as at p2p-link-soak: n/a on a part with no NVLink,
+  // omitted when any device's links could not be read. The per-link record is
+  // the nvlink-links.jsonl artifact.
+  {
+    std::vector<nvlinkhealth::Window> links;
+    std::vector<std::string> ids;
+    for (auto &d : ctxs) {
+      if (!d.nvlinkTaken) continue;
+      const nvlinkhealth::Snapshot after = nvlinkhealth::Take(d.haveHandle ? d.nvdev : nullptr, nvlinkApi);
+      links.push_back(nvlinkhealth::Compare(d.nvlinkBefore, after));
+      ids.push_back(d.busIdOk ? d.busId : std::string());
+    }
+    if (!links.empty()) {
+      nvlinkhealth::PrintNode(stdout, nvlinkhealth::Fold(links));
+      std::fputs(nvlinkhealth::RenderLinks(links, ids).c_str(), stdout);
+    }
   }
 
   // Re-fold once more into *m for the caller's own assertions, from exactly
@@ -3008,6 +3063,14 @@ inline int run(const Keys &k, const std::vector<devices::FoldRule> &foldRules, M
     return fail(k, std::to_string(m->xidFatalOnTest) +
                        " fatal kernel-log event(s) on a device under test (" + m->xidFatalLabel +
                        "); the signature table classes these as hardware damage");
+  }
+  // A fatal NVSwitch SXid fails the run too, as at p2p-link-soak (#679): it
+  // names a switch rather than a device under test, but per the Fabric Manager
+  // user guide one on an access link surfaces on the GPU as Xid 74/45 and one
+  // on a trunk link aborts every CUDA job on the fabric this load runs over.
+  if (m->sxidFatal > 0) {
+    return fail(k, std::to_string(m->sxidFatal) + " fatal NVSwitch SXid event(s) during the soak (" +
+                       xidTally.SXidLabel() + ")");
   }
   if (combined == kExitError) {
     std::string reasons;
