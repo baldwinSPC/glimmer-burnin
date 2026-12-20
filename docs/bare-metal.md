@@ -126,7 +126,8 @@ archive proves integrity, not origin.
 operator puts on a run's pods. A signal sent to the CLI never reaches the load:
 the container belongs to the runtime's daemon, and a runner's PID 1 drops a
 SIGTERM from outside its namespace. So on SIGINT or SIGTERM, and when a test
-reaches its deadline, the CLI runs `<runtime> kill` and then
+reaches its deadline (its duration plus `spec.deadlineGraceSeconds`, 120 s when
+unset, as the operator sizes a pod's), the CLI runs `<runtime> kill` and then
 `<runtime> rm --force` on that container by name, and on nothing else, and
 prints whether the stop was confirmed. A CLI that is SIGKILLed first cannot do
 this; `docker ps --filter label=burnin.glimmer.ai/run` finds what it left.

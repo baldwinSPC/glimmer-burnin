@@ -420,6 +420,15 @@ spec:
                           - cycles
                           - method
                           type: object
+                        deadlineGraceSeconds:
+                          description: |-
+                            DeadlineGraceSeconds is how long one execution (or soak segment) may
+                            run past its duration before it is killed. Unset means 120. See
+                            docs/runner-contract.md.
+                          format: int32
+                          maximum: 3600
+                          minimum: 0
+                          type: integer
                         durationSeconds:
                           description: |-
                             DurationSeconds bounds a single execution (0 = the kind's default).
@@ -2967,6 +2976,15 @@ spec:
                           - cycles
                           - method
                           type: object
+                        deadlineGraceSeconds:
+                          description: |-
+                            DeadlineGraceSeconds is how long one execution (or soak segment) may
+                            run past its duration before it is killed. Unset means 120. See
+                            docs/runner-contract.md.
+                          format: int32
+                          maximum: 3600
+                          minimum: 0
+                          type: integer
                         durationSeconds:
                           description: |-
                             DurationSeconds bounds a single execution (0 = the kind's default).

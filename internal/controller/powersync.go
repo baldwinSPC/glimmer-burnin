@@ -90,7 +90,9 @@ const powerSyncGuard = time.Second
 // pod can sit waiting for its start. It must stay inside the time a pod is
 // allowed between creation and completion beyond its duration
 // (deadlineGraceSeconds + schedulingGracePeriod, see podWindow), or a pod
-// waiting as instructed would be reaped as overdue.
+// waiting as instructed would be reaped as overdue. schedulingGracePeriod alone
+// covers it, so a test that lowers spec.deadlineGraceSeconds, even to 0, is
+// still inside.
 const powerSyncMaxWait = 240 * time.Second
 
 // defaultAlignToleranceMs is the rack fold's default tolerance: a step within

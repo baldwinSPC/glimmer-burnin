@@ -156,7 +156,7 @@ func TestHeat_ExpiryIsSizedFromTheTestsOwnDuration(t *testing.T) {
 			marker := assertDeclaresHeat(t, h.node("spark-a"), "uid-run1", h.nowVal)
 			granted := marker.expiry.Sub(h.nowVal)
 
-			podLife := time.Duration(tc.perPodSecs+deadlineGraceSeconds)*time.Second + schedulingGracePeriod
+			podLife := time.Duration(tc.perPodSecs+defaultDeadlineGraceSeconds)*time.Second + schedulingGracePeriod
 			if granted <= podLife {
 				t.Errorf("the declaration expires %v from now but the operator lets this test's pod live "+
 					"%v — the watchdog would drain the node while the pod is still inside its own budget",

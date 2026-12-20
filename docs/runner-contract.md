@@ -484,7 +484,7 @@ Other pod facts a runner can rely on:
 | | |
 |---|---|
 | restart policy | `Never`. **The exit code IS the verdict**, and a restarted container would overwrite the evidence |
-| `activeDeadlineSeconds` | `durationSeconds` + 120 s of grace for image pull and container start, plus a further 300 s at Group scope for time spent waiting on ranks the operator has not created yet. An unset `durationSeconds` defaults to 600 |
+| `activeDeadlineSeconds` | `durationSeconds` + the test's deadline grace (`spec.deadlineGraceSeconds`, 120 s when unset) for image pull, container start and the runner's own setup and teardown, plus a further 300 s at Group scope for time spent waiting on ranks the operator has not created yet. An unset `durationSeconds` defaults to 600. See [the deadline grace](#the-deadline-grace) |
 | eviction | every runner pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`, unconditionally, at every scope |
 | cordon | the pod tolerates `node.kubernetes.io/unschedulable:NoSchedule`, plus `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` at `NoExecute` only (so a running runner is not evicted from a NotReady node; those taints still keep a new pod off), plus the target's own tolerations |
 | hostname / subdomain | at Pair and Group scope, the pod's hostname is its role (`server`, `client`, `rank-N`) and its subdomain is the headless Service. That is what gives it its own A record |
@@ -689,6 +689,29 @@ fleet its one cheap correctness gate. One kind, one job.
 Such a kind declares itself with `TestKind.BurstOnly()`, and `durationSeconds`
 then bounds the **pod deadline** only — it does not decide how long the test
 runs.
+
+### The deadline grace
+
+A runner is killed when it outlives its duration by the test's **deadline
+grace**: the pod's `activeDeadlineSeconds` in a cluster, the container's timeout
+under `burnin run`, both from the same helper (`pkg/plan.DeadlineGraceSeconds`),
+so the two dispatchers kill on the same schedule. For a segmented soak the
+duration is one segment's window.
+
+The grace is `spec.deadlineGraceSeconds`, 120 s when unset, which is the fixed
+grace every test had before the field existed. It must be between 0 and 3600;
+the CRD refuses anything else at admission, and the operator (at run start) and
+`burnin run` (before the test starts) refuse it again, since neither may assume
+admission ran. Every operator bound sized from a pod's life takes the same
+value: its overdue check, the run's default deadline and its stall window.
+
+Raise it for a runner whose setup or teardown scales with the hardware rather
+than with the duration. On large-memory GPUs, a full-memory runner such as
+`vram-pattern` or `thermal-soak` spends long enough allocating, filling and
+freeing device memory that it can be killed a second or two after completing
+its window. Raise the grace for that test rather than shortening
+`durationSeconds`, which would shorten the measurement instead. The built-in
+profiles do not set it.
 
 **A duration is an upper bound the caller asked for, not a floor.** `host-health`
 is passive, so it clamps the requested window to 30 s (defaulting to 15): a
