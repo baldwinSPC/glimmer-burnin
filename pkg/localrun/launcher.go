@@ -113,7 +113,7 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 		// pod (executionDurationSeconds).
 		seg := res.Segments.SegmentSeconds
 		spec.Env["BURNIN_DURATION_SECONDS"] = fmt.Sprint(seg)
-		spec.Timeout = time.Duration(seg+deadlineGraceSeconds) * time.Second
+		spec.Timeout = time.Duration(seg+plan.DeadlineGraceSeconds(&t.Spec)) * time.Second
 		segment = res.Segments.Completed + 1
 	}
 

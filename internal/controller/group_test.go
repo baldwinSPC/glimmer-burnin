@@ -418,7 +418,7 @@ func TestGroup_DeadlineNamesTheRanksThatHung(t *testing.T) {
 	h.finishPod(h.rankPod("run1", 1), 0, ncclWorkerStdout, "Completed")
 	// Past the whole window: duration + deadline grace + scheduling grace.
 	h.agePods("run1")
-	h.nowVal = h.nowVal.Add(time.Duration(defaultDurationSeconds+deadlineGraceSeconds)*time.Second +
+	h.nowVal = h.nowVal.Add(time.Duration(defaultDurationSeconds+defaultDeadlineGraceSeconds)*time.Second +
 		schedulingGracePeriod + time.Minute)
 	h.reconcileUntilSettled("run1")
 
@@ -641,7 +641,7 @@ func TestGroup_EveryRanksDeadlineCoversTheRendezvous(t *testing.T) {
 
 	// The extra is schedulingGracePeriod and nothing invented: it is already how
 	// long this operator waits for a pod to start before giving up on it.
-	want := int64(defaultDurationSeconds+deadlineGraceSeconds) + int64(schedulingGracePeriod/time.Second)
+	want := int64(defaultDurationSeconds+defaultDeadlineGraceSeconds) + int64(schedulingGracePeriod/time.Second)
 	for rank := 0; rank < len(nodes); rank++ {
 		pod := h.rankPod("run1", rank)
 		if pod.Spec.ActiveDeadlineSeconds == nil {
@@ -658,10 +658,43 @@ func TestGroup_EveryRanksDeadlineCoversTheRendezvous(t *testing.T) {
 	// report rather than saying only that a deadline passed. podOverdue measures
 	// from CreationTimestamp and activeDeadlineSeconds from StartTime, which is
 	// never earlier, so equal windows put the operator first.
-	operatorWindow := int64(defaultDurationSeconds+deadlineGraceSeconds) + int64(schedulingGracePeriod/time.Second)
+	operatorWindow := int64(defaultDurationSeconds+defaultDeadlineGraceSeconds) + int64(schedulingGracePeriod/time.Second)
 	if want > operatorWindow {
 		t.Errorf("a rank's deadline %ds outlives the operator's own patience %ds — the kubelet would "+
 			"never be the one to kill it, and a wedged rank would linger", want, operatorWindow)
+	}
+}
+
+// spec.deadlineGraceSeconds replaces the default grace in the pod's own
+// deadline and in the operator's overdue window, which must agree about the
+// same pod; unset, both are exactly what they were.
+func TestAPerTestGraceSizesThePodAndItsWindow(t *testing.T) {
+	graceOf := func(v int32) *int32 { return &v }
+	spec := &burninv1alpha1.BurnInTestSpec{
+		Kind:            burninv1alpha1.KindComputeSmoke,
+		DurationSeconds: 300,
+		Runner:          &burninv1alpha1.RunnerSpec{Image: "example.invalid/x:v1"},
+	}
+	run := newRun("run1", "p", "spark-a")
+	for _, tc := range []struct {
+		grace *int32
+		want  int64
+	}{
+		{nil, 300 + 120},
+		{graceOf(0), 300},
+		{graceOf(400), 700},
+	} {
+		spec.DeadlineGraceSeconds = tc.grace
+		pod, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", nil, run.Spec.Target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := *pod.Spec.ActiveDeadlineSeconds; got != tc.want {
+			t.Errorf("grace %v: activeDeadlineSeconds = %d, want %d", tc.grace, got, tc.want)
+		}
+		if got, want := podWindow(spec), time.Duration(tc.want)*time.Second+schedulingGracePeriod; got != want {
+			t.Errorf("grace %v: podWindow = %s, want %s", tc.grace, got, want)
+		}
 	}
 }
 
@@ -675,7 +708,7 @@ func TestNodeAndPairDeadlinesAreUnchanged(t *testing.T) {
 		Runner:          &burninv1alpha1.RunnerSpec{Image: "example.invalid/x:v1"},
 	}
 	run := newRun("run1", "p", "spark-a")
-	want := int64(300 + deadlineGraceSeconds)
+	want := int64(300 + defaultDeadlineGraceSeconds)
 
 	node, err := podForTest(run, 0, 1, "t", spec, nil, "spark-a", nil,
 		run.Spec.Target, nil)

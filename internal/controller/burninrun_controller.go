@@ -1536,7 +1536,7 @@ func (r *BurnInRunReconciler) fetchLogs(ctx context.Context, pod *corev1.Pod) (s
 // and a marker that could expire before the operator itself gave up on the pod
 // would let a soak be drained mid-measurement.
 func podWindow(spec *burninv1alpha1.BurnInTestSpec) time.Duration {
-	return time.Duration(executionDurationSeconds(spec)+deadlineGraceSeconds)*time.Second + schedulingGracePeriod
+	return time.Duration(executionDurationSeconds(spec)+deadlineGraceSeconds(spec))*time.Second + schedulingGracePeriod
 }
 
 // podOverdue reports whether a non-terminated pod has outlived its whole

@@ -89,7 +89,7 @@ func TestKillOrder_AHungCollectiveRecordsBeforeTakingDownTheRanksStillRunning(t 
 	h.finishPod(h.rankPod("run1", 0), 0, ncclRootStdout, "Completed")
 	h.finishPod(h.rankPod("run1", 1), 0, ncclWorkerStdout, "Completed")
 	h.agePods("run1")
-	h.nowVal = h.nowVal.Add(time.Duration(defaultDurationSeconds+deadlineGraceSeconds)*time.Second +
+	h.nowVal = h.nowVal.Add(time.Duration(defaultDurationSeconds+defaultDeadlineGraceSeconds)*time.Second +
 		schedulingGracePeriod + time.Minute)
 	for i := 0; i < 5; i++ {
 		h.reconcile("run1")

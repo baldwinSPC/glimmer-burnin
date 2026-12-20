@@ -74,3 +74,27 @@ func TestSoakContinuitySurvivesTheApiserver(t *testing.T) {
 		t.Errorf("continuity did not survive the round trip: %+v", c)
 	}
 }
+
+// spec.deadlineGraceSeconds sizes every pod deadline of the test, so the
+// apiserver refuses a negative grace and one above the hour ceiling, and
+// accepts the bounds themselves.
+func TestApiserverBoundsTheDeadlineGrace(t *testing.T) {
+	ns := newNamespace(t)
+	ctx := context.Background()
+
+	for name, v := range map[string]int64{"negative": -1, "over-an-hour": 3601} {
+		err := admin.Create(ctx, rawTest(ns, name, map[string]any{"deadlineGraceSeconds": v}))
+		if err == nil {
+			t.Errorf("apiserver accepted deadlineGraceSeconds: %d", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "deadlineGraceSeconds") {
+			t.Errorf("deadlineGraceSeconds %d rejected, but not for the grace bound: %v", v, err)
+		}
+	}
+	for name, v := range map[string]int64{"zero": 0, "ceiling": 3600} {
+		if err := admin.Create(ctx, rawTest(ns, name, map[string]any{"deadlineGraceSeconds": v})); err != nil {
+			t.Errorf("apiserver refused deadlineGraceSeconds: %d: %v", v, err)
+		}
+	}
+}
