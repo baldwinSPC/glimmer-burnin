@@ -22,6 +22,15 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- `compute-smoke-sm10x` names its build image
+  (`nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04`) and its runtime base
+  (`gcr.io/distroless/cc-debian13`) by digest, the digests `compute-smoke` and
+  `gemm-sweep-sm10x` already use. A test fails an SM10x runner whose base is
+  named by tag or whose CUDA image is older than 12.9, the first nvcc that emits
+  `sm_103` and `sm_100f` (#651).
+
 ## [0.11.1] - 2026-12-17
 
 A patch release that completes v0.11.0. v0.11.0's release run published the
