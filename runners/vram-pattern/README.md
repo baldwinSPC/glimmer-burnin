@@ -70,7 +70,20 @@ travel together with no racy second write.
 
 Rounds repeat until the device window ends. **The first round always
 completes**, because coverage is a claim about a whole round. On HBM a round
-takes seconds.
+takes seconds, and tens of seconds with the retention pause. **A later round
+starts only when one more, at the last round's pace, ends inside the window**:
+starting one that cannot overran the window by up to a whole round, which on a
+4-GPU GB300 tray with ~279 GB HBM per GPU (40 s a round at the default 300 s)
+went past the pod's fixed deadline grace (duration + 120 s), and the kill took
+the whole report with it.
+
+**SIGTERM** (the kubelet at `activeDeadlineSeconds`, or `burnin run`'s timeout)
+stops each device at the next pass boundary, or out of the retention pause.
+The runner then prints what it completed — `vram_pattern_rounds` counts only
+whole rounds; faults its finished passes found are kept — and ends
+`VRAM_PATTERN_ERROR: ... interrupted by SIGTERM after N complete round(s); the
+result is incomplete`, exit 3. An Error's keys are Partial, never a verdict.
+stdout is line-buffered, so lines printed before a SIGKILL survive it too.
 
 ## Environment
 

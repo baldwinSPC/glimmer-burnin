@@ -130,6 +130,17 @@ inline std::vector<Pass> roundPasses(std::uint32_t seed, bool retention) {
   return out;
 }
 
+// anotherRoundFits says whether a round may start at `now`, given that the
+// last one took `lastRound` seconds: only when one more at that pace ends by
+// `deadline`. The first round is never asked (it always runs). Starting a
+// round that cannot finish overran the window by up to a whole round — 40 s on
+// a 4-GPU GB300 tray with ~279 GB HBM per GPU — and past the pod's fixed
+// deadline grace, which killed the run before it printed its report.
+inline bool anotherRoundFits(double now, double lastRound, double deadline) {
+  if (now >= deadline) return false;
+  return now + (lastRound > 0.0 ? lastRound : 0.0) <= deadline;
+}
+
 // ── fault keys ─────────────────────────────────────────────────────────────
 //
 // The verify kernel records the FIRST fault in a range with one atomicMin on a

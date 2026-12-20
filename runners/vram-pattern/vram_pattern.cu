@@ -37,7 +37,9 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -116,9 +118,31 @@ double nowSeconds() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
 }
 
+// ── SIGTERM ─────────────────────────────────────────────────────────────────
+//
+// The kubelet's kill at activeDeadlineSeconds (and the CLI's at its timeout)
+// is SIGTERM, then SIGKILL after the grace period. Without a handler the
+// default action ended the process at once and every line the report would
+// have printed went with it: the run left an empty stdout, nothing to say how
+// many rounds had completed. Now SIGTERM only sets this flag; each device
+// stops at the next pass boundary (or out of the retention pause), and main
+// prints what was completed, then VRAM_PATTERN_ERROR naming the result
+// incomplete. Exit 3, so pkg/runner.Parse keeps every key it printed out of
+// the result's Metrics (they are Partial, which no gate reads): an
+// interrupted run is never a verdict about the memory.
+volatile std::sig_atomic_t gTerminated = 0;
+
+extern "C" void onTerminate(int) { gTerminated = 1; }
+
+bool terminated() { return gTerminated != 0; }
+
+// sleepSeconds sleeps up to s seconds, in one-second slices so a SIGTERM
+// during the retention pause ends it at once rather than after the pause.
 void sleepSeconds(long s) {
-  timespec ts{s, 0};
-  while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
+  for (long left = s; left > 0 && !terminated(); --left) {
+    timespec ts{1, 0};
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR && !terminated()) {
+    }
   }
 }
 
@@ -150,6 +174,7 @@ struct DeviceResult {
   int exitCode = kExitError;
   std::string reason;
   bool measured = false;  // at least one full round completed
+  bool interrupted = false;  // SIGTERM stopped it before its deadline
 
   std::string name, busId, computeCap;
   bool identityRead = false;
@@ -163,7 +188,13 @@ struct DeviceResult {
 // runDevice runs whole rounds on one device until its deadline. The FIRST
 // round always completes, whatever the deadline says: a round is what the
 // coverage claim is about, and stopping halfway would leave patterns unwritten
-// over memory the report then counts as tested. A round is seconds on HBM.
+// over memory the report then counts as tested. A round is seconds on HBM, and
+// tens of seconds with the retention pause. A LATER round starts only when one
+// more, at the last round's pace, ends by the deadline: starting one that
+// cannot overran the window by up to a whole round, which on a large-HBM part
+// (a 4-GPU GB300 tray with ~279 GB HBM per GPU, 40 s a round) was past the
+// pod's fixed deadline grace, and the kill took the whole report with it.
+// SIGTERM stops the device at the next pass boundary (see gTerminated).
 void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r) {
   r->index = index;
   auto error = [&](const std::string &why) {
@@ -274,6 +305,7 @@ void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r
     const double roundStart = nowSeconds();
     const auto passes = vp::roundPasses(cfg.seed + static_cast<std::uint32_t>(round), cfg.retentionSeconds > 0);
     for (const vp::Pass &pass : passes) {
+      if (terminated()) break;
       const char *what = vp::patternName(pass.pattern);
       e = cudaMemcpyAsync(dCounters, reset.data(), reset.size() * sizeof(unsigned long long), cudaMemcpyHostToDevice,
                           stream);
@@ -318,16 +350,28 @@ void runDevice(int index, const Config &cfg, long windowSeconds, DeviceResult *r
         vp::absorb(&r->ranges[i], c, pass);
       }
     }
+    if (terminated()) {
+      // The round in flight is not counted: its patterns were not all
+      // written and read. What its finished passes found is kept.
+      r->interrupted = true;
+      break;
+    }
     r->rounds = round + 1;
     r->measured = true;
+    const double now = nowSeconds();
+    const double took = now - roundStart;
     std::fprintf(stderr, "# vram-pattern device %d: round %ld over %.2f GB took %.1f s\n", index, r->rounds,
-                 static_cast<double>(r->testedBytes) / 1e9, nowSeconds() - roundStart);
-    if (nowSeconds() >= deadline) break;
+                 static_cast<double>(r->testedBytes) / 1e9, took);
+    if (!vp::anotherRoundFits(now, took, deadline)) break;
   }
 
   release();
   r->summary = vp::summarize(r->ranges);
-  if (r->summary.miscompares > 0) {
+  if (r->interrupted) {
+    r->exitCode = kExitError;
+    r->reason = "interrupted by SIGTERM after " + std::to_string(r->rounds) +
+                " complete round(s); the result is incomplete";
+  } else if (r->summary.miscompares > 0) {
     r->exitCode = kExitFail;
     r->reason = std::to_string(r->summary.miscompares) + " word(s) read back wrong in " +
                 std::to_string(r->summary.faultyRanges) + " range(s)";
@@ -360,6 +404,14 @@ int wholeRun(const char *marker, int code, const std::string &why) {
 }  // namespace
 
 int main() {
+  // Line-buffered, so what was printed survives a SIGKILL: a pipe is otherwise
+  // fully buffered, and the header lines below sat in the buffer until exit.
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  struct sigaction sa {};
+  sa.sa_handler = onTerminate;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGTERM, &sa, nullptr);
+
   // ── configuration ─────────────────────────────────────────────────────────
   std::string err, warnings;
   auto warn = [&](const std::string &w) {
@@ -466,6 +518,8 @@ int main() {
 
   std::vector<devices::DeviceReport> reports;
   for (const auto &r : results) {
+    // An interrupted device's completed rounds are reported too: the run is
+    // an Error, so they are its partial record, never a verdict.
     if (r.measured && r.rounds > 0) reports.push_back(toReport(r));
   }
   static const std::vector<devices::FoldRule> kDeviceFold = {
