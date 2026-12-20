@@ -1,0 +1,135 @@
+# A run watched for faults from its first test to its last (#717).
+#
+# A profile's host-health test samples the node twice, about 15 seconds apart,
+# usually first and on an idle node. An Xid, an AER error or a kernel fatal
+# logged while a LATER test held the node was then seen only on the next run,
+# after this one had already certified the node. spec.faultWatch closes that
+# gap: the operator runs one host-health watcher per target node for the whole
+# run, and records one more result per node, named `fault-watch`.
+#
+# What the watch records, and how it fails closed when the watcher is lost, is
+# in docs/concepts.md ("The run-scoped fault watch"). In short:
+#
+#   - Every fault the watcher saw, with the time it happened and the test that
+#     was running on that node at that moment, in the `fault-events.json`
+#     artifact of the node's `fault-watch` result.
+#   - The watch test's thresholds below, judged over the whole run.
+#   - A watcher that never started, exited, or reported only up to some time
+#     before the node's last test ended did not watch the whole run. The node
+#     is recorded as an Error (unjudged, not clean), and with `required: true`
+#     the run cannot settle Passed. A fault it saw before it stopped still
+#     Fails.
+#
+# The plan here is deliberately short and needs no accelerator: one host-memory
+# stress, so the sample is the same on any node. Add your own tests to
+# spec.tests; the watch covers every one of them. The node's STATES (lifetime
+# ECC, the row remapper, NVMe SMART) are not windowed faults, and the watch
+# does not read them; gate those with an ordinary host-health entry such as
+# host-fault-counters in node-acceptance.yaml.
+#
+# APPLYING THIS FILE PUTS REAL LOAD ON THE NODE IT NAMES and cordons it for the
+# run. Replace node-a with one of your own nodes.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: fault-watch-host-health
+spec:
+  kind: host-health
+  scope: Node
+  # NO accelerator request, on purpose. A watcher holds its pod for the whole
+  # run, so one holding the node's GPUs would starve every test after it.
+  hostNetwork: true # NIC and InfiniBand link state is read from the host's sysfs
+  runner:
+    # The watch mode (BURNIN_FAULT_WATCH) is newer than the published default
+    # host-health pin, and an image without it runs its ordinary 15-second
+    # sample and exits. The operator records that as "not watched" (Error),
+    # never as clean. Point this at a host-health image built from a source
+    # that has the watch mode (runners/host-health/README.md, "Run-scoped
+    # watch"), pinned by digest.
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:REPLACE-ME
+    # The /dev/kmsg grant: the mount, privileged, and runAsUser 0. All three
+    # are needed; see host-fault-counters in node-acceptance.yaml for why.
+    # Without them the watcher reports xidSource none, omits xidEvents, and the
+    # gate below fails closed on every node. Drop the gate if you drop the
+    # grant.
+    privileged: true
+    runAsUser: 0
+    hostPaths:
+      - path: /dev/kmsg
+        mountPath: /dev/kmsg
+        type: CharDevice
+  thresholds:
+    # Over the whole run, not one test's window. A healthy node adds nothing
+    # to any of these while it is under test, so each one is gated at 0.
+    # Xids in the kernel log (NVIDIA). Read from the same /dev/kmsg scan as the
+    # next gate, so it is reported on any vendor's node that grants the mount.
+    - metric: xidEvents
+      comparison: Equal
+      value: "0"
+    # Uncorrected or fatal hardware events in the kernel log: GHES, MCE, a
+    # critical Xid, amdgpu RAS uncorrectable, panic.
+    - metric: kernelFatalErrors
+      comparison: Equal
+      value: "0"
+    # Fatal PCIe AER errors on any device. n/a, so not evaluated, only where
+    # the host has no fatal AER to count (pci=noaer, or no device exposes
+    # aer_dev_fatal); a PCI tree the watcher could not read fails closed.
+    - metric: pcieAerFatal
+      comparison: Equal
+      value: "0"
+      applicability: RequiredIfMeasurable
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: fault-watch-memory-stress
+spec:
+  kind: memory-stress
+  scope: Node
+  durationSeconds: 300
+  thresholds:
+    - metric: memoryErrors
+      comparison: Equal
+      value: "0"
+    - metric: miscompares
+      comparison: Equal
+      value: "0"
+    # A pass is worth what was tested; see host-memory-stress in
+    # node-acceptance.yaml.
+    - metric: memoryAvailableCoveredPct
+      comparison: GreaterThanOrEqual
+      value: "50"
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: fault-watch
+spec:
+  failFast: false
+  # The watcher starts as the run first puts work on a node and is read when
+  # the run ends. A profile with a faultWatch may not also name a test
+  # `fault-watch`: that is the watch's own result name.
+  faultWatch:
+    testRef: fault-watch-host-health
+    # The default, written out: a fault, or a watch that could not cover the
+    # whole run, decides the run's verdict like any required test. false
+    # records the watch as evidence and lets the tests alone decide.
+    required: true
+  tests:
+    - testRef: fault-watch-memory-stress
+  sinks: []
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInRun
+metadata:
+  name: fault-watch-example
+spec:
+  profileRef: fault-watch
+  target:
+    nodeNames:
+      # Your own node name. A nodeSelector works too; every target gets its own
+      # watcher as the wave reaches it, and the watcher holds no concurrency
+      # slot.
+      - node-a
+  maxConcurrentNodes: 1
+  ttlSecondsAfterFinished: 86400
