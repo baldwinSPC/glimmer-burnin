@@ -132,6 +132,42 @@ fails closed (#1239).
 The tests that never ran are simply absent from `status.results`, and that
 absence is the record that they did not run.
 
+#### The run-scoped fault watch
+
+[`config/samples/fault-watch.yaml`](../config/samples/fault-watch.yaml) is a
+short watched run that needs no accelerator: a `host-health` watch test, one
+host-memory stress, and a BurnInRun on one node. Its watch test names a
+`REPLACE-ME` image, because the published `host-health` pin predates the watch
+mode.
+
+For each target node the `fault-watch` result records:
+
+- the watch test's metrics (`xidEvents`, `kernelFatalErrors`, `pcieAerFatal`,
+  and the rest of host-health's counters), counted from the run's start to the
+  watcher's last report, and judged on that test's thresholds;
+- every fault the watcher saw, with the time it happened and the test, attempt
+  and pod that were running on that node at that moment ("no test running"
+  between tests). The message sums them per test. The full list is the
+  result's `fault-events.json` artifact.
+
+The watch fails closed. Clean counters from a watcher that did not see the
+whole run are not evidence that nothing happened, so the node's `fault-watch`
+result is an Error, never a pass, when:
+
+- no watcher pod ran on the node, or its log could not be read;
+- the watcher exited without a run-scoped report (an image older than the watch
+  mode runs its 15-second sample and exits);
+- the watcher stopped on its own before the run ended. The message then says
+  `the watcher stopped on its own; its last report covers until` and the time;
+- its last report ends before the node's last test did. The operator waits a
+  bounded time (four report intervals) for one that reaches past it first.
+
+A fault the watcher saw before it was lost still Fails the result: a fault
+observed is a fault. With `faultWatch.required: true` (the default), an Error
+from the watch keeps the run from settling Passed: the node is unjudged rather
+than certified. With `required: false`, the result is recorded as evidence and the
+tests alone decide the run.
+
 ### BurnInRun
 
 One execution. This is where every knob with a facility consequence lives:
