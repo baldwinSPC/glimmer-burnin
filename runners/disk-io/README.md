@@ -84,12 +84,17 @@ measured:
 | overlay | a container filesystem, possibly over tmpfs; a hostPath of the node's disk is never one |
 | any filesystem on an anonymous device (major 0): NFS, FUSE, 9p, CIFS, hugetlbfs, … | no block device behind it on this node |
 | a filesystem over a `zram*` or `ram*` (brd) block device | memory with a block device's name; detected through `/sys/dev/block` when readable |
+| a filesystem on a loop device whose backing file is on any of the above, on another loop device, or cannot be resolved | the loop device is only as much a disk as the file behind it; followed through `/sys/block/loopN/loop/backing_file` |
 | a target whose filesystem cannot be identified at all | refused rather than measured on trust |
 
 btrfs, ZFS and bcachefs give their mounts anonymous device numbers by design
 and are block-backed, so they are measured. A filesystem this does not name
 but that sits on a real block device (ext4, xfs, f2fs, LVM, md) is measured.
-Not detected: a loop device whose backing file is itself on tmpfs.
+A loop device whose backing file is on a real block device is measured. The
+backing path is the kernel's, in the node's mount namespace: when the
+container cannot see it (or it was deleted), the target is refused rather than
+guessed at — mount the node's disk directly through `spec.runner.hostPaths`
+instead. Not followed: a device-mapper or md device stacked on a loop device.
 
 ## Contract
 
