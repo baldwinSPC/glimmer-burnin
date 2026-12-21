@@ -258,19 +258,20 @@ func TestGPUCollector(t *testing.T) {
 		"bus/pci/devices/0000:00:1f.0/class":                    "0x060100",
 		"bus/pci/devices/0000:00:1f.0/vendor":                   "0x8086",
 	})
-	s := collect(t, gpuCollector{}, root)
+	s := collect(t, settledGPUCollector(t, root, nvidiaNotSupported), root)
 	wantValue(t, s, "gpu.edgeTempC[device="+amd+"]", 40)
 	wantValue(t, s, "gpu.junctionTempC[device="+amd+"]", 52)
 	wantAbsent(t, s, "gpu.memTempC[device="+amd+"]", "no temperature labelled mem")
 	wantValue(t, s, "gpu.powerW[device="+amd+"]", 512)
 	wantAbsent(t, s, "gpu.junctionTempC[device="+nv+"]", "NVML")
+	wantAbsent(t, s, "gpu.powerW[device="+nv+"]", "NVML: Not Supported")
 	wantAbsent(t, s, "gpu.powerW[device="+bare+"]", "no amdgpu hwmon")
 	for k := range s.Unreadable {
 		if strings.Contains(k, "1f.0") {
 			t.Errorf("a non-accelerator was sampled: %s", k)
 		}
 	}
-	s = collect(t, gpuCollector{}, t.TempDir())
+	s = collect(t, settledGPUCollector(t, root, nvidiaNotSupported), t.TempDir())
 	wantAbsent(t, s, "gpu.junctionTempC", "no AMD or NVIDIA accelerator")
 }
 

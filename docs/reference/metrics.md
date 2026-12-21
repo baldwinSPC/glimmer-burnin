@@ -4692,7 +4692,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuJunctionTempC`
 
-the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today; NVIDIA's NVML temperature is the die sensor, not a hotspot, and is not folded here. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4708,7 +4708,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuPowerW`
 
-the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input, and NVIDIA NVML power usage (else nvidia-smi power.draw). Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 
