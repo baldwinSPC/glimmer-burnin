@@ -11,7 +11,8 @@ import (
 
 // Since Linux 6.6 tmpfs accepts O_DIRECT, so a soak declared on tmpfs would
 // verify RAM for the whole window and report a healthy disk. The filesystem
-// check refuses it before the file is created. backingCheck's own table lives
+// check refuses it before the file is created, as it does a loop device whose
+// backing file is not on a real disk. backingCheck's own table lives
 // in disk-io, which carries the identical fsbacking.go.
 func TestASoakOnARAMBackedTargetIsRefusedBeforeAnyWrite(t *testing.T) {
 	if !directSupported {
@@ -22,6 +23,13 @@ func TestASoakOnARAMBackedTargetIsRefusedBeforeAnyWrite(t *testing.T) {
 		{magic: magicRamfs, devMinor: 24},
 		{magic: magicOverlay, devMinor: 50},
 		{magic: magicExt4, devMajor: 252, blockDev: "zram0"},
+		// A loop device whose backing file is on tmpfs (#242).
+		{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0", loop: resolveLoop(
+			fsIdentity{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0"}, "/sys/block",
+			func(string) ([]byte, error) { return []byte("/dev/shm/scratch.img\n"), nil },
+			func(string) (fsIdentity, error) { return fsIdentity{magic: magicTmpfs, devMinor: 23}, nil })},
+		// A loop device whose backing file could not be followed: fail closed.
+		{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0"},
 	} {
 		orig := targetFS
 		targetFS = func(string) (fsIdentity, error) { return id, nil }

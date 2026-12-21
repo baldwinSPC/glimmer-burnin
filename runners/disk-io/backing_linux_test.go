@@ -8,6 +8,7 @@ package main
 import (
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -53,5 +54,34 @@ func TestTheRealProbeReadsAnOrdinaryDirectory(t *testing.T) {
 	}
 	if id.magic == 0 {
 		t.Errorf("statfs reported no filesystem type: %+v", id)
+	}
+}
+
+// BAVAIL, NOT BFREE: the runner does not run as root, so the root reserve is
+// not space it can write. On a filesystem with a reserve, Bfree overstates the
+// room by the reserve, the free-space refusal passes, and the write then fails
+// with ENOSPC — a careful refusal turned into a hardware-looking failure. The
+// test host's own volume may have no reserve to tell the two apart, so the
+// statfs answer is built here: 10 GiB free to root, 2 GiB of it reserved.
+func TestFreeSpaceIsWhatAnUnprivilegedWriterCanUse(t *testing.T) {
+	const bsize = 4096
+	st := syscall.Statfs_t{Bsize: bsize, Bfree: 10 << 30 / bsize, Bavail: 8 << 30 / bsize}
+	if got, want := unprivilegedFree(&st), uint64(8<<30); got != want {
+		t.Errorf("free space = %d bytes, want %d (Bavail x Bsize; Bfree would be %d)", got, want, uint64(10<<30))
+	}
+}
+
+// An ordinary directory is not on a loop device, and identifyFS does not
+// invent a loop backing for it.
+func TestTheRealProbeFollowsNoLoopForAnOrdinaryDirectory(t *testing.T) {
+	id, err := identifyFS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isLoop(id) && id.loop != nil {
+		t.Errorf("a non-loop target carries a loop backing: %+v", id.loop)
+	}
+	if isLoop(id) && id.loop == nil {
+		t.Errorf("the test directory is on a loop device and its backing was not followed: %+v", id)
 	}
 }
