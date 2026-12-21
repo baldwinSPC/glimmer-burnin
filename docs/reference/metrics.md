@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 921 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 925 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -1674,6 +1674,38 @@ comma-separated bus/device/reporter names in the ERROR state. A list of labels; 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [host-health](runners.md#host-health)
+
+### `diagMemtestPassed`
+
+1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [dcgm-diag](runners.md#dcgm-diag)
+
+### `diagMemtestResult`
+
+outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [dcgm-diag](runners.md#dcgm-diag)
+
+### `diagPulseTestPassed`
+
+1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome
+
+**Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [dcgm-diag](runners.md#dcgm-diag)
+
+### `diagPulseTestResult`
+
+outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [dcgm-diag](runners.md#dcgm-diag)
 
 ### `diagTestsFailed`
 

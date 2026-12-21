@@ -540,7 +540,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 
 ### Metrics
 
-Registered names its source can print: [`devicesVisible`](metrics.md#devicesvisible), [`diagTestsFailed`](metrics.md#diagtestsfailed), [`driverVersion`](metrics.md#driverversion), [`eccDbeTotal`](metrics.md#eccdbetotal), [`elapsedS`](metrics.md#elapseds), [`gpuTempC`](metrics.md#gputempc), [`lastXidCode`](metrics.md#lastxidcode), [`pcieReplayErrors`](metrics.md#pciereplayerrors), [`remappedRows`](metrics.md#remappedrows), [`testsWarned`](metrics.md#testswarned).
+Registered names its source can print: [`devicesVisible`](metrics.md#devicesvisible), [`diagMemtestPassed`](metrics.md#diagmemtestpassed), [`diagMemtestResult`](metrics.md#diagmemtestresult), [`diagPulseTestPassed`](metrics.md#diagpulsetestpassed), [`diagPulseTestResult`](metrics.md#diagpulsetestresult), [`diagTestsFailed`](metrics.md#diagtestsfailed), [`driverVersion`](metrics.md#driverversion), [`eccDbeTotal`](metrics.md#eccdbetotal), [`elapsedS`](metrics.md#elapseds), [`gpuTempC`](metrics.md#gputempc), [`lastXidCode`](metrics.md#lastxidcode), [`pcieReplayErrors`](metrics.md#pciereplayerrors), [`remappedRows`](metrics.md#remappedrows), [`testsWarned`](metrics.md#testswarned).
 
 The kind's parser renames these keys (`pkg/runner`):
 

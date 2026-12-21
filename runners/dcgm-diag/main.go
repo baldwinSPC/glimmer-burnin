@@ -340,6 +340,7 @@ func reportDiag(rep *report, res *diagResults) {
 	rep.setInt(keyTestsWarned, int64(c.Warned))
 	rep.setInt(keyTestsNotRun, int64(c.NotRun))
 	rep.setInt(keyTestsSkipped, int64(c.Skipped))
+	reportNamedPlugins(rep, res, c)
 }
 
 // verdict turns a parsed diagnostic into an exit code.
