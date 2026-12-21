@@ -103,6 +103,8 @@ threshold is written against.
 | `ecc_dbe_total` | `eccDbeTotal` | Uncorrectable ECC errors during the test |
 | `elapsed_s` | `elapsedS` | Wall-clock seconds the diagnostic ran |
 | `tests_run` / `tests_warned` / `tests_not_run` / `tests_skipped` | `testsRun`, `testsWarned`, … | Subtest tallies. `testsWarned` is registered and gateable: a `Warn` subtest exits **0**, so a node DCGM warned about passes unless a profile gates it. `diag_warn_findings` carries what it said. See #323. |
+| `diag_pulse_test_passed` / `diag_memtest_passed` | `diagPulseTestPassed`, `diagMemtestPassed` | `1` when DCGM's level-4 `pulse_test` / `memtest` plugin passed on every GPU, `0` for any other outcome. **Absent** when the document has no result for that plugin, so a Required gate `Equal 1` fails closed on a run that never attempted it. See [Level-4 plugins by name](#level-4-plugins-by-name) |
+| `diag_pulse_test_result` / `diag_memtest_result` | `diagPulseTestResult`, `diagMemtestResult` | The same plugin's outcome as a word: `pass`, `fail`, `warn`, `skip` or `not_run`. Evidence |
 | `diag_level` / `diag_level_source` | `diagLevel`, `diagLevelSource` | Which level ran, and whether it was asked for, derived, or replaced by named tests. `diag_level` is **absent** on a named-test run: no level was executed, and reporting one a profile could threshold on would describe a suite that was never asked for |
 | `diag_tests` | `diagTests` | The test list passed to `-r`, when tests were named instead of a level. Absent otherwise |
 | `diag_params` | `diagParams` | The exact `-p` string passed to `dcgmi`. Absent when none was |
@@ -152,6 +154,60 @@ uncorrectable one, so this runner keeps two numbers — matching the decision
 already recorded in `pkg/runner/parse.go`. **A profile thresholding `eccErrors`
 against this TestKind will fail closed, because the metric is genuinely absent.
 Threshold `eccDbeTotal` (and `eccSbeTotal`) instead.**
+
+### Level-4 plugins by name
+
+`pulse_test` and `memtest` are the two plugins only level 4 runs, and they are
+reported under their own names. Matt decided this on 20 Dec 2026 (#659). It is a
+deliberate exception to the rule in [Enabling gated plugins](#enabling-gated-plugins)
+that the runner holds no list of plugin names. That rule still governs the
+allowlist, which stays DCGM's. The exception covers only the result.
+
+The tallies cannot do this job. `diagTestsFailed` counts failures, so a run in
+which DCGM left both plugins out reads exactly like one in which they passed.
+That happens when a level falls back to 3, or when a SKU allowlist gates the
+plugins off. A level-4 profile gates on the flags instead:
+
+```yaml
+thresholds:
+  - metric: diagPulseTestPassed
+    comparison: Equal
+    value: "1"
+  - metric: diagMemtestPassed
+    comparison: Equal
+    value: "1"
+```
+
+- The aggregation over GPUs is the same as for every subtest: one failing GPU
+  fails the plugin, and the worst outcome wins.
+- A failure that is excused because its findings were all node settings (#304)
+  reads `not_run`, and the flag reads `0`.
+- Plugin names are matched with case, spaces and underscores ignored. DCGM 4's
+  `pulse_test` and the display spelling `Pulse Test` therefore land on the same
+  key.
+- The keys are **omitted** when the document has no result for the plugin.
+  Profiles that run levels 1–3 should not gate them.
+
+The unit tests use shape-only documents, carrying statuses and nothing else,
+because no level-4 document has been captured on this project's hardware yet.
+When one is captured, it goes in `testdata/` with a row in `versionMatrix`
+(`plugins_test.go`).
+
+### DCGM version matrix
+
+`TestVersionMatrix` parses every document in `testdata/` and pins the DCGM
+version, driver version, subtest names and failure count it yields. A file added
+to `testdata/` without a row fails the test.
+
+| Fixture | DCGM | Source |
+|---|---|---|
+| `gb10-level1.json` | 4.2.3 | GB10, `dcgmi diag -r 1 -j` |
+| `gb10-level2-partial-skip.json` | 4.2.3 | GB10, `-r 2` |
+| `gb10-level2-plugins-{gated,allowed}.json` | 4.5.2 | GB10, `-r 2` without and with `-p memory.is_allowed=true;pcie.is_allowed=true` |
+| `upstream-per-gpu-ids.json` | sample (`"version": "1.7"`) | NVIDIA's own sample of the per-GPU `gpu_ids` tree, from DCGM's `testing/TestDiagManagerStrings.h` at the v4.2.3 commit. See `NOTICE` |
+
+Still to capture: a level-2 document from every further DCGM version on site,
+and level 3 and level 4 documents (#659).
 
 ## How a verdict is reached
 

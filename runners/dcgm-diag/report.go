@@ -59,6 +59,14 @@ const (
 	keyECCSbeTotal     = "ecc_sbe_total"
 	keyECCDbeTotal     = "ecc_dbe_total"
 	keyRowsRemapped    = "rows_remapped"
+
+	// The two level-4 plugins reported under their own names (#659). See
+	// plugins.go for why these two, and why they are omitted rather than
+	// zeroed when the document has no result for the plugin.
+	keyPulseTestResult = "diag_pulse_test_result"
+	keyPulseTestPassed = "diag_pulse_test_passed"
+	keyMemtestResult   = "diag_memtest_result"
+	keyMemtestPassed   = "diag_memtest_passed"
 )
 
 // metricUnmeasurable is the project's reserved metric value, recognised
@@ -82,6 +90,7 @@ var emittedKeys = []string{
 	keyPrunedObjects, keyElapsedS, keyReason, keyWarnFindings,
 	keyGPUTempC, keyLastXidCode, keyPCIeReplayCount, keyECCSbeTotal,
 	keyECCDbeTotal, keyRowsRemapped,
+	keyPulseTestResult, keyPulseTestPassed, keyMemtestResult, keyMemtestPassed,
 }
 
 // report is the ordered set of key=value metrics the runner prints.
