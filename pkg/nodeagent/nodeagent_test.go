@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nvml"
 )
 
 func TestParseKmsg(t *testing.T) {
@@ -110,7 +113,7 @@ func TestTelemetry(t *testing.T) {
 	accels := []hostinfoAccel{
 		{"0000:01:00.0", "nvidia"}, {"0000:02:00.0", "nvidia"}, {"0000:c1:00.0", "amd"}, {"0000:c2:00.0", "amd"},
 	}
-	got := sampleTelemetry(context.Background(), sys, toHost(accels), smi)
+	got := sampleTelemetry(context.Background(), sys, toHost(accels), noNVML, smi)
 	if calls != 1 {
 		t.Errorf("nvidia-smi ran %d times, want once for the whole host", calls)
 	}
@@ -127,9 +130,56 @@ func TestTelemetry(t *testing.T) {
 	}
 
 	failing := func(context.Context) (map[string]smiReading, error) { return nil, errors.New("not on PATH") }
-	got = sampleTelemetry(context.Background(), sys, toHost(accels[:1]), failing)
+	got = sampleTelemetry(context.Background(), sys, toHost(accels[:1]), noNVML, failing)
 	if len(got.Unavailable) != 1 || got.Devices[0].TemperatureC != nil {
 		t.Errorf("a failed nvidia-smi must be named and leave readings absent: %+v", got)
+	}
+}
+
+// noNVML is a host where libnvidia-ml cannot be loaded.
+func noNVML([]string) (map[string]nvml.Reading, error) {
+	return nil, fmt.Errorf("%w: could not load libnvidia-ml.so.1", nvml.ErrUnavailable)
+}
+
+// With NVML loadable the agent reads NVIDIA devices in process and never
+// starts nvidia-smi; a value NVML could not read is absent, never zero.
+func TestTelemetryReadsNVMLInProcess(t *testing.T) {
+	var asked []string
+	nv := func(addrs []string) (map[string]nvml.Reading, error) {
+		asked = addrs
+		return map[string]nvml.Reading{
+			"0000:01:00.0": {TemperatureC: nvml.Value{V: 45}, PowerW: nvml.Value{V: 120.5}},
+			"0000:02:00.0": {
+				TemperatureC: nvml.Value{State: nvml.NotSupported, Why: "Not Supported"},
+				PowerW:       nvml.Value{State: nvml.Failed, Why: "GPU is lost"},
+			},
+		}, nil
+	}
+	smi := func(context.Context) (map[string]smiReading, error) {
+		t.Error("nvidia-smi ran although NVML answered")
+		return nil, nil
+	}
+	accels := []hostinfoAccel{{"0000:01:00.0", "nvidia"}, {"0000:02:00.0", "nvidia"}}
+	got := sampleTelemetry(context.Background(), t.TempDir(), toHost(accels), nv, smi)
+	want := []DeviceSample{
+		{PCIAddress: "0000:01:00.0", Vendor: "nvidia", Source: "nvml", TemperatureC: f64(45), PowerW: f64(120.5)},
+		{PCIAddress: "0000:02:00.0", Vendor: "nvidia", Source: "nvml"},
+	}
+	gb, _ := json.Marshal(got.Devices)
+	wb, _ := json.Marshal(want)
+	if string(gb) != string(wb) || len(got.Unavailable) != 0 {
+		t.Errorf("devices\n got %s %q\nwant %s", gb, got.Unavailable, wb)
+	}
+	if strings.Join(asked, ",") != "0000:01:00.0,0000:02:00.0" {
+		t.Errorf("NVML was asked for %q", asked)
+	}
+
+	// Neither source: one entry, naming both reasons, and nothing read.
+	failing := func(context.Context) (map[string]smiReading, error) { return nil, errors.New("not on PATH") }
+	got = sampleTelemetry(context.Background(), t.TempDir(), toHost(accels[:1]), noNVML, failing)
+	if len(got.Unavailable) != 1 || !strings.Contains(got.Unavailable[0], "not on PATH") ||
+		!strings.Contains(got.Unavailable[0], "libnvidia-ml") || got.Devices[0].PowerW != nil {
+		t.Errorf("both sources failing: %+v", got)
 	}
 }
 

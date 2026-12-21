@@ -439,6 +439,11 @@ pkg/nodetelemetry/   the ONE node sampler every soak shares (#949): a field
                      that write node-telemetry.jsonl and fold node* contract
                      metrics. An unreadable field is omitted and counted, never
                      zeroed. NO Kubernetes dependency (hack/invariants).
+pkg/nvml/            in-process NVML (#647): libnvidia-ml dlopen'd at run time,
+                     never linked, behind a Lib seam a test fakes. cgo builds
+                     (the node agent) load it; a CGO_ENABLED=0 build gets a
+                     stub that reports "not available", and callers fall back
+                     to nvidia-smi. Only NOT_SUPPORTED is n/a.
 pkg/kernsig/         the single table of kernel-log signatures: what a line
                      means, how bad it is, which PCI device it is about.
                      Runners carry generated copies (internal/kernsigstamp)
