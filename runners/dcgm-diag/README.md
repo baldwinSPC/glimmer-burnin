@@ -208,6 +208,7 @@ from acceptance.
 | `BURNIN_DCGM_PORT` | `5555` | Port for the host engine this runner starts |
 | `BURNIN_NV_HOSTENGINE_ARGS` | `-n -b 127.0.0.1 -p <port>` | Full argv override. Bound to loopback deliberately: the host engine protocol is unauthenticated and this pod may run with `hostNetwork` |
 | `BURNIN_DCGM_SAMPLE_INTERVAL_SECONDS` | `5` | Field-sampling period |
+| `BURNIN_DCGM_STATS` | `0` | `1` passes `--statspath` and keeps DCGM's per-plugin statistics files as artifacts. Off by default. See [Keeping DCGM's statistics files](#keeping-dcgms-statistics-files) |
 | `BURNIN_DCGM_BIN`, `BURNIN_NV_HOSTENGINE_BIN` | `dcgmi`, `nv-hostengine` | Binary paths |
 
 ### Enabling gated plugins
@@ -323,6 +324,41 @@ upstream explanation for. Treat this table as "what DCGM 4.5.2 does on GB10,"
 not as "what GB10 supports" — re-verify against whichever DCGM version a
 fleet actually runs before relying on `memory.is_allowed=true` clearing the
 skip.
+
+### Keeping DCGM's statistics files
+
+`dcgmi diag --statspath <dir>` makes DCGM write one statistics file per plugin
+it ran: the samples and per-subtest timings behind its verdict. Without it the
+files are written nowhere this runner can reach. **This is off by default and
+opt-in** (maintainer decision, 2026-12-20, #370):
+
+```yaml
+      - name: BURNIN_DCGM_STATS
+        value: "1"
+```
+
+With it set, the runner creates a private scratch directory, passes it as
+`--statspath`, and after the diagnostic re-emits each file DCGM wrote there as a
+fenced artifact named `dcgm-stats-<file>`. A runner's one channel into the
+run's results is its stdout, so that is where they go: `burnin run` files them
+under `artifacts/<test>/attempt-<N>/` in the results directory, where
+`SHA256SUMS` covers them like every other file, and the operator keeps them in
+the run's artifact ConfigMap. The scratch directory is removed afterwards.
+
+An index, `dcgm-stats-index.json`, is emitted every time stats were asked for.
+It lists every file DCGM wrote with its size and sha256 and, for a file not
+kept, why: over the 256 KiB per-artifact cap, a name or content the artifact
+channel cannot carry, or not a regular file. When DCGM wrote nothing it says so,
+and points out that with `BURNIN_DCGM_HOSTENGINE_ADDRESS` set DCGM resolves
+`--statspath` on the external host engine's filesystem, not in this container.
+
+Evidence, never a verdict: setting this changes no metric and no exit code. A
+value other than `0` or `1` is refused before anything runs.
+
+This is the capture the plugin-timing calibration in #370 needs: run the
+`memory` and `memory`+`pcie` cases from [Measured on GB10](#measured-on-gb10)
+with `BURNIN_DCGM_STATS=1` and compare the per-subtest timings. That run has not
+been made yet, so `levelBudgets` is unchanged and the 600 s rule above stands.
 
 ### Why `-t` is derived rather than left unset
 

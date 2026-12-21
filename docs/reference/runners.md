@@ -529,6 +529,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DCGM_PORT` | `spec.runner.env` |
 | `BURNIN_DCGM_PRUNED_MANIFEST` | `spec.runner.env` |
 | `BURNIN_DCGM_SAMPLE_INTERVAL_SECONDS` | `spec.runner.env` |
+| `BURNIN_DCGM_STATS` | `spec.runner.env` |
 | `BURNIN_DCGM_TESTS` | `spec.runner.env` |
 | `BURNIN_DCGM_TIMEOUT_SECONDS` | `spec.runner.env` |
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
