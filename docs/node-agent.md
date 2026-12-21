@@ -354,7 +354,8 @@ This is part of #647. Each item below is a follow-up:
 
 - **In-process NVML in the DaemonSet.** The reader is in place
   ([above](#in-process-nvml)), and the DaemonSet asks the container toolkit
-  for `libnvidia-ml`. The `gpu.*` node-telemetry fields do not read NVML yet.
+  for `libnvidia-ml`. The `gpu.*` node-telemetry fields read NVML through a
+  cache ([docs/node-telemetry.md](node-telemetry.md)).
   Both still need a run on NVIDIA hardware.
 
 The implementation language is settled: the decision record

@@ -8,13 +8,14 @@ import (
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nvml"
 )
 
-// The gpu source reads what the node can read about an accelerator without a
-// vendor library: the amdgpu hwmon device. NVIDIA readings need NVML in
-// process; until that reader is wired in, each NVIDIA device is recorded
-// unreadable with that reason rather than skipped, so its absence is visible
-// in every window's evidence. Vendor ECC/RAS sources add their own files.
+// The gpu source reads each accelerator's temperature and power. AMD parts
+// are read from the amdgpu hwmon device. NVIDIA parts are read through NVML in
+// process, else nvidia-smi, from a cache refreshed in the background
+// (gpunvidia.go), because nvmlInit can take seconds and Collect must not.
+// Vendor ECC/RAS sources add their own files.
 //
 // Which AMD display-class function is an accelerator is pkg/hostinfo's rule,
 // the one fingerprint-probe and host-health carry (#1090), not a test of its
@@ -24,29 +25,33 @@ import (
 // unreadable, never folded in.
 func init() {
 	for _, f := range []Field{
-		{Name: "gpu.edgeTempC", Kind: Gauge, Help: "amdgpu hwmon temperature labelled edge"},
+		{Name: "gpu.edgeTempC", Kind: Gauge,
+			Help: "amdgpu hwmon temperature labelled edge; NVIDIA: the NVML GPU die temperature (nvidia-smi temperature.gpu)"},
 		{Name: "gpu.junctionTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuJunctionTempC",
 			Help: "amdgpu hwmon temperature labelled junction (hotspot)"},
 		{Name: "gpu.memTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuMemTempC",
 			Help: "amdgpu hwmon temperature labelled mem (HBM)"},
 		{Name: "gpu.powerW", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuPowerW",
-			Help: "amdgpu hwmon power1_average, else power1_input (µW)"},
+			Help: "amdgpu hwmon power1_average, else power1_input (µW); NVIDIA: NVML power usage (nvidia-smi power.draw)"},
 	} {
 		f.Source, f.Instance = "gpu", "device"
 		RegisterField(f)
 	}
-	RegisterCollector(gpuCollector{})
+	RegisterCollector(gpuCollector{nvidia: newNvidiaGPU(nvml.Default().Read, queryNvidiaGPU)})
 }
 
 var gpuTempLabels = map[string]string{"edge": "gpu.edgeTempC", "junction": "gpu.junctionTempC", "mem": "gpu.memTempC"}
 
 var gpuFields = []string{"gpu.edgeTempC", "gpu.junctionTempC", "gpu.memTempC", "gpu.powerW"}
 
-type gpuCollector struct{}
+type gpuCollector struct {
+	// nvidia reads NVIDIA devices; nil leaves them unreadable.
+	nvidia *nvidiaGPU
+}
 
 func (gpuCollector) Name() string { return "gpu" }
 
-func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
+func (g gpuCollector) Collect(ctx context.Context, env Env, s *Sample) {
 	root := filepath.Join(env.Sysfs(), "bus", "pci", "devices")
 	ents, _ := os.ReadDir(root)
 	addrs := make([]string, 0, len(ents))
@@ -56,6 +61,7 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 	sort.Strings(addrs)
 	roles := hostinfo.AMDDisplayGPURoles(env.Sysfs())
 	found := false
+	var nvidia []string
 	for _, addr := range addrs {
 		dev := filepath.Join(root, addr)
 		if !strings.HasPrefix(readString(filepath.Join(dev, "class")), "0x03") &&
@@ -77,8 +83,17 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 			amdgpuHwmon(dev, addr, s)
 		case "0x10de":
 			found = true
-			for _, f := range gpuFields {
-				s.Absent(f, addr, "NVIDIA: needs an in-process NVML reader, not yet wired into the node sampler")
+			nvidia = append(nvidia, addr)
+		}
+	}
+	if len(nvidia) > 0 {
+		if g.nvidia != nil {
+			g.nvidia.collect(ctx, nvidia, s)
+		} else {
+			for _, addr := range nvidia {
+				for _, f := range gpuFields {
+					s.Unread(f, addr, "NVIDIA: no reader configured")
+				}
 			}
 		}
 	}

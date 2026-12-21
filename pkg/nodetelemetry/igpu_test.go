@@ -45,7 +45,7 @@ func withNVIDIA(files map[string]string, n int) map[string]string {
 func gpuPowerWindow(t *testing.T, root string) (power, reason string) {
 	t.Helper()
 	clock := time.Unix(1000, 0)
-	s := New(Options{Env: Env{SysfsRoot: root}, Collectors: []Collector{gpuCollector{}, amdRASCollector{}},
+	s := New(Options{Env: Env{SysfsRoot: root}, Collectors: []Collector{settledGPUCollector(t, root, nvidiaNotSupported), amdRASCollector{}},
 		Now: func() time.Time { clock = clock.Add(time.Second); return clock }})
 	var buf bytes.Buffer
 	w := s.Open("host-cpu", 1, &buf)
@@ -92,7 +92,7 @@ func TestIntegratedGPUFollowsTheHostinfoRule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := tree(t, tc.files)
-			s := collect(t, gpuCollector{}, root)
+			s := collect(t, settledGPUCollector(t, root, nvidiaNotSupported), root)
 			amdRASCollector{}.Collect(context.Background(), Env{SysfsRoot: root}, s)
 
 			_, read := s.Values["gpu.powerW[device="+igpu+"]"]

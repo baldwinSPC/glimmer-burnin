@@ -94,10 +94,10 @@ name and ignores names it does not know.
 | `nvme.tempAlarm` | gauge | nvme | `nvme` hwmon `temp1_alarm` | `nodeNvmeTempAlarm` (Max) |
 | `nic.tempC` | gauge | netdev | hwmon under `/sys/class/net/<dev>/device` | `nodeNicTempC` (Max) |
 | `thermal.zoneTempC` | gauge | zone | `/sys/class/thermal/thermal_zoneN/temp` | `nodeThermalZoneTempC` (Max) |
-| `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge | series only |
+| `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge; NVIDIA: the NVML GPU die temperature, else `nvidia-smi` `temperature.gpu` | series only |
 | `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction | `nodeGpuJunctionTempC` (Max) |
 | `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem | `nodeGpuMemTempC` (Max) |
-| `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input` | `nodeGpuPowerW` (Max) |
+| `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input`; NVIDIA: NVML power usage, else `nvidia-smi` `power.draw` | `nodeGpuPowerW` (Max) |
 | `mce.correctedErrors`, `mce.uncorrectedErrors` | counter | — | `/dev/kmsg` lines classified by `pkg/kernsig` | `nodeMceCorrectedErrors`, `nodeMceUncorrectedErrors` (Sum of increase) |
 | `powermeter.gracePowerW` | gauge | package | ACPI power meter "Grace Power Socket N" | `nodeGracePowerW` (Max) |
 | `fabric.errors` | counter | port | error-class counters of every ACTIVE RDMA port (`internal/fabriccounters`) | `nodeFabricErrors` (Sum of increase) |
@@ -121,12 +121,26 @@ samples fell in the window), `nodeTelemetryUnreadable` (how many reads failed,
 summed over samples; 0 when every source the node has answered every time) and
 `nodeTelemetryAbsent` (how many distinct fields the node does not have).
 
-NVIDIA devices are listed as absent in the `gpu.*` fields, with a reason,
-until the in-process NVML reader is wired into that source too. Their memory
-health is in the `nvidiamem` fields. A binary built with cgo, such as the node
-agent, reads those through NVML in process (`pkg/nvml`). Any other binary, or
-one on a node without `libnvidia-ml`, reads them with `nvidia-smi`. Both paths
-apply the same rules.
+NVIDIA devices fill `gpu.edgeTempC` and `gpu.powerW`. NVML's GPU temperature
+is the die sensor, not the hotspot `nodeGpuJunctionTempC` promises, so it fills
+`gpu.edgeTempC`, and `gpu.junctionTempC` and `gpu.memTempC` stay absent for
+NVIDIA devices, with that reason. Their memory health is in the `nvidiamem`
+fields.
+
+A binary built with cgo, such as the node agent, reads NVIDIA devices through
+NVML in process (`pkg/nvml`). Any other binary, or one on a node without
+`libnvidia-ml`, reads them with `nvidia-smi`. Both paths apply the same rules:
+only NVML's `NOT_SUPPORTED` (nvidia-smi's `[N/A]` or `[Not Supported]`) is
+n/a, and when both fail every NVIDIA value is unreadable with both reasons.
+
+`nvmlInit` can take seconds on a large node, and a sample must not. So the
+`gpu` source never reads an NVIDIA device inside a sample. It reports a cache,
+and each sample starts the next read on its own goroutine when none is running.
+NVML is initialised once, by the first read, in the background. Until a read
+has finished, the NVIDIA fields are unreadable with that reason. If NVML has
+not answered within 5 s, that read uses `nvidia-smi`. A cached read older than
+three sampling periods (15 s at least) is unreadable, not reported, so a hung
+driver cannot keep publishing its last temperature.
 
 ## How the verdict reads it
 
