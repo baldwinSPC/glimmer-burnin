@@ -103,8 +103,8 @@ name and ignores names it does not know.
 | `fabric.errors` | counter | port | error-class counters of every ACTIVE RDMA port (`internal/fabriccounters`) | `nodeFabricErrors` (Sum of increase) |
 | `fabric.opticTempC` | gauge | port | pluggable module EEPROM (needs `CAP_NET_ADMIN`) | `nodeFabricOpticTempC` (Max) |
 | `amdras.<block><Ue\|Ce\|De>` | counter | device | amdgpu `ras/<block>_err_count` | `nodeAmdRas<Block><Ue\|Ce\|De>` (Sum of increase) |
-| `nvidiamem.eccCorrected`, `nvidiamem.eccUncorrected` | counter | device | one `nvidia-smi` query, volatile ECC totals | `nodeGpuEccCorrectedErrors`, `nodeGpuEccUncorrectedErrors` (Sum of increase) |
-| `nvidiamem.remapPending`, `nvidiamem.remapFailure` | gauge | device | `nvidia-smi` `remapped_rows.*` | `nodeGpuRemapPending`, `nodeGpuRemapFailure` (Max) |
+| `nvidiamem.eccCorrected`, `nvidiamem.eccUncorrected` | counter | device | NVML in process, else one `nvidia-smi` query: volatile ECC totals | `nodeGpuEccCorrectedErrors`, `nodeGpuEccUncorrectedErrors` (Sum of increase) |
+| `nvidiamem.remapPending`, `nvidiamem.remapFailure` | gauge | device | NVML `nvmlDeviceGetRemappedRows`, else `nvidia-smi` `remapped_rows.*` | `nodeGpuRemapPending`, `nodeGpuRemapFailure` (Max) |
 
 Which AMD display-class device is an accelerator for the `gpu` and `amdras`
 sources is `pkg/hostinfo`'s rule, the one fingerprint-probe and host-health
@@ -122,8 +122,11 @@ summed over samples; 0 when every source the node has answered every time) and
 `nodeTelemetryAbsent` (how many distinct fields the node does not have).
 
 NVIDIA devices are listed as absent in the `gpu.*` fields, with a reason,
-until an in-process NVML reader is wired in. Their memory health comes from
-`nvidia-smi` in the `nvidiamem` fields.
+until the in-process NVML reader is wired into that source too. Their memory
+health is in the `nvidiamem` fields. A binary built with cgo, such as the node
+agent, reads those through NVML in process (`pkg/nvml`). Any other binary, or
+one on a node without `libnvidia-ml`, reads them with `nvidia-smi`. Both paths
+apply the same rules.
 
 ## How the verdict reads it
 

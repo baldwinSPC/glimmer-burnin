@@ -11,16 +11,19 @@ import (
 	"strings"
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nvml"
 )
 
 // sampleTelemetry takes one reading of every accelerator in the inventory.
 //
 // AMD parts are read from the amdgpu hwmon files in sysfs, which need no
-// privilege. NVIDIA parts are read with ONE nvidia-smi call for the whole
-// host, never one per GPU: on a large node the per-GPU process start is the
-// cost that made shelling out too slow. In-process NVML is the follow-up that
-// removes the process entirely.
-func sampleTelemetry(ctx context.Context, sysfsRoot string, accels []hostinfo.Accelerator, smi smiFunc) Telemetry {
+// privilege. NVIDIA parts are read in process through NVML (pkg/nvml), which
+// the agent dlopens from the driver; where NVML is not available (a binary
+// built without cgo, or no libnvidia-ml on the loader path) they fall back to
+// ONE nvidia-smi call for the whole host, never one per GPU: on a large node
+// the per-GPU process start is the cost that made shelling out too slow. Only
+// when both fail is the source listed unavailable, with both reasons.
+func sampleTelemetry(ctx context.Context, sysfsRoot string, accels []hostinfo.Accelerator, nv nvml.ReadFunc, smi smiFunc) Telemetry {
 	var t Telemetry
 	var nvidia []hostinfo.Accelerator
 	for _, a := range accels {
@@ -32,20 +35,51 @@ func sampleTelemetry(ctx context.Context, sysfsRoot string, accels []hostinfo.Ac
 		}
 	}
 	if len(nvidia) > 0 {
-		readings, err := smi(ctx)
-		if err != nil {
-			t.Unavailable = append(t.Unavailable, "nvidia-smi: "+err.Error())
-		}
-		for _, a := range nvidia {
-			s := DeviceSample{PCIAddress: a.PCIAddress, Vendor: a.Vendor, Source: "nvidia-smi"}
-			if r, ok := readings[normalisePCI(a.PCIAddress)]; ok {
-				s.TemperatureC, s.PowerW = r.TemperatureC, r.PowerW
-			}
-			t.Devices = append(t.Devices, s)
-		}
+		t.Devices = append(t.Devices, sampleNvidia(ctx, nvidia, nv, smi, &t)...)
 	}
 	sort.Slice(t.Devices, func(i, j int) bool { return t.Devices[i].PCIAddress < t.Devices[j].PCIAddress })
 	return t
+}
+
+// sampleNvidia reads every NVIDIA device through NVML, else nvidia-smi.
+func sampleNvidia(ctx context.Context, nvidia []hostinfo.Accelerator, nv nvml.ReadFunc, smi smiFunc, t *Telemetry) []DeviceSample {
+	addrs := make([]string, len(nvidia))
+	for i, a := range nvidia {
+		addrs[i] = a.PCIAddress
+	}
+	out := make([]DeviceSample, 0, len(nvidia))
+	got, nvErr := nv(addrs)
+	if nvErr == nil {
+		for _, a := range nvidia {
+			s := DeviceSample{PCIAddress: a.PCIAddress, Vendor: a.Vendor, Source: "nvml"}
+			r := got[a.PCIAddress]
+			s.TemperatureC, s.PowerW = nvmlValue(r.TemperatureC), nvmlValue(r.PowerW)
+			out = append(out, s)
+		}
+		return out
+	}
+	readings, err := smi(ctx)
+	if err != nil {
+		t.Unavailable = append(t.Unavailable, "nvidia-smi: "+err.Error()+" (and "+nvErr.Error()+")")
+	}
+	for _, a := range nvidia {
+		s := DeviceSample{PCIAddress: a.PCIAddress, Vendor: a.Vendor, Source: "nvidia-smi"}
+		if r, ok := readings[normalisePCI(a.PCIAddress)]; ok {
+			s.TemperatureC, s.PowerW = r.TemperatureC, r.PowerW
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// nvmlValue is a reading NVML returned, or nil: an unread value is absent,
+// never zero.
+func nvmlValue(v nvml.Value) *float64 {
+	if v.State != nvml.Read {
+		return nil
+	}
+	x := v.V
+	return &x
 }
 
 // amdSample reads the first hwmon directory under the device. temp1 is the

@@ -15,6 +15,7 @@ import (
 
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/nodetelemetry"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/nvml"
 )
 
 // Defaults for a host install. The socket lives under /run so it never
@@ -62,8 +63,11 @@ type Config struct {
 	SeriesLimit int
 
 	// Test seams. Nil means the real thing.
-	Now  func() time.Time
-	SMI  func(ctx context.Context) (map[string]smiReading, error)
+	Now func() time.Time
+	SMI func(ctx context.Context) (map[string]smiReading, error)
+	// NVML reads NVIDIA devices in process; nil is pkg/nvml's Default reader
+	// over the driver's libnvidia-ml.
+	NVML nvml.ReadFunc
 	Kmsg io.Reader
 	// ReadSmartLog reads one controller's SMART log page from its device
 	// path; nil is the NVMe admin ioctl.
@@ -102,6 +106,9 @@ func (c *Config) defaults() {
 	}
 	if c.SMI == nil {
 		c.SMI = nvidiaSMI
+	}
+	if c.NVML == nil {
+		c.NVML = nvml.Default().Read
 	}
 	if c.TelemetryInterval <= 0 {
 		c.TelemetryInterval = nodetelemetry.DefaultInterval
@@ -214,7 +221,7 @@ func (a *Agent) Snapshot() Snapshot {
 // Sample brings telemetry and the kernel log up to date, then persists the
 // result so a hard lock before the next sample still leaves this one behind.
 func (a *Agent) Sample(ctx context.Context) error {
-	t := sampleTelemetry(ctx, sysfsOf(a.cfg.Host), a.snap.Inventory.Accelerators, a.cfg.SMI)
+	t := sampleTelemetry(ctx, sysfsOf(a.cfg.Host), a.snap.Inventory.Accelerators, a.cfg.NVML, a.cfg.SMI)
 	a.mu.Lock()
 	a.snap.Telemetry = t
 	a.snap.KernelLog = a.klog.snapshot()
