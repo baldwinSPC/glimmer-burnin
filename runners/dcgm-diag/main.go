@@ -83,6 +83,11 @@ type config struct {
 	sampleInterval time.Duration
 	engineTimeout  time.Duration
 	prunedManifest string
+	// stats is BURNIN_DCGM_STATS: keep DCGM's per-plugin statistics files
+	// (diagstats.go). statsPath is the --statspath run() hands dcgmi, set only
+	// once a scratch directory for it exists.
+	stats     bool
+	statsPath string
 }
 
 func loadConfig() (config, error) {
@@ -104,6 +109,10 @@ func loadConfig() (config, error) {
 		return c, err
 	}
 	c.params = params
+
+	if c.stats, err = parseStatsEnv(os.Getenv(envStats)); err != nil {
+		return c, err
+	}
 
 	if v := os.Getenv("BURNIN_DCGM_TIMEOUT_SECONDS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -285,12 +294,33 @@ func run() int {
 	s.sampleOnce(ctx) // baseline, before any load
 	s.run(ctx)
 
+	// Opt-in (#370): off by default, and then nothing below changes the
+	// command line or the output.
+	var statsErr error
+	if cfg.stats {
+		dir, err := os.MkdirTemp("", "dcgm-stats-")
+		if err != nil {
+			statsErr = err
+			logf("%s=1 but no stats directory could be created, so --statspath is not passed: %v",
+				envStats, err)
+		} else {
+			cfg.statsPath = dir
+			defer func() { _ = os.RemoveAll(dir) }()
+		}
+	}
+
 	start := time.Now()
 	stdout, stderr, code, runErr := runDiag(ctx, cfg, spec, diagTimeout)
 	elapsed := time.Since(start)
 
 	s.shutdown()
 	s.sampleOnce(ctx) // final reading, after the diagnostic has settled
+
+	// Emitted before any verdict path, so the stats travel with every outcome
+	// the diagnostic can have, including the ones where they matter most.
+	if cfg.stats {
+		writeStatsArtifacts(out, cfg.statsPath, statsErr, !cfg.startEngine)
+	}
 
 	if res, parseErr := parseDiagJSON(stdout); parseErr == nil {
 		reportDiag(rep, res)
@@ -573,6 +603,8 @@ func dcgmiArgs(subsystem, address string, rest ...string) []string {
 // reports it as a metric, and a metric that disagrees with what was passed
 // would be worse than not reporting it at all.
 //
+// --statspath is appended only when BURNIN_DCGM_STATS asked for it (#370).
+//
 // -p and -t are appended, never substituted for a default. dcgmi's own timeout
 // is unlimited when -t is absent, so omitting it is a real setting rather than
 // a neutral one.
@@ -583,6 +615,9 @@ func diagArgs(cfg config, spec runSpec, diagTimeout time.Duration) []string {
 	}
 	if diagTimeout > 0 {
 		args = append(args, "-t", strconv.Itoa(int(diagTimeout.Seconds())))
+	}
+	if cfg.statsPath != "" {
+		args = append(args, "--statspath", cfg.statsPath)
 	}
 	return args
 }
