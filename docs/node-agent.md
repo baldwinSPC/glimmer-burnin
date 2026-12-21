@@ -81,6 +81,7 @@ It is granted:
 | `/var/lib/glimmer-burnin` hostPath | The persisted sample that outlives a reboot. |
 | The host's `/dev`, read-only at `/host/dev`, and `--nvme-dev-root=/host/dev` | The NVMe SMART log: an admin ioctl on `/dev/nvmeN`, with `CAP_SYS_ADMIN` from `privileged`. A privileged pod is not reliably given the host's device nodes on these nodes, so they are mounted. |
 | `tolerations: [{operator: Exists}]` | It must stay on tainted accelerator nodes and on cordoned nodes under burn-in. |
+| `NVIDIA_VISIBLE_DEVICES=all`, `NVIDIA_DRIVER_CAPABILITIES=utility` (chart: `nodeAgent.nvidiaDriverInjection`, on by default) | Asks the NVIDIA Container Toolkit to inject the driver's `libnvidia-ml` (and `nvidia-smi`), which the agent `dlopen`s for [in-process NVML](#in-process-nvml). `utility` is the NVML-only capability: no compute, no CUDA. It is the same environment request every NVIDIA runner image makes. On a node without the toolkit it does nothing. |
 
 It is not granted:
 
@@ -88,6 +89,7 @@ It is not granted:
 |---|---|
 | A service account token (`automountServiceAccountToken: false`) | The agent never talks to the apiserver. It holds no Kubernetes credentials and reads no secrets. |
 | `hostPID`, `hostNetwork`, `hostIPC` | It reads only files that are not namespaced: the kernel log, PCI sysfs and `/proc/stat`. It serves on a socket in a hostPath. |
+| An `nvidia.com/gpu` request | The agent reads NVML and holds no GPU. A device-plugin request would take a GPU away from the tests on every node. The environment above gets the driver's libraries without one. |
 
 `hack/chart` asserts the image tag and these grants.
 
@@ -114,11 +116,16 @@ Only NVML's `NOT_SUPPORTED` makes a reading n/a. A lost GPU, an unknown error
 or an entry point the library lacks makes it unreadable. These are the same
 rules the `nvidia-smi` path and the CUDA runners use.
 
-The DaemonSet does not ask the NVIDIA Container Toolkit for the driver's
-libraries yet, so NVML is not available there yet. NVIDIA telemetry then
-falls back to `nvidia-smi`, which is not on the image's `PATH`. AMD telemetry,
-the kernel log, inventory and heartbeat are unaffected. A systemd install
-built with cgo loads the host's `libnvidia-ml` directly.
+In the DaemonSet, the pod's environment asks the NVIDIA Container Toolkit for
+the driver's libraries (`NVIDIA_VISIBLE_DEVICES=all`,
+`NVIDIA_DRIVER_CAPABILITIES=utility`; the grant is in the table above). The
+toolkit injects from that environment, as it does for the NVIDIA runner
+images ([docs/vendors/nvidia.md](vendors/nvidia.md)). A node whose toolkit does
+not inject from it, or a chart install with
+`nodeAgent.nvidiaDriverInjection=false`, reports NVML not available, and
+NVIDIA telemetry falls back to `nvidia-smi`. AMD telemetry, the kernel log,
+inventory and heartbeat are unaffected. A systemd install built with cgo loads
+the host's `libnvidia-ml` directly.
 
 ## Reading the socket from a runner
 
@@ -346,10 +353,9 @@ the agent was stopped by hand: a stop on SIGTERM is recorded as clean.
 This is part of #647. Each item below is a follow-up:
 
 - **In-process NVML in the DaemonSet.** The reader is in place
-  ([above](#in-process-nvml)), but the DaemonSet does not yet ask the
-  container toolkit to inject `libnvidia-ml`. The `gpu.*` node-telemetry
-  fields do not read NVML yet either. Both still need a run on NVIDIA
-  hardware.
+  ([above](#in-process-nvml)), and the DaemonSet asks the container toolkit
+  for `libnvidia-ml`. The `gpu.*` node-telemetry fields do not read NVML yet.
+  Both still need a run on NVIDIA hardware.
 
 The implementation language is settled: the decision record
 ([docs/dev/adr-implementation-language.md](dev/adr-implementation-language.md),

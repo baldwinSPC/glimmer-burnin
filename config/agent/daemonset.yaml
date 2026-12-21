@@ -27,6 +27,14 @@
 #     spec.nodeAgent window sidecar runs as by default.
 #   - /var/lib/glimmer-burnin: the persisted last sample, which is what lets
 #     the next boot report what a node that locked up last saw.
+#   - NVIDIA_VISIBLE_DEVICES=all and NVIDIA_DRIVER_CAPABILITIES=utility: on an
+#     NVIDIA node the container toolkit injects the driver's libnvidia-ml (and
+#     nvidia-smi), which the agent dlopens to read NVML in process (pkg/nvml).
+#     "utility" is the NVML-only capability: no compute, no CUDA. The
+#     environment is the injection request, as in every NVIDIA runner image,
+#     so the agent requests no nvidia.com/gpu and holds no GPU from a test.
+#     On a node without the toolkit the variables do nothing, and the agent
+#     reports NVML not available and falls back to nvidia-smi.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -68,6 +76,12 @@ spec:
             # socketGroup defaults to the same gid, and so does the chart's
             # nodeAgent.socketGroup; hack/chart holds the three together.
             - --socket-gid=2001
+          # The NVIDIA Container Toolkit injection request (see the header).
+          env:
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: utility
           securityContext:
             privileged: true
             runAsUser: 0
