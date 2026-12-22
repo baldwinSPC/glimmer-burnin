@@ -22,6 +22,51 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-22
+
+A patch release on v0.11.1 that makes the module fetchable. `go get
+github.com/baldwinSPC/glimmer-burnin@v0.11.1` fails, because 100 sysfs fixture
+paths under `runners/cpu-bench/testdata` and `runners/fingerprint-probe/testdata`
+contain `:`, which the Go module zip format rejects. v0.11.2 is v0.11.1 with
+that fix only: it changes no default runner pin, no CRD, and no operator
+behaviour.
+
+### Fixed
+
+- The two testdata directories have their own `go.mod`, so the
+  colon-named fixtures leave the root module zip. The tests still read the real
+  sysfs names from disk. `hack/modzip` runs `golang.org/x/mod/zip.CheckDir` on the
+  module root inside `go test ./...`, so a path the module zip rejects fails CI
+  (#1261).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+
 ## [0.11.1] - 2026-12-17
 
 A patch release that completes v0.11.0. v0.11.0's release run published the
@@ -1079,7 +1124,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.11.0
 [0.10.6]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.5...v0.10.6
