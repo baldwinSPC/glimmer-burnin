@@ -109,6 +109,16 @@ func gateValue(t *testing.T, bt *burninv1alpha1.BurnInTest, metric string, cmp b
 	return ""
 }
 
+// gateImages are the published images whose source prints every metric the
+// thermal-cycle samples gate, and whose host-health has the watch mode the
+// fault-watch sample needs. The default images are older and have none of them.
+// Name a new image here only after reading all of it in the source it was built
+// from.
+var gateImages = map[burninv1alpha1.TestKind]string{
+	"host-health":  "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.12.0-unverified@sha256:7bd94843984068d2214c3a668a65461df2e0574822215400e59e87f3a12f2fdf",
+	"thermal-soak": "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.12.0-unverified@sha256:b7390b31ce36e8cdf1616054624f010020dbc8af05c3ae32ea1073bc2db06a7f",
+}
+
 // The gates whose value must follow the cycle count, and the ones that must be
 // there at all, for both samples.
 func checkThermalCycleSample(t *testing.T, s sampleSuite, soakName string) int32 {
@@ -145,9 +155,12 @@ func checkThermalCycleSample(t *testing.T, s sampleSuite, soakName string) int32
 	// this sample and stays cordoned.
 	for _, name := range []string{soakName, soak.Spec.Soak.ThermalCycle.HealthTest} {
 		bt := s.tests[name]
-		if bt == nil || bt.Spec.Runner == nil || !strings.Contains(bt.Spec.Runner.Image, "@sha256:") {
-			t.Errorf("%s names no image by digest: the default image does not print the metrics it gates", name)
+		if bt == nil || bt.Spec.Runner == nil {
+			t.Errorf("%s names no image: the default image does not print the metrics it gates", name)
 			continue
+		}
+		if want := gateImages[bt.Spec.Kind]; want == "" || bt.Spec.Runner.Image != want {
+			t.Errorf("%s (%s) names image %q, want %q, which prints the metrics it gates", name, bt.Spec.Kind, bt.Spec.Runner.Image, want)
 		}
 		if q := bt.Spec.Resources.Limits[corev1.ResourceName("nvidia.com/gpu")]; q.Value() < 1 {
 			t.Errorf("%s requests no GPU: a pod that requests none may be shown none (#1233)", name)

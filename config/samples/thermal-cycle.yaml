@@ -46,7 +46,7 @@ spec:
   scope: Node
   durationSeconds: 30
   runner:
-    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.12.0-unverified@sha256:7bd94843984068d2214c3a668a65461df2e0574822215400e59e87f3a12f2fdf
     # The /dev/kmsg grant: the mount, privileged, and runAsUser 0. All three
     # are needed; see host-fault-counters in node-acceptance.yaml for why.
     # Without them xidEvents is never reported and the gate below fails every
@@ -83,7 +83,7 @@ spec:
   scope: Node
   durationSeconds: 3600 # 4 cycles of 900 s load
   runner:
-    image: ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.11.2-unverified@sha256:0341994adae7556ada5a30fc2bc3ed7e81588a06c898d559c20973183c26b3f8
+    image: ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.12.0-unverified@sha256:b7390b31ce36e8cdf1616054624f010020dbc8af05c3ae32ea1073bc2db06a7f
     # The soak's own Xid watch needs the same grant as the health test.
     privileged: true
     runAsUser: 0

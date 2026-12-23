@@ -22,6 +22,13 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- `config/samples/fault-watch.yaml` names a published `host-health` image that
+  has the watch mode, by digest, where it said `REPLACE-ME`.
+- The thermal-cycle samples name the `v0.12.0-unverified` `host-health` and
+  `thermal-soak` images, where they named the v0.11.2 ones.
+
 ## [0.12.0] - 2026-12-23
 
 The run-scoped fault watch now reaches a verdict, and soaks with long logs run to
@@ -43,8 +50,12 @@ what v0.11.2 and v0.11.3 shipped. No default runner pin moves.
   they requested.
 - Expect different verdicts from unchanged profiles in two places. A run with
   `spec.faultWatch` that always ended Error ("no watcher pod ran here") can now
-  Pass or Fail on what the watcher saw. A soak that was killed as
-  `HeartbeatLost` once its log passed 2000 lines now runs to a verdict.
+  Pass or Fail on what the watcher saw. An operator run with
+  `--cache-owned-only=false` already saw its watchers. There, a clean node that
+  Failed on a node-state gate the watch does not read can now Pass (#1239). A
+  soak that was killed as `HeartbeatLost` once its log passed 2000 lines now runs
+  to a verdict.
+- No watched run has Passed on hardware yet.
 
 ### Added
 

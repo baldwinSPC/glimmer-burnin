@@ -137,8 +137,8 @@ absence is the record that they did not run.
 [`config/samples/fault-watch.yaml`](../config/samples/fault-watch.yaml) is a
 short watched run that needs no accelerator: a `host-health` watch test, one
 host-memory stress, and a BurnInRun on one node. Its watch test names a
-`REPLACE-ME` image, because the published `host-health` pin predates the watch
-mode.
+`host-health` image, because the default pin predates the watch mode. That image
+is published unverified: no watched run has completed on hardware with it yet.
 
 For each target node the `fault-watch` result records:
 
