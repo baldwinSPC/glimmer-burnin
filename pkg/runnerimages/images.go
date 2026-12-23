@@ -16,6 +16,7 @@ package runnerimages
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -491,6 +492,20 @@ func PublishedRunners() map[string]string {
 func Default(kind contract.TestKind) (string, bool) {
 	e, ok := defaults[kind]
 	return e.Ref, ok
+}
+
+// predateFaultWatch lists the default pins of kinds that speak the run-scoped
+// watch (BURNIN_FAULT_WATCH, #996) and whose image was built before it. A pin
+// that moves to a build with the mode leaves this list with it.
+var predateFaultWatch = []string{
+	"sha256:af520609105f1200bb3a80996d8029c19d0eac748f753e52b2fef2b4bc2d3df6", // host-health v0.7.2, built from a226248777df
+}
+
+// PredatesFaultWatch reports whether ref is an image known to have no
+// run-scoped fault watch. False says nothing about an image not listed.
+func PredatesFaultWatch(ref string) bool {
+	_, digest, _ := strings.Cut(ref, "@")
+	return slices.Contains(predateFaultWatch, digest)
 }
 
 // VendorOf reports which vendor's hardware a kind's default image can measure.

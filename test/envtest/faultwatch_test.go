@@ -18,6 +18,10 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
+// watchImage is a host-health image built with the watch mode. The default one
+// has none, and a required watch on it is refused.
+const watchImage = "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27"
+
 // The run-scoped fault watch (#717) against a real apiserver, through the
 // operator's own service account.
 //
@@ -41,6 +45,7 @@ func TestFaultWatchOverARealApiserver(t *testing.T) {
 			Kind:  burninv1alpha1.KindHostHealth,
 			Scope: burninv1alpha1.ScopeNode,
 			Runner: &burninv1alpha1.RunnerSpec{
+				Image:      watchImage,
 				Privileged: true,
 				RunAsUser:  func() *int64 { v := int64(0); return &v }(),
 				HostPaths:  []burninv1alpha1.HostPathMount{kmsg},
@@ -205,8 +210,9 @@ func TestFaultWatchACleanWatchPassesOnTheSampleGates(t *testing.T) {
 		customTest(ns, "probe", nil),
 		customTest(ns, "watch", func(bt *burninv1alpha1.BurnInTest) {
 			bt.Spec = burninv1alpha1.BurnInTestSpec{
-				Kind:  burninv1alpha1.KindHostHealth,
-				Scope: burninv1alpha1.ScopeNode,
+				Kind:   burninv1alpha1.KindHostHealth,
+				Scope:  burninv1alpha1.ScopeNode,
+				Runner: &burninv1alpha1.RunnerSpec{Image: watchImage},
 				Thresholds: []burninv1alpha1.Threshold{
 					{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"},
 					ifm("eccUncorrectedLifetime"), ifm("remappedRowsFailure"), ifm("remappedRowsPending"),

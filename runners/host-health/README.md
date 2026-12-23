@@ -916,6 +916,8 @@ metadata:
 spec:
   kind: host-health
   runner:
+    # The default image has no watch mode, and a required watch on it is refused.
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.12.0-unverified@sha256:7bd94843984068d2214c3a668a65461df2e0574822215400e59e87f3a12f2fdf
     privileged: true
     runAsUser: 0
     hostPaths: [{path: /dev/kmsg, mountPath: /dev/kmsg, type: CharDevice}]

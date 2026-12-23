@@ -196,7 +196,8 @@ close the remaining ways a run could pass on nothing measured:
   only if at least `spec.minimumEvidence` (default 1) *required* tests settled
   `Passed` on **each** target node. Otherwise it is `Error`, with condition
   `EvidenceSufficient` False, reason `NoEvidence`, naming the nodes. Optional
-  tests never count, in either direction. The rule is
+  tests never count, in either direction, and neither does a passing
+  `spec.faultWatch`, which measures no test. The rule is
   `pkg/verdict.NodesWithoutEvidence`; `pkg/localrun` and `burnin run`'s exit
   code apply the same function (the CLI's word for it is `Skipped` / exit 2).
 - **A thresholdless exit 0 still owes output.** For every built-in kind, exit 0

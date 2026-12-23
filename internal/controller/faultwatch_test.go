@@ -9,21 +9,29 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	burninv1alpha1 "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // watchTestName is the BurnInTest every watchProfile's spec.faultWatch names.
 const watchTestName = "watch"
 
+// watchImage is a host-health image built with the watch mode. The default one
+// has none, and a required watch on it is refused.
+const watchImage = "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27"
+
 // watchTest is the host-health watcher a watchProfile refers to, gated on
 // xidEvents. spec.faultWatch takes only a testRef, so every harness running a
 // watchProfile must also hold this object.
 func watchTest() *burninv1alpha1.BurnInTest {
-	return healthTest(watchTestName, burninv1alpha1.Threshold{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"})
+	bt := healthTest(watchTestName, burninv1alpha1.Threshold{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"})
+	bt.Spec.Runner = &burninv1alpha1.RunnerSpec{Image: watchImage}
+	return bt
 }
 
 // watchProfile is a profile whose run is watched by watchTest.
@@ -239,6 +247,211 @@ func TestFaultWatch_ADanglingTestRefRefusesTheRun(t *testing.T) {
 	}
 }
 
+// A required watch that could never cover the run refuses it before any pod
+// starts (#1275): on the default image, which has no watch mode, and on a node
+// whose vendor has no image. An optional watch never decides a run, so it does
+// not refuse one either.
+func TestFaultWatch_ARequiredWatchThatCannotWatchRefusesTheRun(t *testing.T) {
+	def, _ := runnerimages.Default(burninv1alpha1.KindHostHealth)
+	for name, tc := range map[string]struct {
+		vendor   string
+		runner   *burninv1alpha1.RunnerSpec
+		required *bool
+		refused  string
+	}{
+		"the default image":              {"nvidia", nil, nil, "the default image " + def + " was built before the watch mode"},
+		"the default, vendor unknown":    {"", nil, nil, "the default image " + def},
+		"the default image, by name":     {"nvidia", &burninv1alpha1.RunnerSpec{Image: def}, nil, "set spec.runner.image on the watch's BurnInTest"},
+		"no image for the node's vendor": {"amd", nil, nil, "no image for vendor"},
+		"an image for another vendor only": {"nvidia", &burninv1alpha1.RunnerSpec{
+			ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "amd", Image: watchImage}}}, nil, "the default image " + def},
+		"an image for a vendor not known yet": {"", &burninv1alpha1.RunnerSpec{
+			ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "nvidia", Image: watchImage}}}, nil, ""},
+		"a named image":               {"amd", &burninv1alpha1.RunnerSpec{Image: watchImage}, nil, ""},
+		"an optional watch":           {"nvidia", nil, boolp(false), ""},
+		"an optional watch, no image": {"amd", nil, boolp(false), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			watch := watchTest()
+			watch.Spec.Runner = tc.runner
+			p := watchProfile("acceptance", testRef("only"))
+			p.Spec.FaultWatch.Required = tc.required
+			only := smokeTest("only")
+			only.Spec.Runner = &burninv1alpha1.RunnerSpec{Image: "example.test/only@sha256:" + strings.Repeat("a", 64)}
+			objs := []client.Object{gb10Node("node-a"), only, watch, p, newRun("run1", "acceptance", "node-a")}
+			if tc.vendor != "" {
+				objs = append(objs, fingerprintOf("node-a", gpusOf(tc.vendor, 1)...))
+			}
+			h := newHarness(t, objs...)
+			h.r.FingerprintNamespace = "burnin"
+			h.reconcile("run1")
+			h.reconcile("run1")
+
+			run := h.run("run1")
+			if tc.refused == "" {
+				if run.Status.Phase != burninv1alpha1.RunRunning || h.podOf("run1", "only") == nil {
+					t.Fatalf("phase = %q with results %+v, want the run started", run.Status.Phase, run.Status.Results)
+				}
+				return
+			}
+			if run.Status.Phase != burninv1alpha1.RunError {
+				t.Fatalf("phase = %q, want Error", run.Status.Phase)
+			}
+			var said []string
+			for _, res := range run.Status.Results {
+				said = append(said, res.Message)
+			}
+			if all := strings.Join(said, "\n"); !strings.Contains(all, "spec.faultWatch cannot watch this run") || !strings.Contains(all, tc.refused) || !strings.HasSuffix(all, "(on node-a)") {
+				t.Errorf("the refusal reads %q, want it to say %q", all, tc.refused)
+			}
+			if n := len(h.allPods("run1")) + len(h.watchers("run1")); n != 0 {
+				t.Errorf("%d pod(s) started for a run that could not be watched", n)
+			}
+			if h.node("node-a").Spec.Unschedulable {
+				t.Error("the node was cordoned for a run that was refused")
+			}
+		})
+	}
+}
+
+// A refusal gives its reason before the nodes, names every node it covers up to
+// a bound, and says how many it left out, so a large run's refusal still says
+// what to set.
+func TestFaultWatch_ARefusalGivesItsReasonThenTheNodes(t *testing.T) {
+	refusal := func(t *testing.T, spec *burninv1alpha1.RunnerSpec, vendors map[string]string, names ...string) string {
+		t.Helper()
+		watch := watchTest()
+		watch.Spec.Runner = spec
+		objs := []client.Object{smokeTest("only"), watch, watchProfile("acceptance", testRef("only")), newRun("run1", "acceptance", names...)}
+		for _, n := range names {
+			objs = append(objs, gb10Node(n))
+			if v := vendors[n]; v != "" {
+				objs = append(objs, fingerprintOf(n, gpusOf(v, 1)...))
+			}
+		}
+		h := newHarness(t, objs...)
+		h.r.FingerprintNamespace = "burnin"
+		h.reconcile("run1")
+		h.reconcile("run1")
+		run := h.run("run1")
+		if run.Status.Phase != burninv1alpha1.RunError || len(run.Status.Results) != 1 {
+			t.Fatalf("phase = %q with results %+v, want one refusal", run.Status.Phase, run.Status.Results)
+		}
+		return run.Status.Results[0].Message
+	}
+
+	t.Run("only the nodes it covers", func(t *testing.T) {
+		msg := refusal(t,
+			&burninv1alpha1.RunnerSpec{ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "nvidia", Image: watchImage}}},
+			map[string]string{"node-a": "nvidia", "node-b": "amd", "node-c": "amd"}, "node-a", "node-b", "node-c")
+		if !strings.HasSuffix(msg, "(on node-b, node-c)") {
+			t.Errorf("the refusal reads %q, want it to end with the two nodes it covers", msg)
+		}
+	})
+
+	t.Run("a large run", func(t *testing.T) {
+		var names []string
+		for i := range 260 {
+			names = append(names, fmt.Sprintf("gpu-worker-with-a-rather-long-name-n%05d", i))
+		}
+		msg := refusal(t, nil, nil, names...)
+		for _, want := range []string{"set spec.runner.image on the watch's BurnInTest", "(on " + names[0] + ", ", names[9] + " and 250 more)"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("the refusal reads %q, want it to say %q", msg, want)
+			}
+		}
+	})
+}
+
+// A node whose vendor is not known when the run starts is judged when its
+// watcher is built, not refused: a node can be enrolled, and fingerprinted,
+// after the run that targets it was created.
+func TestFaultWatch_ANodeFingerprintedAfterTheStartIsWatched(t *testing.T) {
+	byVendor := watchTest()
+	byVendor.Spec.Runner = &burninv1alpha1.RunnerSpec{ImagesByVendor: []burninv1alpha1.VendorImage{{Vendor: "nvidia", Image: watchImage}}}
+	start := func(t *testing.T, run *burninv1alpha1.BurnInRun) *harness {
+		t.Helper()
+		h := newHarness(t, gb10Node("node-a"), gb10Node("node-b"), fingerprintOf("node-a", gpusOf("nvidia", 1)...),
+			smokeTest("only"), byVendor.DeepCopy(), watchProfile("acceptance", testRef("only")), run)
+		h.r.FingerprintNamespace = "burnin"
+		h.reconcile("run1")
+		h.reconcile("run1")
+		if got := h.run("run1"); got.Status.Phase != burninv1alpha1.RunRunning {
+			t.Fatalf("phase = %q with results %+v, want the run started", got.Status.Phase, got.Status.Results)
+		}
+		return h
+	}
+	fingerprint := func(t *testing.T, h *harness) {
+		t.Helper()
+		if err := h.c.Create(context.Background(), fingerprintOf("node-b", gpusOf("nvidia", 1)...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imageOf := func(t *testing.T, h *harness, node string) string {
+		t.Helper()
+		w := h.watchers("run1")[node]
+		if w == nil {
+			t.Fatalf("%s has no watcher", node)
+		}
+		return w.Spec.Containers[0].Image
+	}
+
+	t.Run("before its wave", func(t *testing.T) {
+		run := newRun("run1", "acceptance", "node-a", "node-b")
+		run.Spec.MaxConcurrentNodes = i32(1)
+		h := start(t, run)
+		if h.watchers("run1")["node-b"] != nil {
+			t.Fatal("node-b was watched before its wave: the case needs it to wait")
+		}
+		fingerprint(t, h)
+		pod := h.pods("run1")["node-a"]
+		h.startPod(pod)
+		h.finishPod(pod, 0, fp4Stdout, "Completed")
+		h.reconcile("run1")
+		h.reconcile("run1")
+		if got := imageOf(t, h, "node-b"); got != watchImage {
+			t.Errorf("node-b's watcher runs %s, want %s", got, watchImage)
+		}
+	})
+
+	t.Run("while the run was suspended", func(t *testing.T) {
+		run := newRun("run1", "acceptance", "node-b")
+		run.Spec.Suspend = boolp(true)
+		h := start(t, run)
+		fingerprint(t, h)
+		got := h.run("run1")
+		got.Spec.Suspend = boolp(false)
+		if err := h.c.Update(context.Background(), got); err != nil {
+			t.Fatal(err)
+		}
+		h.reconcile("run1")
+		if got := imageOf(t, h, "node-b"); got != watchImage {
+			t.Errorf("node-b's watcher runs %s, want %s", got, watchImage)
+		}
+	})
+
+	t.Run("never", func(t *testing.T) {
+		h := start(t, newRun("run1", "acceptance", "node-b"))
+		w := h.watchers("run1")["node-b"]
+		h.startPod(w)
+		h.finishPod(w, 0, gb10HostHealthStdout, "Completed")
+		pod := h.pods("run1")["node-b"]
+		h.startPod(pod)
+		h.finishPod(pod, 0, fp4Stdout, "Completed")
+		h.reconcileUntilSettled("run1")
+		run := h.run("run1")
+		fw := faultWatchResult(run, "node-b")
+		if fw == nil || fw.Phase != burninv1alpha1.RunError || run.Status.Phase != burninv1alpha1.RunError {
+			t.Fatalf("run %q with watch result %+v, want both Error", run.Status.Phase, fw)
+		}
+		for _, want := range []string{"built before the watch mode", "spec.runner.image", "a NodeFingerprint that names the vendor"} {
+			if !strings.Contains(fw.Message, want) {
+				t.Errorf("the watch result reads %q, want it to say %q", fw.Message, want)
+			}
+		}
+	})
+}
+
 // An image older than the watch mode runs its 15-second sample and exits. That
 // must never read as a clean watch.
 func TestFaultWatch_AnImageThatDoesNotSpeakTheWatchIsAnError(t *testing.T) {
@@ -295,6 +508,59 @@ func TestFaultWatch_AnOptionalWatchDoesNotDecideTheRun(t *testing.T) {
 	}
 	if fw := faultWatchResult(run, "spark-a"); fw == nil || fw.Phase != burninv1alpha1.RunError {
 		t.Errorf("watch result = %+v, want it recorded as an Error", fw)
+	}
+}
+
+// A watch that passed is not a test that passed (#1274): it never makes up a
+// node's minimumEvidence, and it takes nothing away from tests that do.
+func TestFaultWatch_APassedWatchIsNoEvidenceForItsNode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		only    *burninv1alpha1.BurnInTest
+		code    int
+		stdout  string
+		minimum *int32
+		want    burninv1alpha1.RunPhase
+	}{
+		"the only test skipped":              {smokeTest("only"), 2, "FP4_GEMM_SKIP: not this part\n", nil, burninv1alpha1.RunError},
+		"the only test passed":               {smokeTest("only"), 0, fp4Stdout, nil, burninv1alpha1.RunPassed},
+		"one test passed where two are owed": {smokeTest("only"), 0, fp4Stdout, int32p(2), burninv1alpha1.RunError},
+		"the only test has the watch's kind": {healthTest("only"), 0, gb10HostHealthStdout, nil, burninv1alpha1.RunPassed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := watchProfile("acceptance", testRef("only"))
+			p.Spec.MinimumEvidence = tc.minimum
+			h := newHarness(t, gb10Node("spark-a"), tc.only, watchTest(), p, newRun("run1", "acceptance", "spark-a"))
+			t0 := h.nowVal
+			h.reconcile("run1")
+			h.reconcile("run1")
+			w := h.watchers("run1")["spark-a"]
+			h.startPod(w)
+			pod := h.pods("run1")["spark-a"]
+			h.startPod(pod)
+			h.reconcile("run1")
+			h.nowVal = t0.Add(20 * time.Second)
+			reason := "Completed"
+			if tc.code != 0 {
+				reason = "Error"
+			}
+			h.finishPod(pod, tc.code, tc.stdout, reason)
+			h.reconcile("run1") // harvest the test before the report that covers it
+			h.logs[w.Name] = watchLog(t0.Add(25*time.Second), 0)
+			h.nowVal = t0.Add(26 * time.Second)
+			h.reconcileUntilSettled("run1")
+
+			run := h.run("run1")
+			if fw := faultWatchResult(run, "spark-a"); fw == nil || fw.Phase != burninv1alpha1.RunPassed {
+				t.Fatalf("watch result = %+v, want Passed: the case needs a watch that passed", fw)
+			}
+			if run.Status.Phase != tc.want {
+				t.Errorf("run phase = %q, want %q", run.Status.Phase, tc.want)
+			}
+			c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient)
+			if short := c != nil && c.Status == metav1.ConditionFalse && c.Reason == burninv1alpha1.ReasonNoEvidence; short != (tc.want == burninv1alpha1.RunError) {
+				t.Errorf("EvidenceSufficient = %+v for a run that should be %s", c, tc.want)
+			}
+		})
 	}
 }
 
@@ -548,10 +814,11 @@ func TestFaultWatch_StateGatesTheWatchDoesNotReadAreNotEvaluated(t *testing.T) {
 			gates: []burninv1alpha1.Threshold{ifm("pcieAerFatal")}, violation: "pcieAerFatal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gates := append([]burninv1alpha1.Threshold{{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"}}, tc.gates...)
+			watch := watchTest()
+			watch.Spec.Thresholds = append(watch.Spec.Thresholds, tc.gates...)
 			h := newHarness(t,
 				gb10Node("spark-a"),
-				smokeTest("only"), healthTest(watchTestName, gates...),
+				smokeTest("only"), watch,
 				watchProfile("acceptance", testRef("only")),
 				newRun("run1", "acceptance", "spark-a"),
 			)
