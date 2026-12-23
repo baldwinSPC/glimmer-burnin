@@ -22,6 +22,50 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-22
+
+A patch release on v0.11.2 so that `dcgm-diag`'s prepare step runs. v0.11.3 is
+v0.11.2 with that fix only, cut on a branch from v0.11.2: it changes no default
+runner pin and no CRD, and carries nothing merged to `main` since v0.11.1.
+
+### Fixed
+
+- A prepare step's initContainer copies with GNU `cp -R -P
+  --preserve=mode,timestamps,links` instead of `cp -a`. It runs as the source
+  image's root with every capability dropped, so `cp -a` exited 1 on the chown
+  it could not do, and copying Ubuntu 22.04's `/usr` out of the DCGM image ended
+  `dcgm-diag` in Error (PodInitializing). BusyBox `cp`, which has no
+  `--preserve`, keeps `cp -a`. The security context is unchanged (#1263, #1264).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+
+
 ## [0.11.2] - 2026-12-22
 
 A patch release on v0.11.1 that makes the module fetchable. `go get
@@ -1124,7 +1168,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.10.4...v0.11.0

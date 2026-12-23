@@ -220,7 +220,7 @@ A profile turns this on for the operator:
 ```yaml
 spec:
   nodeAgent:
-    image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.2  # the operator's image: it carries /burnin
+    image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.3  # the operator's image: it carries /burnin
     # socketGroup: 2001                                # the agent's --socket-gid; the default
     # socketDir: /run/glimmer-burnin                   # the default
 ```

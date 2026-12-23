@@ -28,7 +28,7 @@ hand or published by a release. Runner images are only ever dispatched by hand.
 cosign verify \
   --certificate-identity-regexp '^https://github\.com/baldwinSPC/glimmer-burnin/\.github/workflows/publish-operator\.yml@refs/(heads/main|tags/v[0-9][^/]*)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  ghcr.io/baldwinspc/glimmer-burnin:v0.11.2
+  ghcr.io/baldwinspc/glimmer-burnin:v0.11.3
 ```
 
 For a runner image, the same with the runner workflow:
@@ -84,7 +84,7 @@ Each image also carries a GitHub-signed SLSA provenance attestation, bound to
 the manifest list digest (runners) or the image digest (operator):
 
 ```sh
-gh attestation verify oci://ghcr.io/baldwinspc/glimmer-burnin:v0.11.2 \
+gh attestation verify oci://ghcr.io/baldwinspc/glimmer-burnin:v0.11.3 \
   --repo baldwinSPC/glimmer-burnin \
   --signer-workflow baldwinSPC/glimmer-burnin/.github/workflows/publish-operator.yml
 ```
@@ -175,7 +175,7 @@ Alongside the signature, both workflows publish **SLSA provenance** and an
 **SBOM**, attached to the image and inspectable with:
 
 ```sh
-cosign download attestation ghcr.io/baldwinspc/glimmer-burnin:v0.11.2
+cosign download attestation ghcr.io/baldwinspc/glimmer-burnin:v0.11.3
 ```
 
 Attestations answer "how was this built". The signature answers "did this come
