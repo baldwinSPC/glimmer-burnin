@@ -425,6 +425,21 @@ func hostPathVolumeName(index int, mountPath string) string {
 // mount it attaches to the same container; nothing else ever reads it.
 const prepareStagingPath = "/burnin-prepare-out"
 
+// prepareCopyScript copies "$1" into "$2", keeping mode, timestamps and
+// symlinks and never ownership.
+//
+// A prepare step runs as the image's own user, root in most vendor images, with
+// every capability dropped. Without CAP_CHOWN root cannot give a file to a group
+// it is not in, and GNU cp running as euid 0 counts that failed chown as an
+// error, so `cp -a` of Ubuntu's /usr exits 1 on its root:shadow files (#1263).
+// GNU cp is therefore told which attributes to keep. BusyBox cp has no
+// --preserve option and leaves a failed chown out of its exit status, so it
+// keeps `cp -a`. `cp --version` succeeds only for GNU-compatible cp.
+const prepareCopyScript = `if cp --version >/dev/null 2>&1; then
+	exec cp -R -P --preserve=mode,timestamps,links -- "$1"/. "$2"/
+fi
+exec cp -a -- "$1"/. "$2"/`
+
 // prepareVolumesAndContainers builds the emptyDir volumes, the initContainers
 // that populate them, and the runner container's own read-only mounts for
 // RunnerSpec.Prepare.
@@ -460,10 +475,9 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 			// operator-authored content, and passing it as an argv element
 			// rather than splicing it into the shell script is what keeps a
 			// path containing a shell metacharacter from being interpreted
-			// as one. "-a" preserves the copied tree's permissions and
-			// symlinks, which matters for a vendor binary's own internal
-			// layout.
-			Command: []string{"sh", "-c", `cp -a "$1"/. "$2"/`, "prepare"},
+			// as one. prepareCopyScript keeps the tree's modes, timestamps
+			// and symlinks, which a vendor binary's own layout relies on.
+			Command: []string{"sh", "-c", prepareCopyScript, "prepare"},
 			Args:    []string{s.CopyFrom, prepareStagingPath},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name: name, MountPath: prepareStagingPath,

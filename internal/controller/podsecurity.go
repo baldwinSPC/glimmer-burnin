@@ -143,7 +143,7 @@ func prepareResources() corev1.ResourceRequirements {
 
 // prepareSecurityContext is the SecurityContext of a Prepare initContainer.
 //
-// The step runs `sh -c 'cp -a …'` out of a vendor image into an emptyDir, so it
+// The step runs prepareCopyScript out of a vendor image into an emptyDir, so it
 // needs no capability, no escalation and no writable root. The uid is left to
 // the image: the copy has to be able to read whatever the image's own owner
 // can, and the image is the site's, not this project's.
