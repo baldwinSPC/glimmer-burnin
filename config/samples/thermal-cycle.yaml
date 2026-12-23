@@ -27,7 +27,7 @@
 # and thermal-soak images are older than these gates and print neither
 # kernelFatalErrors nor referenceDrift: on them a healthy node Fails and stays
 # cordoned. The images named are NVIDIA ones, published unverified: this loop
-# has not completed on hardware with them.
+# has not run on hardware with them.
 #
 # resources.limits nvidia.com/gpu is "1" in both tests. Set it to your node's
 # GPU count, or the loop cycles and checks one GPU and calls it the node.

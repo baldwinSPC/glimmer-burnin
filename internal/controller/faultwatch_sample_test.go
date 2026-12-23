@@ -57,9 +57,9 @@ func TestFaultWatchSample_DeclaresAWatchTheOperatorAccepts(t *testing.T) {
 			bt.Spec.Resources)
 	}
 	// The published default pin predates the watch mode, so the sample must
-	// name an image rather than fall back to it.
-	if bt.Spec.Runner == nil || bt.Spec.Runner.Image == "" {
-		t.Error("the watch test names no runner image; the default host-health pin does not speak BURNIN_FAULT_WATCH")
+	// name an image that has it.
+	if want := gateImages[burninv1alpha1.KindHostHealth]; bt.Spec.Runner == nil || bt.Spec.Runner.Image != want {
+		t.Errorf("the watch test's runner is %+v, want image %s: another may not speak BURNIN_FAULT_WATCH", bt.Spec.Runner, want)
 	}
 	for _, ref := range s.profiles[0].Spec.Tests {
 		tt := s.tests[ref.TestRef]

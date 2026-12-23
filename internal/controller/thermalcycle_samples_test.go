@@ -109,10 +109,11 @@ func gateValue(t *testing.T, bt *burninv1alpha1.BurnInTest, metric string, cmp b
 	return ""
 }
 
-// gateImages are the published images whose source prints every metric these
-// samples gate. The default images are older and print neither
-// kernelFatalErrors nor referenceDrift. Name a new image here only after reading
-// both metrics in the source it was built from.
+// gateImages are the published images whose source prints every metric the
+// thermal-cycle samples gate, and whose host-health has the watch mode the
+// fault-watch sample needs. The default images are older and have none of them.
+// Name a new image here only after reading all of it in the source it was built
+// from.
 var gateImages = map[burninv1alpha1.TestKind]string{
 	"host-health":  "ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.12.0-unverified@sha256:7bd94843984068d2214c3a668a65461df2e0574822215400e59e87f3a12f2fdf",
 	"thermal-soak": "ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.12.0-unverified@sha256:b7390b31ce36e8cdf1616054624f010020dbc8af05c3ae32ea1073bc2db06a7f",

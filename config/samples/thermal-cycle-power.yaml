@@ -20,9 +20,13 @@
 #   3. With a power cycle the soak may have at most 50 cycles.
 #
 # You also need a BMC the operator can reach, and a credential Secret carrying
-# burnin.glimmer.ai/bmc-credential: "true" (see redfish-oob.yaml). No
-# node-cycle or fingerprint-probe image is published yet: build
-# runners/node-cycle and runners/fingerprint-probe and name them below.
+# burnin.glimmer.ai/bmc-credential: "true" (see redfish-oob.yaml).
+#
+# IMAGES. Name a node-cycle and a fingerprint-probe image below, by digest. Both
+# are published unverified, or build runners/node-cycle and
+# runners/fingerprint-probe. The host-health and thermal-soak images named here
+# are NVIDIA ones, published unverified too: this loop has not run on hardware
+# with them.
 #
 # Wall clock: about 2 h 05 min for one node, plus each boot.
 

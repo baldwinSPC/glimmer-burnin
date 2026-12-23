@@ -43,9 +43,8 @@ spec:
     # The watch mode (BURNIN_FAULT_WATCH) is newer than the default host-health
     # pin, and an image without it runs its ordinary 15-second sample and exits.
     # The operator records that as "not watched" (Error), never as clean. This
-    # image has the mode. It is published unverified: no watched run has
-    # completed on hardware with it yet. On an AMD node, name a build of your
-    # own (runners/host-health/README.md, "Run-scoped watch"), pinned by digest.
+    # image has the mode, on NVIDIA and AMD nodes. It is published unverified: no
+    # watched run has completed on hardware with it yet.
     image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.12.0-unverified@sha256:7bd94843984068d2214c3a668a65461df2e0574822215400e59e87f3a12f2fdf
     # The /dev/kmsg grant: the mount, privileged, and runAsUser 0. All three
     # are needed; see host-fault-counters in node-acceptance.yaml for why.

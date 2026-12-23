@@ -51,9 +51,11 @@ what v0.11.2 and v0.11.3 shipped. No default runner pin moves.
 - Expect different verdicts from unchanged profiles in two places. A run with
   `spec.faultWatch` that always ended Error ("no watcher pod ran here") can now
   Pass or Fail on what the watcher saw. An operator run with
-  `--cache-owned-only=false` already saw its watchers, and nothing changes there.
-  No watched run has completed on hardware yet. A soak that was killed as
-  `HeartbeatLost` once its log passed 2000 lines now runs to a verdict.
+  `--cache-owned-only=false` already saw its watchers. There, a clean node that
+  Failed on a node-state gate the watch does not read can now Pass (#1239). A
+  soak that was killed as `HeartbeatLost` once its log passed 2000 lines now runs
+  to a verdict.
+- No watched run has Passed on hardware yet.
 
 ### Added
 
