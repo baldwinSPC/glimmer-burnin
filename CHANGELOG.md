@@ -22,8 +22,37 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+
+The run-scoped fault watch now reaches a verdict, and soaks with long logs run to
+the end. Cut from `main`: it carries everything merged since v0.11.1, including
+what v0.11.2 and v0.11.3 shipped. No default runner pin moves.
+
+**Read before upgrading.**
+
+- Apply the CRDs before the operator. `deadlineGraceSeconds` is the one new
+  field; nothing was tightened.
+- `spec.faultWatch` needs a `host-health` image that has the watch mode, named in
+  the watch test's `runner.image`. The default, v0.7.2, has none: the whole
+  profile runs and the run then ends Error. Use
+  `ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27`
+  or your own build. There is no default for AMD nodes.
+- If you used `spec.faultWatch` on v0.11.x, delete the pods labelled
+  `burnin.glimmer.ai/fault-watch` whose run has finished. On default
+  flags v0.11.x never deleted them, the upgrade does not, and they keep any GPUs
+  they requested.
+- Expect different verdicts from unchanged profiles in two places. A run with
+  `spec.faultWatch` that always ended Error ("no watcher pod ran here") can now
+  Pass or Fail on what the watcher saw. A soak that was killed as
+  `HeartbeatLost` once its log passed 2000 lines now runs to a verdict.
+
 ### Added
 
+- `spec.deadlineGraceSeconds` on a test, and in a profile's entry for one, sets
+  how long past its duration a pod may run before it is stopped: 0 to 3600, and
+  120 when unset, as before (#1251).
+- `config/samples/fault-watch.yaml`, a run watched for faults from its first
+  test to its last (#1252).
 - `burnin compare --drift` fits one segmented soak across its segments, one
   point per clean attempt from the run's `journal.json`, and `--telemetry`
   takes every segment's telemetry of one soak, keyed `<test>/attempt-<N>`
@@ -34,9 +63,12 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 - Samples `config/samples/thermal-cycle.yaml` and the destructive
   `config/samples/thermal-cycle-power.yaml` (refused unless the operator runs
   with `--allow-node-cycling=power-cycle`), gated on the cross-segment reference
-  metrics (#1240).
+  metrics (#1240). Both name their `host-health` and `thermal-soak` images: the
+  default images do not print the metrics these samples gate.
 - The `sxidFatalEvents` metric (Acceptance, Sum); the generic `p2p-link-soak`
-  sample gates it `Equal 0` beside `xidFatalEvents` (#1241).
+  sample gates it `Equal 0` beside `xidFatalEvents` (#1241). No image published
+  before v0.12.0 reports it, so a node Fails that sample on an older
+  `p2p-link-soak` image.
 
 ### Fixed
 
@@ -45,7 +77,10 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   as `HeartbeatLost` (#1237, #1242).
 - Fault watchers are listed uncached, so the owned-only pod cache cannot hide
   them (#1232, #1243), and the fault watch no longer gates node-state metrics it
-  does not read, which failed a clean node (#1239, #1245).
+  does not read, which failed a clean node (#1239, #1245). Those metrics
+  (`eccUncorrectedLifetime`, `remappedRowsFailure`, `remappedRowsPending`,
+  `nvmeCriticalWarning`, `nvmeMediaErrorsDelta`) are not evaluated in the watch
+  when they are `RequiredIfMeasurable`; a `Required` one still fails it.
 
 ### Changed
 
@@ -63,6 +98,40 @@ and its pin moved.
   given to the pod, where it used to fail it (#1244).
 - `clockprobe-rocm` carries a gfx1151 hardware capture and tests its parsers
   against it (#1240).
+- `disk-io` and `disk-soak` refuse (Error, before any write) a loop device unless
+  its backing file is on a disk (#1256).
+- `dcgm-diag` reports DCGM's `pulse_test` and `memtest` results as
+  `diagPulseTest*` and `diagMemtest*` (#1258), and `BURNIN_DCGM_STATS=1` keeps
+  DCGM's stats files as artifacts (#1257). A gate on the new metrics fails every
+  node on the default image. Three faults in these are open (#1268).
+
+### Known issues
+
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
 
 ## [0.11.3] - 2026-12-22
 
@@ -1210,7 +1279,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.0...v0.11.1

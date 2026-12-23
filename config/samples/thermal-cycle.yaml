@@ -22,6 +22,15 @@
 # The operator drives this loop; `burnin run` refuses spec.soak.thermalCycle.
 # Wall clock: about 2 h 05 min for one node (4 x (900 + 900) s plus five health
 # checks and pod start-up).
+#
+# IMAGES. Both tests name an image by digest, because the default host-health
+# and thermal-soak images are older than these gates and print neither
+# kernelFatalErrors nor referenceDrift: on them a healthy node Fails and stays
+# cordoned. The images named are NVIDIA ones, published unverified: this loop
+# has not run on hardware with them.
+#
+# resources.limits nvidia.com/gpu is "1" in both tests. Set it to your node's
+# GPU count, or the loop cycles and checks one GPU and calls it the node.
 
 # The health test: one pod, run as the baseline before the first load and
 # again after every cool-down. It also runs on its own, in profile order, like
@@ -37,6 +46,7 @@ spec:
   scope: Node
   durationSeconds: 30
   runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27
     # The /dev/kmsg grant: the mount, privileged, and runAsUser 0. All three
     # are needed; see host-fault-counters in node-acceptance.yaml for why.
     # Without them xidEvents is never reported and the gate below fails every
@@ -58,6 +68,9 @@ spec:
     # The lifetime counters are deliberately NOT gated here: a part with old
     # history would fail before it was cycled at all. What the cycles ADD to
     # them is the soak's thermalEccGrowth gate below.
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
 ---
 # The soak: thermal-soak, segmented, with thermalCycle.
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -70,6 +83,7 @@ spec:
   scope: Node
   durationSeconds: 3600 # 4 cycles of 900 s load
   runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.11.2-unverified@sha256:0341994adae7556ada5a30fc2bc3ed7e81588a06c898d559c20973183c26b3f8
     # The soak's own Xid watch needs the same grant as the health test.
     privileged: true
     runAsUser: 0
@@ -147,6 +161,9 @@ spec:
     - metric: gpuTempC
       comparison: LessThanOrEqual
       value: "87"
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

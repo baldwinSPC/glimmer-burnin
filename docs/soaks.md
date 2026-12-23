@@ -607,7 +607,10 @@ Two samples start from here:
   counters, and the cross-segment reference above (`referenceDrift Equal 0`,
   `referenceChecked >= 2`). The reference carry works through the cool-downs:
   each load window gets the alternating seed and the digest of the last window
-  with the same seed. Not destructive: the node is held, never rebooted.
+  with the same seed. Not destructive: the node is held, never rebooted. It
+  names its `host-health` and `thermal-soak` images, because the default images
+  do not print `kernelFatalErrors` or `referenceDrift` and a healthy node would
+  Fail on them.
 - [`config/samples/thermal-cycle-power.yaml`](../config/samples/thermal-cycle-power.yaml):
   the same loop with `powerCycleTest`, which **power cycles the node through
   its BMC in every cool-down**. It is refused unless the operator runs with
