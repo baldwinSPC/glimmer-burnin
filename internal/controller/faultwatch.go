@@ -393,6 +393,14 @@ func (r *BurnInRunReconciler) faultWatchResult(
 	case logErr != nil:
 		return unwatched(fmt.Sprintf("the watcher's log could not be read (%v)", logErr))
 	case !ok && !podLive(pod):
+		if image := pod.Spec.Containers[0].Image; runnerimages.PredatesFaultWatch(image) {
+			why := predatesFaultWatch(image)
+			if fw.Spec.Runner != nil && len(fw.Spec.Runner.ImagesByVendor) > 0 {
+				why += ". spec.runner.imagesByVendor gave this node no image: it needs an entry for the node's vendor, " +
+					"and a NodeFingerprint that names the vendor before the node's first test"
+			}
+			return unwatched(why)
+		}
 		exit, _, reason, detail := podOutcome(pod)
 		why := fmt.Sprintf("the watcher exited (exit %d, reason %q) without a run-scoped report — its image does not "+
 			"speak BURNIN_FAULT_WATCH (a host-health image built before this mode runs its 15-second sample and exits) "+
@@ -690,25 +698,36 @@ func attachFaultWatch(p *plan, fw *plannedTest) error {
 	return nil
 }
 
+// maxUnwatchableNodes bounds the node names a refusal spells out per reason.
+const maxUnwatchableNodes = 10
+
 // refuseUnwatchable refuses a required watch that cannot cover the run on some
 // target: its image does not resolve for the node, or it is a default built
-// before the watch mode. Either would run every test and then end the run
-// Error (#1275). Any other image is taken at the author's word; the watcher's
-// own output is what says whether it speaks the mode.
+// before the watch mode. Either would run every test and could not settle the
+// run Passed (#1275). Any other image is taken at the author's word; the
+// watcher's own output is what says whether it speaks the mode.
+//
+// A node with no known vendor is not judged when the watch has imagesByVendor:
+// its fingerprint may still arrive, and the image is picked when its watcher
+// is built.
 func (r *BurnInRunReconciler) refuseUnwatchable(ctx context.Context, p *plan) error {
 	if p.FaultWatch == nil || !p.FaultWatch.Required {
 		return nil
 	}
+	byVendor := p.FaultWatch.Spec.Runner != nil && len(p.FaultWatch.Spec.Runner.ImagesByVendor) > 0
 	nodes := map[string][]string{}
 	for _, node := range p.Targets {
+		vendors := r.vendorFor(ctx, node)
+		if byVendor && len(vendors) == 0 {
+			continue
+		}
 		why := ""
-		sel, err := runnerimages.ResolveTest(&p.FaultWatch.Spec, r.vendorFor(ctx, node))
+		sel, err := runnerimages.ResolveTest(&p.FaultWatch.Spec, vendors)
 		switch {
 		case err != nil:
 			why = err.Error()
 		case runnerimages.PredatesFaultWatch(sel.Image):
-			why = fmt.Sprintf("the default image %s was built before the watch mode (BURNIN_FAULT_WATCH); set "+
-				"spec.runner.image on the watch's BurnInTest to a host-health image that has it", sel.Image)
+			why = predatesFaultWatch(sel.Image)
 		default:
 			continue
 		}
@@ -719,7 +738,17 @@ func (r *BurnInRunReconciler) refuseUnwatchable(ctx context.Context, p *plan) er
 	}
 	var lines []string
 	for _, why := range slices.Sorted(maps.Keys(nodes)) {
-		lines = append(lines, fmt.Sprintf("on %s: %s", strings.Join(nodes[why], ", "), why))
+		on, more := nodes[why], ""
+		if extra := len(on) - maxUnwatchableNodes; extra > 0 {
+			on, more = on[:maxUnwatchableNodes], fmt.Sprintf(" and %d more", extra)
+		}
+		lines = append(lines, fmt.Sprintf("%s (on %s%s)", why, strings.Join(on, ", "), more))
 	}
-	return fmt.Errorf("spec.faultWatch cannot watch this run %s", strings.Join(lines, "; "))
+	return fmt.Errorf("spec.faultWatch cannot watch this run: %s", strings.Join(lines, "; "))
+}
+
+// predatesFaultWatch says why a watch on image cannot work, and what to set.
+func predatesFaultWatch(image string) string {
+	return fmt.Sprintf("the default image %s was built before the watch mode (BURNIN_FAULT_WATCH); set "+
+		"spec.runner.image on the watch's BurnInTest to a host-health image that has it", image)
 }

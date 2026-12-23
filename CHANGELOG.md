@@ -32,12 +32,17 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 ### Fixed
 
 - A passing `spec.faultWatch` no longer counts towards `minimumEvidence`. A node
-  whose required tests were all skipped now ends the run Error with reason
-  `NoEvidence`, watched or not (#1274).
+  whose required tests were all skipped, or whose profile's tests are all
+  `required: false`, now ends the run Error with reason `NoEvidence`. With a
+  passing required watch, such a run ended Passed in v0.12.0 (#1274).
 - A run whose required `spec.faultWatch` cannot watch a target is refused before
   any pod starts: its image does not resolve for the node, or it is the default
-  `host-health` image, which has no watch mode. It used to run every test and
-  then end Error (#1275).
+  `host-health` image, which has no watch mode. In v0.12.0 such a run tested
+  every node, then ended Failed if a required test failed and Error if none did.
+  It now ends Error with nothing tested, so a profile whose watch names no image
+  finds no bad nodes until `spec.runner.image` is set on the watch's BurnInTest.
+  A node with no known vendor is not refused when the watch has
+  `runner.imagesByVendor`: its image is picked when the run reaches it (#1275).
 
 ## [0.12.0] - 2026-12-23
 

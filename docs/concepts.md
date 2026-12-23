@@ -165,7 +165,11 @@ result is an Error, never a pass, when:
 A required watch that could never cover the run is refused before any pod
 starts: its image does not resolve for a target node, or it is the default
 `host-health` image, which has no watch mode. The run ends Error and names the
-nodes and the field to set. Any other image you name is not checked.
+nodes (the first ten, and how many more) and the field to set. Any other image
+you name is not checked. When the watch has `runner.imagesByVendor` and a node
+has no NodeFingerprint yet, the run starts, and that node's image is picked when
+the run reaches it. If the vendor is still not known then, the node is tested
+and its watch result is an Error that says so.
 
 A fault the watcher saw before it was lost still Fails the result: a fault
 observed is a fault. With `faultWatch.required: true` (the default), an Error
