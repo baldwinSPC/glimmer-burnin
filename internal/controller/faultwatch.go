@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/identity"
 	burninplan "github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
 // The run-scoped fault watch (#717).
@@ -685,4 +688,38 @@ func attachFaultWatch(p *plan, fw *plannedTest) error {
 	pinned := *fw
 	p.FaultWatch = &pinned
 	return nil
+}
+
+// refuseUnwatchable refuses a required watch that cannot cover the run on some
+// target: its image does not resolve for the node, or it is a default built
+// before the watch mode. Either would run every test and then end the run
+// Error (#1275). Any other image is taken at the author's word; the watcher's
+// own output is what says whether it speaks the mode.
+func (r *BurnInRunReconciler) refuseUnwatchable(ctx context.Context, p *plan) error {
+	if p.FaultWatch == nil || !p.FaultWatch.Required {
+		return nil
+	}
+	nodes := map[string][]string{}
+	for _, node := range p.Targets {
+		why := ""
+		sel, err := runnerimages.ResolveTest(&p.FaultWatch.Spec, r.vendorFor(ctx, node))
+		switch {
+		case err != nil:
+			why = err.Error()
+		case runnerimages.PredatesFaultWatch(sel.Image):
+			why = fmt.Sprintf("the default image %s was built before the watch mode (BURNIN_FAULT_WATCH); set "+
+				"spec.runner.image on the watch's BurnInTest to a host-health image that has it", sel.Image)
+		default:
+			continue
+		}
+		nodes[why] = append(nodes[why], node)
+	}
+	if len(nodes) == 0 {
+		return nil
+	}
+	var lines []string
+	for _, why := range slices.Sorted(maps.Keys(nodes)) {
+		lines = append(lines, fmt.Sprintf("on %s: %s", strings.Join(nodes[why], ", "), why))
+	}
+	return fmt.Errorf("spec.faultWatch cannot watch this run %s", strings.Join(lines, "; "))
 }

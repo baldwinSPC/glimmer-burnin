@@ -40,6 +40,7 @@ func TestFaultWatchThroughTheOwnedOnlyPodCache(t *testing.T) {
 		bt.Spec = burninv1alpha1.BurnInTestSpec{
 			Kind:       burninv1alpha1.KindHostHealth,
 			Scope:      burninv1alpha1.ScopeNode,
+			Runner:     &burninv1alpha1.RunnerSpec{Image: watchImage},
 			Thresholds: []burninv1alpha1.Threshold{{Metric: "xidEvents", Comparison: burninv1alpha1.EQ, Value: "0"}},
 		}
 	})

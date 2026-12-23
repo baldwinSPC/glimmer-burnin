@@ -34,6 +34,10 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 - A passing `spec.faultWatch` no longer counts towards `minimumEvidence`. A node
   whose required tests were all skipped now ends the run Error with reason
   `NoEvidence`, watched or not (#1274).
+- A run whose required `spec.faultWatch` cannot watch a target is refused before
+  any pod starts: its image does not resolve for the node, or it is the default
+  `host-health` image, which has no watch mode. It used to run every test and
+  then end Error (#1275).
 
 ## [0.12.0] - 2026-12-23
 

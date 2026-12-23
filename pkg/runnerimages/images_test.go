@@ -70,6 +70,33 @@ func TestNoDefaultIsAnUnverifiedTag(t *testing.T) {
 	}
 }
 
+// A default that has the run-scoped fault watch must not be refused as one that
+// has none, so a digest leaves predateFaultWatch when its pin moves.
+func TestPredateFaultWatchListsOnlyDefaults(t *testing.T) {
+	defaults := map[string]bool{}
+	for _, ref := range All() {
+		_, digest, _ := strings.Cut(ref, "@")
+		defaults[digest] = true
+	}
+	for _, digest := range predateFaultWatch {
+		if !defaults[digest] {
+			t.Errorf("%s is no default image's digest: remove it from predateFaultWatch", digest)
+		}
+	}
+	ref, _ := Default(contract.KindHostHealth)
+	_, digest, _ := strings.Cut(ref, "@")
+	for img, want := range map[string]bool{
+		ref:                                    true,
+		"mirror.example/host-health@" + digest: true,
+		"ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.7.2": false, // a tag alone does not say which build
+		"": false,
+	} {
+		if got := PredatesFaultWatch(img); got != want {
+			t.Errorf("PredatesFaultWatch(%q) = %v, want %v", img, got, want)
+		}
+	}
+}
+
 // TestEveryDefaultIsPinnedByDigest — a tag is a pointer its registry can move,
 // and a default image decides node acceptance. The digest is what makes
 // "these pins are what you get" true. Tag and digest are the same version, so

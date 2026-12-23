@@ -162,6 +162,11 @@ result is an Error, never a pass, when:
 - its last report ends before the node's last test did. The operator waits a
   bounded time (four report intervals) for one that reaches past it first.
 
+A required watch that could never cover the run is refused before any pod
+starts: its image does not resolve for a target node, or it is the default
+`host-health` image, which has no watch mode. The run ends Error and names the
+nodes and the field to set. Any other image you name is not checked.
+
 A fault the watcher saw before it was lost still Fails the result: a fault
 observed is a fault. With `faultWatch.required: true` (the default), an Error
 from the watch keeps the run from settling Passed: the node is unjudged rather

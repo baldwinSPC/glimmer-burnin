@@ -478,6 +478,9 @@ func (r *BurnInRunReconciler) start(ctx context.Context, run *burninv1alpha1.Bur
 			err = planStages(p, profile.Spec.Order, run.Spec.Order) // stages.go
 		}
 	}
+	if err == nil {
+		err = r.refuseUnwatchable(ctx, p) // faultwatch.go
+	}
 	if err != nil {
 		return r.finalizeError(ctx, run, profileSinks(profile), err)
 	}
