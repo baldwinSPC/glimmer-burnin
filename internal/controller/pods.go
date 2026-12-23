@@ -50,10 +50,19 @@ func labelRank() string { return identity.Key("rank") }
 // acceptance pod that hangs would wedge the whole run.
 const defaultDurationSeconds int32 = 600
 
-// deadlineGraceSeconds is added on top of the test's duration before the
-// kubelet kills the pod: image pull and container start are not the test's
-// fault and must not eat its budget.
-const deadlineGraceSeconds int32 = 120
+// defaultDeadlineGraceSeconds is added on top of the test's duration before the
+// kubelet kills the pod, when the test does not set spec.deadlineGraceSeconds:
+// image pull and container start are not the test's fault and must not eat its
+// budget. It is pkg/plan's, so `burnin run` kills on the same schedule.
+const defaultDeadlineGraceSeconds = burninplan.DefaultDeadlineGraceSeconds
+
+// deadlineGraceSeconds is the grace one pod of this test gets beyond its
+// execution duration: spec.deadlineGraceSeconds, or the default when unset.
+// Every bound sized from a pod's life reads it from here, so the kubelet's
+// deadline and the operator's own overdue check never disagree about a pod.
+func deadlineGraceSeconds(spec *burninv1alpha1.BurnInTestSpec) int32 {
+	return burninplan.DeadlineGraceSeconds(spec)
+}
 
 // rendezvousGraceSeconds is the extra kubelet deadline a pod gets for time it
 // spends waiting for peers THIS OPERATOR has not created yet.
@@ -573,7 +582,7 @@ func podForTest(
 	// because a pod that outlives its segment is a pod an eviction still costs
 	// the whole run. See executionDurationSeconds.
 	duration := executionDurationSeconds(spec)
-	deadline := int64(duration + deadlineGraceSeconds + rendezvousGraceSeconds(rv))
+	deadline := int64(duration + deadlineGraceSeconds(spec) + rendezvousGraceSeconds(rv))
 
 	container := corev1.Container{
 		Name:      "runner",

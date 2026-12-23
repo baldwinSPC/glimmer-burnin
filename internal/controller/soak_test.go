@@ -708,7 +708,7 @@ func TestSoak_ThePodWindowIsTheSegmentAndNotTheWholeSoak(t *testing.T) {
 	if got := envOf(pod, "BURNIN_DURATION_SECONDS"); got != "900" {
 		t.Errorf("BURNIN_DURATION_SECONDS = %q, want 900 — the runner is asked for one window", got)
 	}
-	want := int64(900 + deadlineGraceSeconds)
+	want := int64(900 + defaultDeadlineGraceSeconds)
 	if pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != want {
 		t.Errorf("activeDeadlineSeconds = %v, want %d — a pod that outlives its segment is a pod "+
 			"an eviction still costs the whole week", pod.Spec.ActiveDeadlineSeconds, want)
@@ -734,7 +734,7 @@ func TestSoak_AnUnschedulableSegmentIsReapedOnTheSegmentWindow(t *testing.T) {
 	// Just past ONE segment's window. Sized from the whole soak this is not even
 	// close — a week-long deadline would leave the pod sitting there, holding a
 	// cordoned node, for six more days.
-	h.nowVal = h.nowVal.Add(time.Duration(900+deadlineGraceSeconds)*time.Second + schedulingGracePeriod + time.Second)
+	h.nowVal = h.nowVal.Add(time.Duration(900+defaultDeadlineGraceSeconds)*time.Second + schedulingGracePeriod + time.Second)
 	h.reconcile("run1")
 
 	res := soakResult(t, h.run("run1"))

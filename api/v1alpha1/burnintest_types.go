@@ -211,6 +211,15 @@ type BurnInTestSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	DurationSeconds int32 `json:"durationSeconds,omitempty"`
 
+	// DeadlineGraceSeconds is how long one execution (or soak segment) may
+	// run past its duration before it is killed. Unset means 120. See
+	// docs/runner-contract.md.
+	//
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3600
+	// +optional
+	DeadlineGraceSeconds *int32 `json:"deadlineGraceSeconds,omitempty"`
+
 	// RepeatCount is how many times this test executes sequentially on each
 	// node. EVERY execution must pass for the test to pass — the repeats are
 	// an AND, not a best-of.

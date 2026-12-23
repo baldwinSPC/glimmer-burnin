@@ -46,7 +46,7 @@ func defaultRunDeadline(run *burninv1alpha1.BurnInRun, p *plan) time.Duration {
 		if n := segmentsRequired(&t.Spec); n > 0 {
 			pods = int64(n)
 		}
-		perAttempt := int64(duration) + pods*(int64(deadlineGraceSeconds)+int64(overhead))
+		perAttempt := int64(duration) + pods*(int64(deadlineGraceSeconds(&t.Spec))+int64(overhead))
 		total += int64(len(executionUnits(p, t))) * int64(repeatsRequired(&t.Spec)) * attempts * perAttempt
 	}
 	return time.Duration(total) * time.Second

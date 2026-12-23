@@ -10,6 +10,7 @@ import (
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/contract"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 )
 
 // ─── Soaks that survive a dropped session and a reboot (#759) ────────────────
@@ -134,6 +135,27 @@ func TestWithoutAJournalASoakIsStillOneExecution(t *testing.T) {
 	}
 }
 
+// A journalled soak's per-segment timeout takes the test's own grace, as the
+// operator's segment pod does.
+func TestAJournalledSegmentHonoursAPerTestGrace(t *testing.T) {
+	clock := &fakeClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	rt := &soakRuntime{clock: clock}
+	st := soakTest()
+	grace := int32(240)
+	st.Spec.DeadlineGraceSeconds = &grace
+	if _, err := RunWithOptions(context.Background(), onePlan(st, 0), rt, Hooks{}, Options{Journal: &memJournal{}, Clock: clock.now}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.calls) == 0 {
+		t.Fatal("no container runs")
+	}
+	for i, c := range rt.calls {
+		if c.Timeout != (900+240)*time.Second {
+			t.Errorf("window %d: timeout %s, want 1140s (one segment + the test's grace)", i+1, c.Timeout)
+		}
+	}
+}
+
 func TestAJournalledSoakRunsInWindowsAndGatesTheAggregateOnce(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	rt := &soakRuntime{clock: clock}
@@ -146,7 +168,7 @@ func TestAJournalledSoakRunsInWindowsAndGatesTheAggregateOnce(t *testing.T) {
 		t.Fatalf("%d container runs, want 4 windows", len(rt.calls))
 	}
 	for i, c := range rt.calls {
-		if c.Env["BURNIN_DURATION_SECONDS"] != "900" || c.Timeout != (900+deadlineGraceSeconds)*time.Second {
+		if c.Env["BURNIN_DURATION_SECONDS"] != "900" || c.Timeout != (900+time.Duration(plan.DefaultDeadlineGraceSeconds))*time.Second {
 			t.Errorf("window %d: duration %q timeout %s, want one 900 s segment", i+1, c.Env["BURNIN_DURATION_SECONDS"], c.Timeout)
 		}
 		if c.Name == "" {

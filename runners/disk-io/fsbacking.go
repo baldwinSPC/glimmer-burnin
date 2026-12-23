@@ -34,6 +34,10 @@ import (
 //   - a filesystem whose block device is a zram or brd RAM disk is memory with
 //     a block device's name. Detected from /sys/dev/block when it is readable;
 //     when it is not, the device is not refused on that basis alone.
+//   - a filesystem on a loop device is refused unless the loop device's
+//     backing file is itself on a real disk (loopCheck, below). Unlike the
+//     RAM-disk check this fails closed: a loop device whose backing file
+//     cannot be resolved is refused.
 //
 // A filesystem this does not recognise but that sits on a real block device
 // (f2fs, vfat on removable media, …) is measured: refusing it would be a
@@ -83,6 +87,9 @@ type fsIdentity struct {
 	// blockDev is the kernel name of the block device behind devMajor:devMinor
 	// (nvme0n1p2, zram0, dm-1), or "" when /sys/dev/block does not say.
 	blockDev string
+	// loop is what sits behind a loop device (resolveLoop); nil when the
+	// device is not a loop device, or when nothing followed it.
+	loop *loopBacking
 }
 
 func fsName(magic uint32) string {
@@ -101,23 +108,32 @@ func backingCheck(dir string, id fsIdentity) error {
 	// open would not have stopped it.
 	const tail = " — O_DIRECT I/O there would report memory or a network as this node's disk, so it is " +
 		"refused. Point the path at a directory on the node's own drive, mounted through spec.runner.hostPaths"
-	switch id.magic {
-	case magicTmpfs, magicRamfs:
-		return fmt.Errorf("%s is on %s, which is RAM-backed (since Linux 6.6 tmpfs accepts O_DIRECT, so "+
-			"the open no longer refuses it)%s", dir, fsName(id.magic), tail)
-	case magicOverlay:
-		return fmt.Errorf("%s is on overlay, a container filesystem whose upper layer may itself be "+
-			"tmpfs and is not the node's drive%s", dir, tail)
+	if why := notADisk(id); why != "" {
+		return fmt.Errorf("%s is on %s%s", dir, why, tail)
 	}
-	if id.devMajor == 0 && !anonymousDevOK[id.magic] {
-		return fmt.Errorf("%s is on %s with no block device behind it (device 0:%d)%s",
-			dir, fsName(id.magic), id.devMinor, tail)
-	}
-	if ramDisk(id.blockDev) {
-		return fmt.Errorf("%s is on %s over %s, a RAM-backed block device%s",
-			dir, fsName(id.magic), id.blockDev, tail)
+	if why := loopCheck(id); why != "" {
+		return fmt.Errorf("%s is on %s%s", dir, why, tail)
 	}
 	return nil
+}
+
+// notADisk says why a filesystem is not backed by a block device on this node,
+// or "" when it is. The answer reads after "is on ".
+func notADisk(id fsIdentity) string {
+	switch id.magic {
+	case magicTmpfs, magicRamfs:
+		return fsName(id.magic) + ", which is RAM-backed (since Linux 6.6 tmpfs accepts O_DIRECT, so " +
+			"the open no longer refuses it)"
+	case magicOverlay:
+		return "overlay, a container filesystem whose upper layer may itself be tmpfs and is not the node's drive"
+	}
+	if id.devMajor == 0 && !anonymousDevOK[id.magic] {
+		return fmt.Sprintf("%s with no block device behind it (device 0:%d)", fsName(id.magic), id.devMinor)
+	}
+	if ramDisk(id.blockDev) {
+		return fmt.Sprintf("%s over %s, a RAM-backed block device", fsName(id.magic), id.blockDev)
+	}
+	return ""
 }
 
 // ramDisk says a block device name is compressed RAM (zram) or a brd RAM disk
@@ -130,10 +146,128 @@ func ramDisk(name string) bool {
 	if !ok || rest == "" {
 		return false
 	}
-	for _, c := range rest {
+	return digits(rest)
+}
+
+func digits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
 		if c < '0' || c > '9' {
 			return false
 		}
 	}
 	return true
+}
+
+// A LOOP DEVICE IS ONLY AS MUCH A DISK AS THE FILE BEHIND IT.
+//
+// ext4 on /dev/loop0 has a real block device number, so every check above
+// passes it — but if loop0's backing file sits on tmpfs, O_DIRECT through the
+// loop device lands in RAM and is certified as a drive, exactly the failure the
+// tmpfs refusal exists to stop. The owner's decision (#242): a loop device is
+// refused unless its backing file is on a real disk. So the backing file named
+// in /sys/block/loopN/loop/backing_file is identified the same way a target is,
+// and the target is refused when that file is on anything notADisk refuses, on
+// another loop device, or cannot be resolved at all. Fail closed: a loop device
+// whose backing cannot be followed is never measured on trust.
+//
+// The backing path is the kernel's, in the node's mount namespace. A container
+// that cannot see it gets a refusal, not a guess; mounting the node's disk
+// directly through spec.runner.hostPaths is the way to measure it.
+
+// loopMajor is LOOP_MAJOR, include/uapi/linux/major.h. A loop partition
+// (loop0p1) can also take an extended (blkext) major; its name still says loop.
+const loopMajor = 7
+
+// loopBacking is what was found behind a loop device.
+type loopBacking struct {
+	dev  string // the loop device itself, loop0 (the partition's parent)
+	file string // its backing file, as the kernel names it
+	id   fsIdentity
+	err  error // why the backing could not be identified
+}
+
+// loopParent names the loop device a block device belongs to: loop0 for loop0
+// and for its partition loop0p1. ok is false for anything that is not a loop
+// device.
+func loopParent(name string) (parent string, ok bool) {
+	rest, ok := strings.CutPrefix(name, "loop")
+	if !ok {
+		return "", false
+	}
+	n, part, hasPart := strings.Cut(rest, "p")
+	if !digits(n) || (hasPart && !digits(part)) {
+		return "", false
+	}
+	return "loop" + n, true
+}
+
+// isLoop says an identity's device is a loop device, by name or, when sysfs
+// did not name it, by major number.
+func isLoop(id fsIdentity) bool {
+	_, named := loopParent(id.blockDev)
+	return named || (id.blockDev == "" && id.devMajor == loopMajor)
+}
+
+// resolveLoop follows a loop device to the filesystem its backing file sits on.
+// read reads a sysfs file under sysBlockDir; identify identifies a path's
+// filesystem without following loops (the backing being on another loop device
+// is itself a refusal). Pure apart from those two, so it is testable anywhere.
+func resolveLoop(id fsIdentity, sysBlockDir string, read func(string) ([]byte, error),
+	identify func(string) (fsIdentity, error)) *loopBacking {
+	parent, ok := loopParent(id.blockDev)
+	if !ok {
+		return &loopBacking{dev: fmt.Sprintf("loop device %d:%d", id.devMajor, id.devMinor),
+			err: fmt.Errorf("sysfs does not name the device, so its backing file cannot be found")}
+	}
+	lb := &loopBacking{dev: parent}
+	raw, err := read(sysBlockDir + "/" + parent + "/loop/backing_file")
+	if err != nil {
+		lb.err = fmt.Errorf("reading its backing_file: %w", err)
+		return lb
+	}
+	lb.file = strings.TrimRight(string(raw), "\n")
+	switch {
+	case lb.file == "":
+		lb.err = fmt.Errorf("it has no backing file")
+		return lb
+	case strings.HasSuffix(lb.file, " (deleted)"):
+		lb.err = fmt.Errorf("its backing file %s has been deleted", strings.TrimSuffix(lb.file, " (deleted)"))
+		return lb
+	case !strings.HasPrefix(lb.file, "/"):
+		lb.err = fmt.Errorf("its backing file %q is not an absolute path", lb.file)
+		return lb
+	}
+	if lb.id, err = identify(lb.file); err != nil {
+		lb.err = fmt.Errorf("identifying its backing file %s: %w", lb.file, err)
+	}
+	return lb
+}
+
+// loopCheck says why a target on a loop device is not on a disk, or "" when it
+// is not a loop device or its backing file is on a real one.
+func loopCheck(id fsIdentity) string {
+	if !isLoop(id) {
+		return ""
+	}
+	dev := id.blockDev
+	if dev == "" {
+		dev = fmt.Sprintf("loop device %d:%d", id.devMajor, id.devMinor)
+	}
+	over := fmt.Sprintf("%s over %s, a loop device", fsName(id.magic), dev)
+	lb := id.loop
+	switch {
+	case lb == nil:
+		return over + " whose backing file was not resolved"
+	case lb.err != nil:
+		return fmt.Sprintf("%s whose backing file could not be resolved (%v)", over, lb.err)
+	case isLoop(lb.id):
+		return fmt.Sprintf("%s whose backing file %s is on another loop device", over, lb.file)
+	}
+	if why := notADisk(lb.id); why != "" {
+		return fmt.Sprintf("%s whose backing file %s is on %s", over, lb.file, why)
+	}
+	return ""
 }

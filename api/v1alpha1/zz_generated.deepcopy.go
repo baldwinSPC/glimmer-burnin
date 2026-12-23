@@ -1274,6 +1274,11 @@ func (in *BurnInTestSpec) DeepCopyInto(out *BurnInTestSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.DeadlineGraceSeconds != nil {
+		in, out := &in.DeadlineGraceSeconds, &out.DeadlineGraceSeconds
+		*out = new(int32)
+		**out = **in
+	}
 	if in.RepeatCount != nil {
 		in, out := &in.RepeatCount, &out.RepeatCount
 		*out = new(int32)

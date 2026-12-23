@@ -73,7 +73,7 @@ func TestPowerSyncStampsOneSharedScheduleOnEveryPod(t *testing.T) {
 		if got := envOf(pod, envSyncOffset); got != wantOffset[node] {
 			t.Errorf("%s: %s = %q, want %s", node, envSyncOffset, got, wantOffset[node])
 		}
-		want := int64(executionDurationSeconds(&swingTest("x").Spec)+deadlineGraceSeconds) + 90 + 30
+		want := int64(executionDurationSeconds(&swingTest("x").Spec)+defaultDeadlineGraceSeconds) + 90 + 30
 		if d := pod.Spec.ActiveDeadlineSeconds; d == nil || *d != want {
 			t.Errorf("%s: activeDeadlineSeconds = %v, want %d (duration + grace + lead + one period)", node, d, want)
 		}

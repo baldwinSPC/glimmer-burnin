@@ -179,6 +179,9 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		return RunSpec{}, fmt.Errorf("one bare-metal runner cannot request both AMD and NVIDIA accelerator access")
 	}
 
+	if err := plan.ValidateDeadlineGrace(t.Name, &t.Spec); err != nil {
+		return RunSpec{}, err
+	}
 	duration := durationSeconds(t.Spec)
 	spec := RunSpec{
 		Image:       selection.Image,
@@ -188,7 +191,7 @@ func Translate(p Plan, t PlannedTest) (RunSpec, error) {
 		},
 		// The same grace the operator gives a pod beyond its declared duration,
 		// so a runner that would have been killed in-cluster is killed here too.
-		Timeout: time.Duration(duration+deadlineGraceSeconds) * time.Second,
+		Timeout: time.Duration(duration+plan.DeadlineGraceSeconds(&t.Spec)) * time.Second,
 		// The operator's bound, so the two dispatchers call the same stall a hang.
 		HeartbeatTimeout: plan.HeartbeatTimeout(&t.Spec),
 		Kind:             string(t.Spec.Kind),
@@ -608,10 +611,6 @@ func charDevicesIn(dir string) []string {
 	}
 	return out
 }
-
-// deadlineGraceSeconds matches the operator's own grace beyond the declared
-// duration, so a hung runner is killed on the same schedule either way.
-const deadlineGraceSeconds = 120
 
 // defaultDurationSeconds is what a test that declares none gets, matching the
 // operator's default.

@@ -2857,6 +2857,40 @@ var registry = map[string]Metric{
 		Aggregation:  AggSum,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	// The two DCGM level-4 plugins, reported under their own names (#659). The
+	// runner otherwise holds no plugin list, and the tallies above cannot tell
+	// "pulse_test passed" from "pulse_test never ran": a level that fell back to
+	// 3, or an allowlist that gated the plugin off, leaves diagTestsFailed at 0
+	// either way. These say which. *Passed is a 0/1 flag the runner OMITS when
+	// DCGM reported no result for the plugin, so a Required gate Equal 1 fails
+	// closed on a run that never attempted it. Min, because the worst window
+	// describes the part: a segmented run in which one segment's memtest failed
+	// must not average into a pass. *Result is the outcome as a word, so it is
+	// Evidence.
+	"diagPulseTestPassed": {
+		Name: "diagPulseTestPassed", Unit: UnitNone,
+		Description:  "1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diagPulseTestResult": {
+		Name: "diagPulseTestResult", Unit: UnitNone,
+		Description:  "outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"diagMemtestPassed": {
+		Name: "diagMemtestPassed", Unit: UnitNone,
+		Description:  "1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome",
+		Aggregation:  AggMin,
+		ThresholdUse: ThresholdUseAcceptance,
+	},
+	"diagMemtestResult": {
+		Name: "diagMemtestResult", Unit: UnitNone,
+		Description:  "outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"iterationsCompleted": {
 		Name: "iterationsCompleted", Unit: UnitNone,
 		Description:  "count of stress iterations the runner completed; a soak that completes far fewer than expected did less work than its duration suggests",

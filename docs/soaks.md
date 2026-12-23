@@ -208,7 +208,8 @@ spec:
 ```
 
 Each segment is its own pod, with `BURNIN_DURATION_SECONDS` and
-`activeDeadlineSeconds` sized to the segment. An eviction costs that one segment;
+`activeDeadlineSeconds` sized to the segment (the segment's window plus the
+test's `deadlineGraceSeconds`, 120 s when unset). An eviction costs that one segment;
 the operator relaunches it and the soak carries on.
 
 **It is opt-in per test, and it has to be.** Whether a duration means anything is

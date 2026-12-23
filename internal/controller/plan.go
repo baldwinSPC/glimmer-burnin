@@ -312,6 +312,12 @@ func buildPlanWithLabels(
 		if err := validateSoak(t); err != nil {
 			return nil, err
 		}
+		// The CRD refuses this at admission; checked again because a pinned
+		// plan may have been built from an object admitted before the field's
+		// bounds existed, and a pod deadline must never be sized from it.
+		if err := burninplan.ValidateDeadlineGrace(t.Name, &t.Spec); err != nil {
+			return nil, err
+		}
 		p.Tests = append(p.Tests, plannedTest{
 			Name: t.Name, Required: t.Required, Spec: withSoakElapsedFloor(t.Spec),
 			// COPIED, not shared. The plan is pinned precisely so that editing

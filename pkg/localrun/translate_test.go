@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	api "github.com/baldwinSPC/glimmer-burnin/api/v1alpha1"
+	"github.com/baldwinSPC/glimmer-burnin/pkg/plan"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runnerimages"
 )
 
@@ -158,7 +159,7 @@ func TestTheDeadlineMatchesTheOperatorsGrace(t *testing.T) {
 	spec := api.BurnInTestSpec{Kind: api.KindCustom, DurationSeconds: 300, Runner: &api.RunnerSpec{Image: "x:1"}}
 	got, _ := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
 
-	if want := (300 + deadlineGraceSeconds) * time.Second; got.Timeout != want {
+	if want := (300 + time.Duration(plan.DefaultDeadlineGraceSeconds)) * time.Second; got.Timeout != want {
 		t.Errorf("Timeout = %s, want %s (duration + the operator's grace)", got.Timeout, want)
 	}
 
@@ -167,6 +168,39 @@ func TestTheDeadlineMatchesTheOperatorsGrace(t *testing.T) {
 	got, _ = Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
 	if got.Env["BURNIN_DURATION_SECONDS"] != "600" {
 		t.Errorf("default duration = %q, want 600", got.Env["BURNIN_DURATION_SECONDS"])
+	}
+}
+
+// spec.deadlineGraceSeconds widens the container's timeout as it widens the
+// operator's pod deadline, from the same pkg/plan helper.
+func TestTheDeadlineHonoursAPerTestGrace(t *testing.T) {
+	grace := int32(400)
+	spec := api.BurnInTestSpec{
+		Kind: api.KindCustom, DurationSeconds: 300, DeadlineGraceSeconds: &grace,
+		Runner: &api.RunnerSpec{Image: "x:1"},
+	}
+	got, err := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
+	if err != nil {
+		t.Fatalf("Translate: %v", err)
+	}
+	if want := 700 * time.Second; got.Timeout != want {
+		t.Errorf("Timeout = %s, want %s (duration + the test's own grace)", got.Timeout, want)
+	}
+}
+
+// YAML no apiserver saw is refused here by the CRD's own bounds, before it
+// burns, rather than sizing a deadline from it.
+func TestAnOutOfRangeGraceIsRefused(t *testing.T) {
+	for _, v := range []int32{-1, plan.MaxDeadlineGraceSeconds + 1} {
+		grace := v
+		spec := api.BurnInTestSpec{
+			Kind: api.KindCustom, DurationSeconds: 300, DeadlineGraceSeconds: &grace,
+			Runner: &api.RunnerSpec{Image: "x:1"},
+		}
+		_, err := Translate(Plan{Node: "n1"}, PlannedTest{Name: "t", Spec: spec})
+		if err == nil || !strings.Contains(err.Error(), "deadlineGraceSeconds") {
+			t.Errorf("deadlineGraceSeconds %d: err = %v, want a refusal", v, err)
+		}
 	}
 }
 
@@ -198,7 +232,7 @@ func TestASegmentedSoakRunsAsOneLocalExecution(t *testing.T) {
 		t.Errorf("BURNIN_DURATION_SECONDS = %q, want the whole soak — there is no cluster "+
 			"here to survive", got.Env["BURNIN_DURATION_SECONDS"])
 	}
-	if want := (3600 + deadlineGraceSeconds) * time.Second; got.Timeout != want {
+	if want := (3600 + time.Duration(plan.DefaultDeadlineGraceSeconds)) * time.Second; got.Timeout != want {
 		t.Errorf("Timeout = %s, want %s", got.Timeout, want)
 	}
 }

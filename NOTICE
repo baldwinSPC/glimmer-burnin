@@ -385,6 +385,15 @@ ristoh/dgx-spark-tools (https://github.com/ristoh/dgx-spark-tools)
   hack/invariants/provenance_test.go fails if a file that names the toolkit
   is missing from this list.
 
+Test data copied from a third party:
+
+  runners/dcgm-diag/testdata/upstream-per-gpu-ids.json
+    - The PER_GPU_JSON sample document from NVIDIA DCGM
+      (github.com/NVIDIA/DCGM, testing/TestDiagManagerStrings.h at the v4.2.3
+      commit 6e947dcac9b3160d61d98fea4741d51d4bec5c1f), Apache-2.0, Copyright (c)
+      2025 NVIDIA CORPORATION. Used as a parser fixture only; it is not built
+      into any image.
+
 Runner images are built multi-stage so the NVIDIA CUDA toolchain is used at build
 time only. Published runner images contain this project's Apache-2.0 binaries on a
 distroless base and no NVIDIA-licensed redistributable libraries; the driver

@@ -59,7 +59,7 @@ func stallWindow(run *burninv1alpha1.BurnInRun, p *plan) time.Duration {
 	}
 	var longest int64
 	for _, t := range p.Tests {
-		if b := int64(executionDurationSeconds(&t.Spec)) + int64(deadlineGraceSeconds) + int64(overhead); b > longest {
+		if b := int64(executionDurationSeconds(&t.Spec)) + int64(deadlineGraceSeconds(&t.Spec)) + int64(overhead); b > longest {
 			longest = b
 		}
 	}
