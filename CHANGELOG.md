@@ -22,12 +22,24 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
-### Changed
+## [0.12.1] - 2026-12-23
 
-- `config/samples/fault-watch.yaml` names a published `host-health` image that
-  has the watch mode, by digest, where it said `REPLACE-ME`.
-- The thermal-cycle samples name the `v0.12.0-unverified` `host-health` and
-  `thermal-soak` images, where they named the v0.11.2 ones.
+A run can no longer end Passed on a fault watch alone, and a required watch that
+cannot watch stops the run at the start. Only the operator, the samples and the
+documents change since v0.12.0: no CRD, no runner source and no default runner
+pin.
+
+**Read before upgrading.**
+
+- Set `spec.runner.image` on the BurnInTest your `spec.faultWatch` names, if it
+  names none. A required watch on the default `host-health` image is now refused
+  before any pod starts, so the run tests nothing until the image is set. Use the
+  image `config/samples/fault-watch.yaml` names, or your own build.
+- A run whose required tests all skipped on a node, or whose tests are all
+  `required: false`, now ends Error with reason `NoEvidence` when a passing
+  required watch used to make it Passed. Read again any earlier Passed from such a
+  profile: the watch saw no fault, and no required test measured the node.
+- Coming from v0.11.x, read v0.12.0's notes too.
 
 ### Fixed
 
@@ -43,6 +55,45 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
   finds no bad nodes until `spec.runner.image` is set on the watch's BurnInTest.
   A node with no known vendor is not refused when the watch has
   `runner.imagesByVendor`: its image is picked when the run reaches it (#1275).
+
+### Changed
+
+- `config/samples/fault-watch.yaml` names a published `host-health` image that
+  has the watch mode, by digest, where it said `REPLACE-ME`.
+- The thermal-cycle samples name the `v0.12.0-unverified` `host-health` and
+  `thermal-soak` images, where they named the v0.11.2 ones.
+
+### Known issues
+
+- No watched run has Passed on hardware yet.
+- A required watch that sets both `runner.image` and `runner.imagesByVendor` is
+  not checked on a node with no known vendor. If that image has no watch mode,
+  the run tests every node and then ends Error (#1277).
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
 
 ## [0.12.0] - 2026-12-23
 
@@ -1305,7 +1356,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.1...v0.11.2

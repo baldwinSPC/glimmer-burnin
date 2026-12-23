@@ -57,7 +57,7 @@ spec:
       terminationGracePeriodSeconds: 15
       containers:
         - name: agent
-          image: ghcr.io/baldwinspc/glimmer-burnin:v0.12.0
+          image: ghcr.io/baldwinspc/glimmer-burnin:v0.12.1
           command: ["/burnin", "agent"]
           args:
             - --socket=/run/glimmer-burnin/agent.sock

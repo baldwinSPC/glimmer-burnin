@@ -63,7 +63,7 @@ are installing, apply the `crds/` directory of that release. From a checkout of
 the release tag:
 
 ```sh
-git checkout v0.12.0
+git checkout v0.12.1
 kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
 
@@ -72,7 +72,7 @@ the first release that publishes the chart** (see below); until then, use the
 checkout form above:
 
 ```sh
-helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.12.0 \
+helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.12.1 \
   | kubectl apply --server-side --force-conflicts -f -
 ```
 
