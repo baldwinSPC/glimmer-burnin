@@ -9,6 +9,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -295,6 +296,57 @@ func TestFaultWatch_AnOptionalWatchDoesNotDecideTheRun(t *testing.T) {
 	}
 	if fw := faultWatchResult(run, "spark-a"); fw == nil || fw.Phase != burninv1alpha1.RunError {
 		t.Errorf("watch result = %+v, want it recorded as an Error", fw)
+	}
+}
+
+// A watch that passed is not a test that passed (#1274): it never makes up a
+// node's minimumEvidence, and it takes nothing away from tests that do.
+func TestFaultWatch_APassedWatchIsNoEvidenceForItsNode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code    int
+		stdout  string
+		minimum *int32
+		want    burninv1alpha1.RunPhase
+	}{
+		"the only test skipped":              {2, "FP4_GEMM_SKIP: not this part\n", nil, burninv1alpha1.RunError},
+		"the only test passed":               {0, fp4Stdout, nil, burninv1alpha1.RunPassed},
+		"one test passed where two are owed": {0, fp4Stdout, int32p(2), burninv1alpha1.RunError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := watchProfile("acceptance", testRef("only"))
+			p.Spec.MinimumEvidence = tc.minimum
+			h := newHarness(t, gb10Node("spark-a"), smokeTest("only"), watchTest(), p, newRun("run1", "acceptance", "spark-a"))
+			t0 := h.nowVal
+			h.reconcile("run1")
+			h.reconcile("run1")
+			w := h.watchers("run1")["spark-a"]
+			h.startPod(w)
+			pod := h.pods("run1")["spark-a"]
+			h.startPod(pod)
+			h.reconcile("run1")
+			h.nowVal = t0.Add(20 * time.Second)
+			reason := "Completed"
+			if tc.code != 0 {
+				reason = "Error"
+			}
+			h.finishPod(pod, tc.code, tc.stdout, reason)
+			h.reconcile("run1") // harvest the test before the report that covers it
+			h.logs[w.Name] = watchLog(t0.Add(25*time.Second), 0)
+			h.nowVal = t0.Add(26 * time.Second)
+			h.reconcileUntilSettled("run1")
+
+			run := h.run("run1")
+			if fw := faultWatchResult(run, "spark-a"); fw == nil || fw.Phase != burninv1alpha1.RunPassed {
+				t.Fatalf("watch result = %+v, want Passed: the case needs a watch that passed", fw)
+			}
+			if run.Status.Phase != tc.want {
+				t.Errorf("run phase = %q, want %q", run.Status.Phase, tc.want)
+			}
+			c := meta.FindStatusCondition(run.Status.Conditions, burninv1alpha1.ConditionEvidenceSufficient)
+			if short := c != nil && c.Status == metav1.ConditionFalse && c.Reason == burninv1alpha1.ReasonNoEvidence; short != (tc.want == burninv1alpha1.RunError) {
+				t.Errorf("EvidenceSufficient = %+v for a run that should be %s", c, tc.want)
+			}
+		})
 	}
 }
 

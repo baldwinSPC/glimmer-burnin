@@ -29,6 +29,12 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 - The thermal-cycle samples name the `v0.12.0-unverified` `host-health` and
   `thermal-soak` images, where they named the v0.11.2 ones.
 
+### Fixed
+
+- A passing `spec.faultWatch` no longer counts towards `minimumEvidence`. A node
+  whose required tests were all skipped now ends the run Error with reason
+  `NoEvidence`, watched or not (#1274).
+
 ## [0.12.0] - 2026-12-23
 
 The run-scoped fault watch now reaches a verdict, and soaks with long logs run to

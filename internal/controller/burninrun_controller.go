@@ -2544,11 +2544,15 @@ func (r *BurnInRunReconciler) finalize(ctx context.Context, run *burninv1alpha1.
 }
 
 // nodesWithoutEvidence adapts the run's results to verdict.NodesWithoutEvidence,
-// the rule pkg/localrun applies too.
+// the rule pkg/localrun applies too. The run's fault watch is no evidence: it
+// applies no load and measures nothing the profile's tests asked for (#1274).
 func nodesWithoutEvidence(run *burninv1alpha1.BurnInRun, p *plan) []string {
 	req := p.requiredByName()
 	ev := make([]verdict.Evidence, 0, len(run.Status.Results))
 	for _, res := range run.Status.Results {
+		if p.FaultWatch != nil && res.Name == p.FaultWatch.Name {
+			continue
+		}
 		ev = append(ev, verdict.Evidence{
 			// A synthetic result has no test behind it and is never required
 			// evidence; its Error has already decided the phase anyway.
