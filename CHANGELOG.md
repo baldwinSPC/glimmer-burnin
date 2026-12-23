@@ -22,14 +22,6 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
-## [0.11.3] - 2026-12-22
-
-A patch release cut from `main`, so it carries v0.11.2's module-zip fix (as
-#1262 on `main`) and the operator, CLI and runner-source changes merged since
-v0.11.1. Its reason is #1264: a prepare step's copy no longer fails on a source
-image whose files belong to a group the copy cannot keep, so `dcgm-diag`'s
-prepare runs on hardware. It changes no default runner pin and no CRD.
-
 ### Added
 
 - `burnin compare --drift` fits one segmented soak across its segments, one
@@ -48,20 +40,12 @@ prepare runs on hardware. It changes no default runner pin and no CRD.
 
 ### Fixed
 
-- A prepare step's initContainer copies with GNU `cp -R -P
-  --preserve=mode,timestamps,links` instead of `cp -a`. It runs as the source
-  image's root with every capability dropped, so `cp -a` exited 1 on the chown
-  it could not do, and copying Ubuntu 22.04's `/usr` out of the DCGM image ended
-  `dcgm-diag` in Error (PodInitializing). BusyBox `cp`, which has no
-  `--preserve`, keeps `cp -a`. The security context is unchanged (#1263, #1264).
 - A soak whose log outgrows the 2000-line harvest window is read from the
   truncated tail, so its heartbeat no longer freezes and it is no longer killed
   as `HeartbeatLost` (#1237, #1242).
 - Fault watchers are listed uncached, so the owned-only pod cache cannot hide
   them (#1232, #1243), and the fault watch no longer gates node-state metrics it
   does not read, which failed a clean node (#1239, #1245).
-- The colon-named sysfs fixtures stay out of the module zip, as in v0.11.2
-  (#1261, #1262).
 
 ### Changed
 
@@ -79,6 +63,21 @@ and its pin moved.
   given to the pod, where it used to fail it (#1244).
 - `clockprobe-rocm` carries a gfx1151 hardware capture and tests its parsers
   against it (#1240).
+
+## [0.11.3] - 2026-12-22
+
+A patch release on v0.11.2 so that `dcgm-diag`'s prepare step runs. v0.11.3 is
+v0.11.2 with that fix only, cut on a branch from v0.11.2: it changes no default
+runner pin and no CRD, and carries nothing merged to `main` since v0.11.1.
+
+### Fixed
+
+- A prepare step's initContainer copies with GNU `cp -R -P
+  --preserve=mode,timestamps,links` instead of `cp -a`. It runs as the source
+  image's root with every capability dropped, so `cp -a` exited 1 on the chown
+  it could not do, and copying Ubuntu 22.04's `/usr` out of the DCGM image ended
+  `dcgm-diag` in Error (PodInitializing). BusyBox `cp`, which has no
+  `--preserve`, keeps `cp -a`. The security context is unchanged (#1263, #1264).
 
 ### Known issues
 

@@ -26,9 +26,8 @@ the `burnin` CLI only. Their `ci.yml` is v0.10.4's, and no operator image was
 published for either tag, so the newest operator before v0.11.0 is v0.10.4.
 
 v0.11.2 was cut on the `claude/release-v0.11.2` branch from v0.11.1, with #1262
-only; its `ci.yml` is v0.11.1's. v0.11.3 is cut from `main` and contains
-everything v0.11.2 does. Their `ci.yml` pins the same envtest and kind versions
-as v0.11.0's.
+only, and v0.11.3 on the `claude/release-v0.11.3-patch` branch from v0.11.2,
+with #1264 only. Their `ci.yml` is v0.11.1's.
 
 From the first release cut after this was added, CI pins the e2e node image
 (digest in `ci.yml`); v0.11.0 pins
@@ -96,7 +95,7 @@ Kinds with no default image in any release need `spec.runner.image` (see
 fingerprint-probe, fabric-soak, power-swing, memory-retention, xpu-diag and
 cpu-bench.
 
-### Current defaults (v0.11.3)
+### Current defaults (v0.11.1)
 
 This table is checked against `pkg/runnerimages` by
 `hack/changelog`: it fails CI if a default image is missing here or if a tag

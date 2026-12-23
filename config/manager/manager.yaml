@@ -102,7 +102,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: manager
-          image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.3
+          image: ghcr.io/baldwinspc/glimmer-burnin:v0.11.1
           args:
             - --leader-elect
             - --metrics-bind-address=:8080
@@ -110,7 +110,7 @@ spec:
             # The init step that checks a disk-io or disk-soak scratch hostPath
             # is writable by the runner's uid, run from this same image (it
             # carries /burnin). Keep it on the manager's own tag.
-            - --hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:v0.11.3
+            - --hostpath-probe-image=ghcr.io/baldwinspc/glimmer-burnin:v0.11.1
           env:
             # Two things need the operator's own namespace and neither may
             # guess at it: the leader-election Lease (the RoleBinding above
