@@ -96,8 +96,9 @@ It is not granted:
 The agent reads NVIDIA devices through NVML in its own process. It `dlopen`s
 the driver's `libnvidia-ml.so.1` at run time and never links it, as the CUDA
 runners do (`runners/common/nvml_dynamic.h`). It reads temperature and power
-for the snapshot, and the ECC, row-remap and PCIe-link fields of the
-`nvidiamem` node-telemetry source.
+for the snapshot, and one read per sample for the `gpu` and `nvidiamem`
+[node-telemetry sources](node-telemetry.md#nvidia-devices): temperature, memory
+temperature, power, ECC, row remap and PCIe link.
 
 Go reaches `dlopen` only through cgo. So the operator image builds `/burnin`
 with cgo, on the glibc distroless base `gcr.io/distroless/cc-debian13`, pinned
@@ -347,8 +348,7 @@ This is part of #647. Each item below is a follow-up:
 
 - **In-process NVML in the DaemonSet.** The reader is in place
   ([above](#in-process-nvml)), but the DaemonSet does not yet ask the
-  container toolkit to inject `libnvidia-ml`. The `gpu.*` node-telemetry
-  fields do not read NVML yet either. Both still need a run on NVIDIA
+  container toolkit to inject `libnvidia-ml`. It still needs a run on NVIDIA
   hardware.
 
 The implementation language is settled: the decision record

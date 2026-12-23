@@ -42,6 +42,11 @@ import (
 // the first read has finished records every device unreadable with that
 // reason, never a zero.
 //
+// The gpu source (gpu.go) reads the same cache, so one NVML read, or one
+// nvidia-smi process, serves both. Temperature and power move faster than ECC
+// state, so gpu asks for a new read on every sample, and gets one only while
+// NVML is answering: nvidia-smi still runs at most once per nvidiaMemRefresh.
+//
 // The rules are the runners': ECC switched off is unreadable (its counters are
 // not a measurement, and turning ECC off must not pass an ECC gate); a part
 // with no ECC subsystem is unreadable with that reason, which the window fold
@@ -66,21 +71,26 @@ func init() {
 		f.Source, f.Instance = "nvidiamem", "device"
 		RegisterField(f)
 	}
-	RegisterCollector(&nvidiaMemCollector{query: queryNvidiaSMI, nvml: nvml.Default().Read, now: time.Now})
+	RegisterCollector(nvidiaReads)
 }
 
-// nvidiaMemColumns are the nvidia-smi --query-gpu fields, in order. Every one
-// predates the remapper (R450), so no driver this project supports rejects the
-// query as a whole.
+// nvidiaReads is the one cache of NVIDIA readings in the process: this
+// source's collector, which the gpu source also reads.
+var nvidiaReads = &nvidiaMemCollector{query: queryNvidiaSMI, nvml: nvml.Default().Read, now: time.Now, wait: nvmlWait}
+
+// nvidiaMemColumns are the nvidia-smi --query-gpu fields, in order, for this
+// source and for gpu. Every one predates the remapper (R450), so no driver this
+// project supports rejects the query as a whole.
 var nvidiaMemColumns = []string{
 	"pci.bus_id", "ecc.mode.current",
 	"ecc.errors.corrected.volatile.total", "ecc.errors.uncorrected.volatile.total",
 	"remapped_rows.pending", "remapped_rows.failure",
 	"pcie.link.gen.current", "pcie.link.gen.max", "pcie.link.width.current", "pcie.link.width.max",
+	"temperature.gpu", "temperature.memory", "power.draw",
 }
 
-// nvidiaMemFields maps a column to the field it fills; the first two columns
-// are the device and the ECC mode.
+// nvidiaMemFields maps a column to the nvidiamem field it fills; the first two
+// columns are the device and the ECC mode, and nvidiaGPUFields has the rest.
 var nvidiaMemFields = map[string]string{
 	"ecc.errors.corrected.volatile.total":   "nvidiamem.eccCorrected",
 	"ecc.errors.uncorrected.volatile.total": "nvidiamem.eccUncorrected",
@@ -100,12 +110,19 @@ var eccColumns = map[string]bool{
 
 const (
 	// nvidiaMemRefresh is how old the cached read may get before the next one
-	// starts. ECC and remap state change rarely; five seconds still puts several
-	// reads inside the shortest test window.
+	// starts, unless gpu asks sooner. ECC and remap state change rarely; five
+	// seconds still puts several reads inside the shortest test window.
 	nvidiaMemRefresh = 5 * time.Second
 	// nvidiaMemTimeout bounds one nvidia-smi call. A hung call leaves the cache
 	// at its last read, which ages, rather than stalling the sampler.
 	nvidiaMemTimeout = 60 * time.Second
+	// nvmlWait is how long a gpu sample waits for the read it started: enough
+	// for NVML to answer, so the sample carries its own reading, and short
+	// enough that a slow nvmlInit does not stall the sampler.
+	nvmlWait = 250 * time.Millisecond
+	// nvidiaHung is how long a read may be outstanding before gpu stops
+	// reporting the one before it as the device's temperature and power.
+	nvidiaHung = 3 * nvidiaMemRefresh
 )
 
 func queryNvidiaSMI(ctx context.Context) ([]byte, error) {
@@ -129,13 +146,17 @@ type nvidiaMemCollector struct {
 	// nvml reads in process; nil reads nvidia-smi only.
 	nvml nvml.ReadFunc
 	now  func() time.Time
+	// wait bounds how long collectLive waits for the read it started.
+	wait time.Duration
 
 	mu       sync.Mutex
 	rows     map[string]nvidiaRow // normalised PCI address -> the device's cells
 	err      error
 	at       time.Time
 	have     bool
+	viaNVML  bool // the last completed read came from NVML
 	inflight bool
+	started  time.Time // when the read in flight began
 }
 
 func (*nvidiaMemCollector) Name() string { return "nvidiamem" }
@@ -149,29 +170,84 @@ func (c *nvidiaMemCollector) Collect(ctx context.Context, env Env, s *Sample) {
 		return
 	}
 
-	c.mu.Lock()
-	if !c.inflight && (!c.have || c.now().Sub(c.at) >= nvidiaMemRefresh) {
-		c.inflight = true
-		// The read outlives this Collect call, so it keeps the sample's values
-		// but not its cancellation; nvidiaMemTimeout bounds it instead.
-		go c.refresh(context.WithoutCancel(ctx), addrs)
-	}
-	have, rows, err := c.have, c.rows, c.err
-	c.mu.Unlock()
+	c.start(ctx, addrs, nvidiaMemRefresh)
+	c.emit(s, addrs, nvidiaMemFields)
+}
 
+// collectLive is Collect for the gpu source: the same cache, read afresh on
+// every sample while NVML is answering.
+func (c *nvidiaMemCollector) collectLive(ctx context.Context, addrs []string, s *Sample) {
+	c.mu.Lock()
+	maxAge, wait := nvidiaMemRefresh, !c.have
+	if c.viaNVML {
+		maxAge, wait = 0, true
+	}
+	c.mu.Unlock()
+	if done := c.start(ctx, addrs, maxAge); done != nil && wait {
+		t := time.NewTimer(c.wait)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	}
+
+	c.mu.Lock()
+	out := c.now().Sub(c.started)
+	hung := c.have && c.inflight && out > nvidiaHung
+	c.mu.Unlock()
+	if hung {
+		for _, addr := range addrs {
+			unreadAll(s, addr, fmt.Sprintf("the NVIDIA read started %s ago has not finished", out.Round(time.Second)), nvidiaGPUFields)
+		}
+		return
+	}
+	c.emit(s, addrs, nvidiaGPUFields)
+}
+
+// start begins a read in the background when none is in flight and the last
+// one is at least maxAge old. It returns a channel closed when that read has
+// landed, or nil when it started none.
+func (c *nvidiaMemCollector) start(ctx context.Context, addrs []string, maxAge time.Duration) <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inflight || (c.have && c.now().Sub(c.at) < maxAge) {
+		return nil
+	}
+	c.inflight, c.started = true, c.now()
+	done := make(chan struct{})
+	// The read outlives this Collect call, so it keeps the sample's values
+	// but not its cancellation; nvidiaMemTimeout bounds it instead.
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		defer close(done)
+		c.refresh(ctx, addrs)
+	}()
+	return done
+}
+
+// emit writes the last completed read into s, for the columns in fields.
+func (c *nvidiaMemCollector) emit(s *Sample, addrs []string, fields map[string]string) {
+	c.mu.Lock()
+	have, rows, err, viaNVML := c.have, c.rows, c.err, c.viaNVML
+	c.mu.Unlock()
 	for _, addr := range addrs {
 		switch {
 		case !have:
-			unreadAll(s, addr, c.firstRead())
+			unreadAll(s, addr, c.firstRead(), fields)
 		case err != nil:
-			unreadAll(s, addr, err.Error())
+			unreadAll(s, addr, err.Error(), fields)
 		default:
 			row, ok := rows[addr]
-			if !ok {
-				unreadAll(s, addr, "nvidia-smi did not list this device")
-				continue
+			switch {
+			case ok:
+				emitNvidiaRow(s, addr, row, fields)
+			case viaNVML:
+				unreadAll(s, addr, "NVML did not return this device", fields)
+			default:
+				unreadAll(s, addr, "nvidia-smi did not list this device", fields)
 			}
-			emitNvidiaRow(s, addr, row)
 		}
 	}
 }
@@ -196,6 +272,7 @@ func (c *nvidiaMemCollector) refresh(ctx context.Context, addrs []string) {
 			}
 		}
 	}
+	viaNVML := rows != nil
 	var err error
 	if rows == nil {
 		var out []byte
@@ -214,11 +291,11 @@ func (c *nvidiaMemCollector) refresh(ctx context.Context, addrs []string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.rows, c.err, c.at, c.have, c.inflight = rows, err, c.now(), true, false
+	c.rows, c.err, c.at, c.have, c.viaNVML, c.inflight = rows, err, c.now(), true, viaNVML, false
 }
 
-func unreadAll(s *Sample, addr, reason string) {
-	for _, f := range nvidiaMemFields {
+func unreadAll(s *Sample, addr, reason string, fields map[string]string) {
+	for _, f := range fields {
 		s.Unread(f, addr, reason)
 	}
 }
@@ -258,6 +335,9 @@ func smiRow(row []string) nvidiaRow {
 	for i := 2; i < len(nvidiaMemColumns); i++ {
 		col := nvidiaMemColumns[i]
 		v, why := smiNumber(row[i])
+		if col == "temperature.memory" && why == "" && v <= 0 {
+			why = fmt.Sprintf("%g °C is not a measurement", v) // pkg/nvml's rule
+		}
 		c := nvidiaCell{v: v}
 		if why != "" {
 			c = nvidiaCell{why: col + ": " + why, absent: notSupported(strings.ToLower(strings.TrimSpace(row[i])))}
@@ -287,6 +367,9 @@ func nvmlRow(r nvml.Reading) nvidiaRow {
 		"pcie.link.gen.max":                     r.PCIeGenMax,
 		"pcie.link.width.current":               r.PCIeWidth,
 		"pcie.link.width.max":                   r.PCIeWidthMax,
+		"temperature.gpu":                       r.TemperatureC,
+		"temperature.memory":                    r.MemoryTempC,
+		"power.draw":                            r.PowerW,
 	} {
 		switch v.State {
 		case nvml.Read:
@@ -300,10 +383,8 @@ func nvmlRow(r nvml.Reading) nvidiaRow {
 	return out
 }
 
-func emitNvidiaRow(s *Sample, addr string, row nvidiaRow) {
-	for i := 2; i < len(nvidiaMemColumns); i++ {
-		col := nvidiaMemColumns[i]
-		f := nvidiaMemFields[col]
+func emitNvidiaRow(s *Sample, addr string, row nvidiaRow, fields map[string]string) {
+	for col, f := range fields {
 		if eccColumns[col] && row.eccWhy != "" {
 			if row.eccAbsent {
 				// No ECC on this part, or switched off: nothing to read.

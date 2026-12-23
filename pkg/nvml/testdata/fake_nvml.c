@@ -12,13 +12,17 @@
 // Copyright the Glimmer authors.
 //
 // Two devices:
-//   0000:01:00.0  every read answers: 45 C, 120500 mW, ECC on, 3 corrected and
-//                 1 uncorrected volatile errors, a remap pending, PCIe 4 of 5
-//                 and x8 of x16.
-//   0000:02:00.0  no ECC subsystem and no temperature sensor (NOT_SUPPORTED),
+//   0000:01:00.0  every read answers: 45 C, memory 62 C, 120500 mW, ECC on, 3
+//                 corrected and 1 uncorrected volatile errors, a remap
+//                 pending, PCIe 4 of 5 and x8 of x16.
+//   0000:02:00.0  no ECC subsystem and no temperature sensors (NOT_SUPPORTED),
 //                 and a power read that finds the GPU lost.
 // Any other bus id is NOT_FOUND. Built with -DNO_INIT it lacks nvmlInit, and
-// with -DINIT_FAILS its nvmlInit answers DRIVER_NOT_LOADED.
+// with -DINIT_FAILS its nvmlInit answers DRIVER_NOT_LOADED. For
+// nvmlDeviceGetFieldValues, -DNO_FIELDS leaves it out, -DFIELDS_FAIL makes the
+// whole call find the GPU lost, -DFIELD_UNTOUCHED makes it succeed without
+// filling the value in, and -DFIELD_TYPE_UNKNOWN tags the value with a type no
+// header defines.
 
 #include <string.h>
 
@@ -60,6 +64,33 @@ int nvmlDeviceGetTemperature(nvmlDevice_t d, int sensor, unsigned int *t) {
   *t = 45;
   return 0;
 }
+
+#ifndef NO_FIELDS
+typedef struct {
+  unsigned int fieldId, scopeId;
+  long long timestamp, latencyUsec;
+  int valueType, nvmlReturn;
+  union { double dVal; unsigned int uiVal; unsigned long long ullVal; } value;
+} nvmlFieldValue_t;
+
+int nvmlDeviceGetFieldValues(nvmlDevice_t d, int n, nvmlFieldValue_t *v) {
+#ifdef FIELDS_FAIL
+  return 15;
+#endif
+#ifdef FIELD_UNTOUCHED
+  return 0;
+#endif
+  for (int i = 0; i < n; i++) {
+    v[i].nvmlReturn = v[i].fieldId != 82 ? 2 : dev(d) != 1 ? 3 : 0;
+    v[i].valueType = 1;
+#ifdef FIELD_TYPE_UNKNOWN
+    v[i].valueType = 42;
+#endif
+    v[i].value.uiVal = 62;
+  }
+  return 0;
+}
+#endif
 
 int nvmlDeviceGetPowerUsage(nvmlDevice_t d, unsigned int *mw) {
   if (dev(d) != 1) return 15;

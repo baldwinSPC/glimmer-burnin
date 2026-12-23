@@ -1,10 +1,10 @@
 # Node telemetry
 
 One sampler reads the node during every test: CPU, DRAM (EDAC), host machine
-checks, NVMe, NIC, thermal zones, the RDMA fabric, the accelerators' hwmon
-devices, amdgpu RAS counters and NVIDIA memory health. Each test's window of that
-series is filed with its results, and window aggregates join the test's metrics
-so a profile can gate them (#949).
+checks, NVMe, NIC, thermal zones, the RDMA fabric, the accelerators'
+temperature and power, amdgpu RAS counters and NVIDIA memory health. Each
+test's window of that series is filed with its results, and window aggregates
+join the test's metrics so a profile can gate them (#949).
 
 The GPU soak runners still sample their own devices every 250 ms into their
 `telemetry.jsonl` artifact. This is the node's series beside it, and it runs
@@ -94,10 +94,10 @@ name and ignores names it does not know.
 | `nvme.tempAlarm` | gauge | nvme | `nvme` hwmon `temp1_alarm` | `nodeNvmeTempAlarm` (Max) |
 | `nic.tempC` | gauge | netdev | hwmon under `/sys/class/net/<dev>/device` | `nodeNicTempC` (Max) |
 | `thermal.zoneTempC` | gauge | zone | `/sys/class/thermal/thermal_zoneN/temp` | `nodeThermalZoneTempC` (Max) |
-| `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge | series only |
-| `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction | `nodeGpuJunctionTempC` (Max) |
-| `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem | `nodeGpuMemTempC` (Max) |
-| `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input` | `nodeGpuPowerW` (Max) |
+| `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge; NVML `nvmlDeviceGetTemperature`, else `nvidia-smi` `temperature.gpu` | series only |
+| `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction; absent on NVIDIA | `nodeGpuJunctionTempC` (Max) |
+| `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem; NVML `NVML_FI_DEV_MEMORY_TEMP`, else `nvidia-smi` `temperature.memory` | `nodeGpuMemTempC` (Max) |
+| `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input`; NVML `nvmlDeviceGetPowerUsage`, else `nvidia-smi` `power.draw` | `nodeGpuPowerW` (Max) |
 | `mce.correctedErrors`, `mce.uncorrectedErrors` | counter | — | `/dev/kmsg` lines classified by `pkg/kernsig` | `nodeMceCorrectedErrors`, `nodeMceUncorrectedErrors` (Sum of increase) |
 | `powermeter.gracePowerW` | gauge | package | ACPI power meter "Grace Power Socket N" | `nodeGracePowerW` (Max) |
 | `fabric.errors` | counter | port | error-class counters of every ACTIVE RDMA port (`internal/fabriccounters`) | `nodeFabricErrors` (Sum of increase) |
@@ -121,12 +121,45 @@ samples fell in the window), `nodeTelemetryUnreadable` (how many reads failed,
 summed over samples; 0 when every source the node has answered every time) and
 `nodeTelemetryAbsent` (how many distinct fields the node does not have).
 
-NVIDIA devices are listed as absent in the `gpu.*` fields, with a reason,
-until the in-process NVML reader is wired into that source too. Their memory
-health is in the `nvidiamem` fields. A binary built with cgo, such as the node
-agent, reads those through NVML in process (`pkg/nvml`). Any other binary, or
-one on a node without `libnvidia-ml`, reads them with `nvidia-smi`. Both paths
-apply the same rules.
+### NVIDIA devices
+
+The `gpu` and `nvidiamem` sources share one read of the node's NVIDIA devices.
+A binary built with cgo reads NVML in process (`pkg/nvml`). Any other binary,
+or one on a node without `libnvidia-ml`, runs one `nvidia-smi` query for the
+whole node. Both paths apply the same rules.
+
+- **NVML** is read once per sample. A sample waits up to 250 ms for its read,
+  and after that carries the last one that finished.
+- **`nvidia-smi`** runs at most once every 5 seconds. Every sample until the
+  next run finishes carries the same temperature and power.
+- **A read that hangs** for more than 15 seconds makes temperature and power
+  unreadable until it returns.
+
+What each NVIDIA field holds:
+
+- `gpu.edgeTempC` is NVML's GPU temperature (`NVML_TEMPERATURE_GPU`), which
+  `nvidia-smi` documents as the GPU's average temperature.
+- `gpu.junctionTempC` is absent. The GPU temperature is not a hotspot reading,
+  so it is not copied here, where it could pass a ceiling the hotspot had
+  crossed. NVML 13.4 added a hotspot sensor (`NVML_TEMPERATURE_GPU_MAX`). The
+  sampler does not read it yet.
+- `gpu.memTempC` is absent on a part whose driver answers "not supported". The
+  captured RTX PRO 6000 runs (driver 595.112.07) report no memory temperature.
+  An answer of 0 °C or below is unreadable: NVML answers 0 on some parts that
+  have no memory sensor, and a 0 would pass any ceiling.
+- `gpu.powerW` is the power draw. It is a one-second average on Ampere and
+  later parts other than GA100, and an instantaneous reading on the rest.
+
+A device on the PCI bus that NVML or `nvidia-smi` does not return is
+unreadable in every one of these fields. So is every NVIDIA device when
+neither source answers.
+
+| Binary | NVIDIA source |
+|---|---|
+| Node agent in the operator image | Built with cgo, so NVML. The DaemonSet does not yet ask for the driver's libraries and the image has no `nvidia-smi`, so there both fail and the fields are unreadable. |
+| Released `burnin` CLI (`burnin run`, or `burnin agent` under systemd) | Built without cgo, so `nvidia-smi`. |
+| `burnin` built from source with a C compiler | NVML, with `nvidia-smi` as the fallback. |
+| Fault-watch pod (host-health) | None. It does not run this sampler, so it adds no `node*` metric. |
 
 ## How the verdict reads it
 

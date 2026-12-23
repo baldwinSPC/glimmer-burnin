@@ -19,6 +19,7 @@ func (noLib) Open() error {
 }
 func (noLib) DeviceByPCIBusID(string) (Device, Return)       { return 0, ErrUninitialized }
 func (noLib) Temperature(Device) (uint32, Return)            { return 0, ErrUninitialized }
+func (noLib) MemoryTemperature(Device) (float64, Return)     { return 0, ErrUninitialized }
 func (noLib) PowerUsage(Device) (uint32, Return)             { return 0, ErrUninitialized }
 func (noLib) EccModeCurrent(Device) (uint32, Return)         { return 0, ErrUninitialized }
 func (noLib) VolatileEccTotal(Device, bool) (uint64, Return) { return 0, ErrUninitialized }

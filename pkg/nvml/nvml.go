@@ -70,6 +70,10 @@ type Lib interface {
 	DeviceByPCIBusID(busID string) (Device, Return)
 	// Temperature is nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU), °C.
 	Temperature(Device) (uint32, Return)
+	// MemoryTemperature is the NVML_FI_DEV_MEMORY_TEMP field value from
+	// nvmlDeviceGetFieldValues, °C. Its Return is the call's own when that
+	// failed, else the field's: the call succeeds even when the field did not.
+	MemoryTemperature(Device) (float64, Return)
 	// PowerUsage is nvmlDeviceGetPowerUsage, milliwatts.
 	PowerUsage(Device) (uint32, Return)
 	// EccModeCurrent is the current mode from nvmlDeviceGetEccMode: 1 on, 0 off.
@@ -129,8 +133,13 @@ const (
 // only when Ecc is EccEnabled; otherwise they are left Failed with the mode as
 // the reason, and a caller decides from Ecc whether that is n/a.
 type Reading struct {
+	// TemperatureC is NVML_TEMPERATURE_GPU, the die's temperature. It is not
+	// the hotspot.
 	TemperatureC Value
-	PowerW       Value
+	// MemoryTempC is the device memory's own sensor, which many parts lack. An
+	// answer of 0 °C or below is Failed: NVML succeeds with 0 on some of them.
+	MemoryTempC Value
+	PowerW      Value
 
 	Ecc    EccMode
 	EccWhy string // why Ecc is not EccEnabled
@@ -213,6 +222,11 @@ func (r *Reader) readOne(addr string) Reading {
 	var g Reading
 	g.TemperatureC = r.u32(r.lib.Temperature(dev))
 	g.TemperatureC.Why = prefix("nvmlDeviceGetTemperature", g.TemperatureC.Why)
+	g.MemoryTempC = r.f64(r.lib.MemoryTemperature(dev))
+	if v := g.MemoryTempC; v.State == Read && v.V <= 0 {
+		g.MemoryTempC = Value{State: Failed, Why: fmt.Sprintf("%g °C is not a measurement", v.V)}
+	}
+	g.MemoryTempC.Why = prefix("nvmlDeviceGetFieldValues(NVML_FI_DEV_MEMORY_TEMP)", g.MemoryTempC.Why)
 	g.PowerW = r.u32(r.lib.PowerUsage(dev))
 	g.PowerW.Why = prefix("nvmlDeviceGetPowerUsage", g.PowerW.Why)
 	if g.PowerW.State == Read {
@@ -265,7 +279,7 @@ func (r *Reader) readOne(addr string) Reading {
 func allFailed(why string) Reading {
 	f := Value{State: Failed, Why: why}
 	return Reading{
-		TemperatureC: f, PowerW: f, Ecc: EccUnknown, EccWhy: why,
+		TemperatureC: f, MemoryTempC: f, PowerW: f, Ecc: EccUnknown, EccWhy: why,
 		EccCorrected: f, EccUncorrected: f, RemapPending: f, RemapFailure: f,
 		PCIeGen: f, PCIeGenMax: f, PCIeWidth: f, PCIeWidthMax: f,
 	}
@@ -298,6 +312,14 @@ func (r *Reader) u64(v uint64, rc Return) Value {
 	out := r.classify(rc)
 	if out.State == Read {
 		out.V = float64(v)
+	}
+	return out
+}
+
+func (r *Reader) f64(v float64, rc Return) Value {
+	out := r.classify(rc)
+	if out.State == Read {
+		out.V = v
 	}
 	return out
 }

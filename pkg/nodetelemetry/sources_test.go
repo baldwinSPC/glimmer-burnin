@@ -258,12 +258,19 @@ func TestGPUCollector(t *testing.T) {
 		"bus/pci/devices/0000:00:1f.0/class":                    "0x060100",
 		"bus/pci/devices/0000:00:1f.0/vendor":                   "0x8086",
 	})
-	s := collect(t, gpuCollector{}, root)
+	lib := &fakeNVML{devs: map[string]*fakeGPU{nv: {temp: 45, mem: 62, mW: 120500}}}
+	s := collect(t, gpuCollector{nvidia: newNVIDIA(lib, nil, nil)}, root)
 	wantValue(t, s, "gpu.edgeTempC[device="+amd+"]", 40)
 	wantValue(t, s, "gpu.junctionTempC[device="+amd+"]", 52)
 	wantAbsent(t, s, "gpu.memTempC[device="+amd+"]", "no temperature labelled mem")
 	wantValue(t, s, "gpu.powerW[device="+amd+"]", 512)
 	wantAbsent(t, s, "gpu.junctionTempC[device="+nv+"]", "NVML")
+	wantValue(t, s, "gpu.edgeTempC[device="+nv+"]", 45)
+	wantValue(t, s, "gpu.memTempC[device="+nv+"]", 62)
+	wantValue(t, s, "gpu.powerW[device="+nv+"]", 120.5)
+	if len(lib.asked) != 1 || lib.asked[0] != nv {
+		t.Errorf("NVML was asked for %q, want only the NVIDIA device", lib.asked)
+	}
 	wantAbsent(t, s, "gpu.powerW[device="+bare+"]", "no amdgpu hwmon")
 	for k := range s.Unreadable {
 		if strings.Contains(k, "1f.0") {

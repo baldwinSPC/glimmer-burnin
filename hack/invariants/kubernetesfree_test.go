@@ -74,8 +74,8 @@ var kubernetesFree = []string{
 	// not run this operator — an RMA desk, another site — and the tool that
 	// makes it runs on a bare host.
 	"pkg/sanitize",
-	// Kubernetes-free because the node agent, the fault-watch pod and
-	// `burnin run` on a bare host all embed the one node sampler (#949).
+	// Kubernetes-free because the node agent and `burnin run` on a bare host
+	// both embed the one node sampler (#949).
 	"pkg/nodetelemetry",
 	// Kubernetes-free so a consumer can judge stored envelopes against a
 	// baseline without linking the operator (#536).

@@ -5,6 +5,7 @@ package nvml
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,8 @@ import (
 type fakeDev struct {
 	temp, power      uint32
 	tempRC, powerRC  Return
+	memTemp          float64
+	memTempRC        Return
 	ecc              uint32
 	eccRC            Return
 	corr, unc        uint64
@@ -58,7 +61,10 @@ func (f *fakeLib) DeviceByPCIBusID(id string) (Device, Return) {
 	return Device(len(f.order)), Success
 }
 func (f *fakeLib) Temperature(d Device) (uint32, Return) { return f.dev(d).temp, f.dev(d).tempRC }
-func (f *fakeLib) PowerUsage(d Device) (uint32, Return)  { return f.dev(d).power, f.dev(d).powerRC }
+func (f *fakeLib) MemoryTemperature(d Device) (float64, Return) {
+	return f.dev(d).memTemp, f.dev(d).memTempRC
+}
+func (f *fakeLib) PowerUsage(d Device) (uint32, Return) { return f.dev(d).power, f.dev(d).powerRC }
 func (f *fakeLib) EccModeCurrent(d Device) (uint32, Return) {
 	return f.dev(d).ecc, f.dev(d).eccRC
 }
@@ -80,7 +86,7 @@ func (f *fakeLib) PCIeLink(d Device, q PCIeQuery) (uint32, Return) {
 func (f *fakeLib) ErrorString(rc Return) string { return errorString(rc) }
 
 func healthy() *fakeDev {
-	return &fakeDev{temp: 45, power: 120500, ecc: 1, corr: 3, unc: 1, pending: true, link: [4]uint32{4, 5, 8, 16}}
+	return &fakeDev{temp: 45, memTemp: 62, power: 120500, ecc: 1, corr: 3, unc: 1, pending: true, link: [4]uint32{4, 5, 8, 16}}
 }
 
 func want(t *testing.T, name string, v Value, state State, val float64) {
@@ -104,6 +110,7 @@ func TestReadEveryValue(t *testing.T) {
 	}
 	g := got["0000:01:00.0"]
 	want(t, "temperature", g.TemperatureC, Read, 45)
+	want(t, "memory temperature", g.MemoryTempC, Read, 62)
 	want(t, "power (mW to W)", g.PowerW, Read, 120.5)
 	if g.Ecc != EccEnabled || g.EccWhy != "" {
 		t.Errorf("ecc = %d %q", g.Ecc, g.EccWhy)
@@ -123,6 +130,7 @@ func TestReadEveryValue(t *testing.T) {
 func TestOnlyNotSupportedIsNotApplicable(t *testing.T) {
 	d := healthy()
 	d.tempRC, d.powerRC = ErrNotSupported, ErrGPUIsLost
+	d.memTempRC = ErrNotSupported
 	d.uncRC, d.remapRC = ErrFunctionMiss, ErrUnknown
 	d.linkRC[PCIeWidthMax] = ErrNotSupported
 	lib := &fakeLib{devs: map[string]*fakeDev{"0000:01:00.0": d}}
@@ -132,6 +140,7 @@ func TestOnlyNotSupportedIsNotApplicable(t *testing.T) {
 	}
 	g := got["0000:01:00.0"]
 	want(t, "temperature", g.TemperatureC, NotSupported, 0)
+	want(t, "memory temperature", g.MemoryTempC, NotSupported, 0)
 	want(t, "power", g.PowerW, Failed, 0)
 	want(t, "eccCorrected", g.EccCorrected, Read, 3)
 	want(t, "eccUncorrected", g.EccUncorrected, Failed, 0)
@@ -140,10 +149,14 @@ func TestOnlyNotSupportedIsNotApplicable(t *testing.T) {
 	if !strings.Contains(g.PowerW.Why, "nvmlDeviceGetPowerUsage") {
 		t.Errorf("the reason must name the call: %q", g.PowerW.Why)
 	}
+	if !strings.Contains(g.MemoryTempC.Why, "NVML_FI_DEV_MEMORY_TEMP") {
+		t.Errorf("the reason must name the field: %q", g.MemoryTempC.Why)
+	}
 
 	unknown := got["0000:99:00.0"]
 	for name, v := range map[string]Value{"temperature": unknown.TemperatureC, "power": unknown.PowerW,
-		"eccUncorrected": unknown.EccUncorrected, "pcieGen": unknown.PCIeGen} {
+		"memory temperature": unknown.MemoryTempC,
+		"eccUncorrected":     unknown.EccUncorrected, "pcieGen": unknown.PCIeGen} {
 		want(t, "a device NVML does not know: "+name, v, Failed, 0)
 	}
 }
@@ -204,5 +217,24 @@ func TestDefaultWithoutADriver(t *testing.T) {
 		t.Skip("this host has a working libnvidia-ml")
 	} else if !errors.Is(err, ErrUnavailable) {
 		t.Errorf("want ErrUnavailable, got %v", err)
+	}
+}
+
+// NVML succeeds with 0 °C on some parts that have no memory sensor, and a 0
+// would pass every ceiling.
+func TestAMemoryTemperatureOfZeroIsAFailedRead(t *testing.T) {
+	for _, v := range []float64{0, -1} {
+		d := healthy()
+		d.memTemp = v
+		got, err := New(&fakeLib{devs: map[string]*fakeDev{"0000:01:00.0": d}}).Read([]string{"0000:01:00.0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := got["0000:01:00.0"]
+		want(t, "memory temperature", g.MemoryTempC, Failed, 0)
+		if !strings.Contains(g.MemoryTempC.Why, "NVML_FI_DEV_MEMORY_TEMP): "+fmt.Sprint(v)+" °C is not a measurement") {
+			t.Errorf("why = %q", g.MemoryTempC.Why)
+		}
+		want(t, "temperature", g.TemperatureC, Read, 45)
 	}
 }

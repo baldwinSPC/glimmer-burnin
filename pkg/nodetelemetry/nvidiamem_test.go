@@ -64,8 +64,8 @@ func fixed(out string, err error) func(context.Context) ([]byte, error) {
 func TestNvidiaMemReadsEveryDevice(t *testing.T) {
 	env := fakePCI(t, map[string]string{"0000:01:00.0": "0x10de", "0000:41:00.0": "0x10de", "0000:c1:00.0": "0x1002"})
 	c := &nvidiaMemCollector{now: time.Now, query: fixed(
-		"00000000:01:00.0, Enabled, 3, 0, No, No, 5, 5, 16, 16\n"+
-			"00000000:41:00.0, Enabled, 0, 1, Yes, No, 4, 5, 8, 16\n", nil)}
+		"00000000:01:00.0, Enabled, 3, 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n"+
+			"00000000:41:00.0, Enabled, 0, 1, Yes, No, 4, 5, 8, 16, 45, [N/A], 120.50\n", nil)}
 	s := collectSettled(t, c, env)
 
 	want := map[string]float64{
@@ -91,9 +91,9 @@ func TestNvidiaMemReadsEveryDevice(t *testing.T) {
 func TestNvidiaMemNeverZeroFills(t *testing.T) {
 	env := fakePCI(t, map[string]string{"0000:01:00.0": "0x10de", "0000:02:00.0": "0x10de", "0000:03:00.0": "0x10de"})
 	c := &nvidiaMemCollector{now: time.Now, query: fixed(
-		"00000000:01:00.0, Disabled, 0, 0, No, No, 5, 5, 16, 16\n"+
-			"00000000:02:00.0, [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A]\n"+
-			"00000000:03:00.0, Enabled, [Not Supported], 0, No, No, 5, 5, 16, 16\n", nil)}
+		"00000000:01:00.0, Disabled, 0, 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n"+
+			"00000000:02:00.0, [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A], [N/A]\n"+
+			"00000000:03:00.0, Enabled, [Not Supported], 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n", nil)}
 	s := collectSettled(t, c, env)
 
 	off := Key("nvidiamem.eccUncorrected", "0000:01:00.0")
@@ -127,7 +127,7 @@ func TestNvidiaMemFailuresAreUnreadable(t *testing.T) {
 		t.Error("a failed nvidia-smi leaves every device unreadable with the reason")
 	}
 
-	c = &nvidiaMemCollector{now: time.Now, query: fixed("00000000:01:00.0, Enabled, 0, 0, No, No, 5, 5, 16, 16\n", nil)}
+	c = &nvidiaMemCollector{now: time.Now, query: fixed("00000000:01:00.0, Enabled, 0, 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n", nil)}
 	s = collectSettled(t, c, env)
 	if r := s.Unreadable[Key("nvidiamem.eccUncorrected", "0000:02:00.0")]; r != "nvidia-smi did not list this device" {
 		t.Errorf("a device nvidia-smi did not list: %q", r)
@@ -166,7 +166,7 @@ func TestNvidiaMemFirstSampleIsUnreadableAndReadsAreCached(t *testing.T) {
 		query: func(context.Context) ([]byte, error) {
 			calls.Add(1)
 			<-release
-			return []byte("00000000:01:00.0, Enabled, 0, 0, No, No, 5, 5, 16, 16\n"), nil
+			return []byte("00000000:01:00.0, Enabled, 0, 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n"), nil
 		},
 	}
 	s := NewSample()
@@ -258,7 +258,7 @@ func TestNvidiaMemFallsBackToNvidiaSMI(t *testing.T) {
 		return nil, fmt.Errorf("%w: could not load libnvidia-ml.so.1", nvml.ErrUnavailable)
 	}
 	c := &nvidiaMemCollector{now: time.Now, nvml: unavailable,
-		query: fixed("00000000:01:00.0, Enabled, 3, 0, No, No, 5, 5, 16, 16\n", nil)}
+		query: fixed("00000000:01:00.0, Enabled, 3, 0, No, No, 5, 5, 16, 16, 45, [N/A], 120.50\n", nil)}
 	s := collectSettled(t, c, env)
 	if got := s.Values[Key("nvidiamem.eccCorrected", "0000:01:00.0")]; got != 3 {
 		t.Errorf("fallback read %v, want 3", got)

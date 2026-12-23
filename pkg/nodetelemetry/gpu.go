@@ -10,11 +10,17 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/hostinfo"
 )
 
-// The gpu source reads what the node can read about an accelerator without a
-// vendor library: the amdgpu hwmon device. NVIDIA readings need NVML in
-// process; until that reader is wired in, each NVIDIA device is recorded
-// unreadable with that reason rather than skipped, so its absence is visible
-// in every window's evidence. Vendor ECC/RAS sources add their own files.
+// The gpu source reads each accelerator's temperature and power: the amdgpu
+// hwmon device for AMD, and for NVIDIA the read the nvidiamem source shares
+// (nvidiamem.go), NVML in process or nvidia-smi without it. Vendor ECC/RAS
+// sources add their own files.
+//
+// NVML's GPU temperature (NVML_TEMPERATURE_GPU) is gpu.edgeTempC, the field the
+// agent snapshot pairs it with. nvidia-smi documents it as the GPU's average
+// temperature, so as gpu.junctionTempC it could pass a hotspot ceiling the part
+// had crossed. gpu.junctionTempC is absent on NVIDIA. NVML 13.4 added a sensor
+// for the hottest part of the die (NVML_TEMPERATURE_GPU_MAX); reading it needs
+// nvmlDeviceGetTemperatureV and a rule for the drivers that predate it.
 //
 // Which AMD display-class function is an accelerator is pkg/hostinfo's rule,
 // the one fingerprint-probe and host-health carry (#1090), not a test of its
@@ -24,29 +30,42 @@ import (
 // unreadable, never folded in.
 func init() {
 	for _, f := range []Field{
-		{Name: "gpu.edgeTempC", Kind: Gauge, Help: "amdgpu hwmon temperature labelled edge"},
+		{Name: "gpu.edgeTempC", Kind: Gauge,
+			Help: "amdgpu hwmon temperature labelled edge; NVML's GPU temperature (nvidia-smi temperature.gpu)"},
 		{Name: "gpu.junctionTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuJunctionTempC",
 			Help: "amdgpu hwmon temperature labelled junction (hotspot)"},
 		{Name: "gpu.memTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuMemTempC",
-			Help: "amdgpu hwmon temperature labelled mem (HBM)"},
+			Help: "amdgpu hwmon temperature labelled mem (HBM); NVML_FI_DEV_MEMORY_TEMP (nvidia-smi temperature.memory)"},
 		{Name: "gpu.powerW", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuPowerW",
-			Help: "amdgpu hwmon power1_average, else power1_input (µW)"},
+			Help: "amdgpu hwmon power1_average, else power1_input (µW); NVML's power usage (nvidia-smi power.draw)"},
 	} {
 		f.Source, f.Instance = "gpu", "device"
 		RegisterField(f)
 	}
-	RegisterCollector(gpuCollector{})
+	RegisterCollector(gpuCollector{nvidia: nvidiaReads})
 }
 
 var gpuTempLabels = map[string]string{"edge": "gpu.edgeTempC", "junction": "gpu.junctionTempC", "mem": "gpu.memTempC"}
 
 var gpuFields = []string{"gpu.edgeTempC", "gpu.junctionTempC", "gpu.memTempC", "gpu.powerW"}
 
-type gpuCollector struct{}
+// nvidiaGPUFields maps a column of the shared NVIDIA read to the field it
+// fills. gpu.junctionTempC has none.
+var nvidiaGPUFields = map[string]string{
+	"temperature.gpu":    "gpu.edgeTempC",
+	"temperature.memory": "gpu.memTempC",
+	"power.draw":         "gpu.powerW",
+}
+
+const noNvidiaJunction = "NVIDIA: no junction (hotspot) sensor is read; NVML's GPU temperature is gpu.edgeTempC"
+
+type gpuCollector struct {
+	nvidia *nvidiaMemCollector
+}
 
 func (gpuCollector) Name() string { return "gpu" }
 
-func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
+func (g gpuCollector) Collect(ctx context.Context, env Env, s *Sample) {
 	root := filepath.Join(env.Sysfs(), "bus", "pci", "devices")
 	ents, _ := os.ReadDir(root)
 	addrs := make([]string, 0, len(ents))
@@ -56,6 +75,7 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 	sort.Strings(addrs)
 	roles := hostinfo.AMDDisplayGPURoles(env.Sysfs())
 	found := false
+	var nvidia []string
 	for _, addr := range addrs {
 		dev := filepath.Join(root, addr)
 		if !strings.HasPrefix(readString(filepath.Join(dev, "class")), "0x03") &&
@@ -77,10 +97,12 @@ func (gpuCollector) Collect(_ context.Context, env Env, s *Sample) {
 			amdgpuHwmon(dev, addr, s)
 		case "0x10de":
 			found = true
-			for _, f := range gpuFields {
-				s.Absent(f, addr, "NVIDIA: needs an in-process NVML reader, not yet wired into the node sampler")
-			}
+			nvidia = append(nvidia, addr)
+			s.Absent("gpu.junctionTempC", addr, noNvidiaJunction)
 		}
+	}
+	if len(nvidia) > 0 {
+		g.nvidia.collectLive(ctx, nvidia, s)
 	}
 	if !found {
 		for _, f := range gpuFields {

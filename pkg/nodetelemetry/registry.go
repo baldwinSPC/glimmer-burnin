@@ -15,8 +15,8 @@
 // pkg/contract (metrics_node*.go); TestFieldMetricsAreRegistered holds the two
 // in step.
 //
-// NO Kubernetes dependency, and none may be added: the node agent, the
-// fault-watch pod and `burnin run` all embed this package.
+// NO Kubernetes dependency, and none may be added: the node agent and
+// `burnin run` both embed this package.
 package nodetelemetry
 
 import (

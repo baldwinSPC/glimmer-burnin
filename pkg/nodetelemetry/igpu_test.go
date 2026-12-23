@@ -41,11 +41,21 @@ func withNVIDIA(files map[string]string, n int) map[string]string {
 	return files
 }
 
+// fourNVIDIA is the gpu source over an NVML that knows withNVIDIA's devices,
+// each drawing 300 W.
+func fourNVIDIA() gpuCollector {
+	lib := &fakeNVML{devs: map[string]*fakeGPU{}}
+	for _, addr := range []string{"0000:01:00.0", "0000:02:00.0", "0000:03:00.0", "0000:04:00.0"} {
+		lib.devs[addr] = &fakeGPU{temp: 45, mem: 62, mW: 300000}
+	}
+	return gpuCollector{nvidia: newNVIDIA(lib, nil, nil)}
+}
+
 // nodeGpuPowerW over a short window of the gpu and amdras sources.
 func gpuPowerWindow(t *testing.T, root string) (power, reason string) {
 	t.Helper()
 	clock := time.Unix(1000, 0)
-	s := New(Options{Env: Env{SysfsRoot: root}, Collectors: []Collector{gpuCollector{}, amdRASCollector{}},
+	s := New(Options{Env: Env{SysfsRoot: root}, Collectors: []Collector{fourNVIDIA(), amdRASCollector{}},
 		Now: func() time.Time { clock = clock.Add(time.Second); return clock }})
 	var buf bytes.Buffer
 	w := s.Open("host-cpu", 1, &buf)
@@ -71,7 +81,7 @@ func TestIntegratedGPUFollowsTheHostinfoRule(t *testing.T) {
 			// #1133's node: 4 x RTX PRO 6000 beside a Ryzen iGPU. On main
 			// nodeGpuPowerW was the iGPU's 0.071 W.
 			name: "four NVIDIA GPUs and an integrated AMD GPU", files: withNVIDIA(igpuFiles(), 4),
-			wantPower: NotAvailable, wantRASNone: true,
+			wantPower: "300", wantRASNone: true,
 		},
 		{
 			// An APU node with no NVIDIA hardware: the same function is the
@@ -92,7 +102,7 @@ func TestIntegratedGPUFollowsTheHostinfoRule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := tree(t, tc.files)
-			s := collect(t, gpuCollector{}, root)
+			s := collect(t, fourNVIDIA(), root)
 			amdRASCollector{}.Collect(context.Background(), Env{SysfsRoot: root}, s)
 
 			_, read := s.Values["gpu.powerW[device="+igpu+"]"]
@@ -117,7 +127,7 @@ func TestIntegratedGPUFollowsTheHostinfoRule(t *testing.T) {
 						t.Errorf("the integrated GPU beside NVIDIA is counted unreadable: %s", k)
 					}
 				}
-				wantAbsent(t, s, "gpu.powerW[device=0000:01:00.0]", "NVML")
+				wantValue(t, s, "gpu.powerW[device=0000:01:00.0]", 300)
 			}
 
 			power, reason := gpuPowerWindow(t, root)

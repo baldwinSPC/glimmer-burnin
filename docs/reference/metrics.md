@@ -4692,7 +4692,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuJunctionTempC`
 
-the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction'. n/a on NVIDIA, where NVML's GPU temperature is not the hotspot. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4700,7 +4700,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuMemTempC`
 
-the hottest accelerator memory (HBM) temperature during the window, sampled by the node. amdgpu hwmon 'mem' today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the hottest accelerator memory (HBM) temperature during the window, sampled by the node. amdgpu hwmon 'mem'; NVML's memory temperature on NVIDIA, n/a where the driver does not support it. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -4708,7 +4708,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuPowerW`
 
-the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input; NVML's power usage on NVIDIA. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `W` · **Use** Evidence (a threshold on it is refused) · **Across windows** Max · **Across ranks** Max
 

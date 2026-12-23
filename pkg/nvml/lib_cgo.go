@@ -40,6 +40,38 @@ static int gb_call_ecc(void *f, uintptr_t d, int type, int counter, unsigned lon
 static int gb_call_remap(void *f, uintptr_t d, unsigned int *c, unsigned int *u, unsigned int *p, unsigned int *x) {
 	return ((int (*)(void *, unsigned int *, unsigned int *, unsigned int *, unsigned int *))f)((void *)d, c, u, p, x);
 }
+
+// nvmlFieldValue_t. Field order and types are ABI, as in
+// runners/common/nvml_dynamic.h.
+typedef struct {
+	unsigned int field, scope;
+	long long timestamp, latency_us;
+	int type, rc;
+	union { double d; int i; unsigned int u; unsigned long ul; unsigned long long ull; long long ll; unsigned short us; } v;
+} gb_field_value;
+_Static_assert(sizeof(gb_field_value) == 40, "nvmlFieldValue_t is 40 bytes on LP64");
+
+// gb_call_field reads one field and returns the call's nvmlReturn_t, else the
+// field's. rc starts as NVML_ERROR_UNKNOWN, so a field the library left alone
+// is a failed read; so is a value type this function does not decode.
+static int gb_call_field(void *f, uintptr_t d, unsigned int field, double *out) {
+	gb_field_value v = {0};
+	v.field = field;
+	v.rc = 999;
+	int rc = ((int (*)(void *, int, gb_field_value *))f)((void *)d, 1, &v);
+	if (rc != 0) return rc;
+	if (v.rc != 0) return v.rc;
+	switch (v.type) {
+	case 0: *out = v.v.d; return 0;
+	case 1: *out = v.v.u; return 0;
+	case 2: *out = (double)v.v.ul; return 0;
+	case 3: *out = (double)v.v.ull; return 0;
+	case 4: *out = (double)v.v.ll; return 0;
+	case 5: *out = v.v.i; return 0;
+	case 6: *out = v.v.us; return 0;
+	}
+	return 999;
+}
 */
 import "C"
 
@@ -52,10 +84,11 @@ import (
 
 // NVML's published ABI values (nvml.h), not values this package chooses.
 const (
-	temperatureGPU     = 0 // NVML_TEMPERATURE_GPU
-	memErrCorrected    = 0 // NVML_MEMORY_ERROR_TYPE_CORRECTED
-	memErrUncorrected  = 1 // NVML_MEMORY_ERROR_TYPE_UNCORRECTED
-	volatileEccCounter = 0 // NVML_VOLATILE_ECC
+	temperatureGPU     = 0  // NVML_TEMPERATURE_GPU
+	memErrCorrected    = 0  // NVML_MEMORY_ERROR_TYPE_CORRECTED
+	memErrUncorrected  = 1  // NVML_MEMORY_ERROR_TYPE_UNCORRECTED
+	volatileEccCounter = 0  // NVML_VOLATILE_ECC
+	fieldMemoryTemp    = 82 // NVML_FI_DEV_MEMORY_TEMP
 )
 
 // libCandidates is tried in order: the SONAME the container toolkit injects,
@@ -73,6 +106,7 @@ type dlLib struct {
 
 	init, errstr, byPCI                        unsafe.Pointer
 	temp, power, eccMode, eccTotal, remap      unsafe.Pointer
+	fields                                     unsafe.Pointer
 	pcieGen, pcieGenMax, pcieWidth, pcieWidMax unsafe.Pointer
 }
 
@@ -118,6 +152,7 @@ func (l *dlLib) Open() error {
 		l.byPCI = l.sym("nvmlDeviceGetHandleByPciBusId_v2", "nvmlDeviceGetHandleByPciBusId")
 		l.errstr = l.sym("nvmlErrorString")
 		l.temp = l.sym("nvmlDeviceGetTemperature")
+		l.fields = l.sym("nvmlDeviceGetFieldValues")
 		l.power = l.sym("nvmlDeviceGetPowerUsage")
 		l.eccMode = l.sym("nvmlDeviceGetEccMode_v2", "nvmlDeviceGetEccMode")
 		l.eccTotal = l.sym("nvmlDeviceGetTotalEccErrors_v2", "nvmlDeviceGetTotalEccErrors")
@@ -174,6 +209,15 @@ func (l *dlLib) Temperature(d Device) (uint32, Return) {
 	var v C.uint
 	rc := Return(C.gb_call_i_u(l.temp, C.uintptr_t(d), temperatureGPU, &v))
 	return uint32(v), rc
+}
+
+func (l *dlLib) MemoryTemperature(d Device) (float64, Return) {
+	if l.fields == nil {
+		return 0, ErrFunctionMiss
+	}
+	var v C.double
+	rc := Return(C.gb_call_field(l.fields, C.uintptr_t(d), fieldMemoryTemp, &v))
+	return float64(v), rc
 }
 
 func (l *dlLib) PowerUsage(d Device) (uint32, Return) { return l.callU(l.power, d) }
