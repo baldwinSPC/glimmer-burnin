@@ -79,7 +79,8 @@ spec:
   scope: Node
   durationSeconds: 30
   runner:
-    # The /dev/kmsg grant; see thermal-cycle.yaml.
+    # The image, the /dev/kmsg grant and the GPU limit; see thermal-cycle.yaml.
+    image: ghcr.io/baldwinspc/glimmer-burnin-host-health:v0.11.2-unverified@sha256:a779d1cf4808a3a248cb9bb77eab2fe56dc1f3b674c124d984378fe24ff8fc27
     privileged: true
     runAsUser: 0
     hostPaths:
@@ -93,6 +94,9 @@ spec:
     - metric: kernelFatalErrors
       comparison: Equal
       value: "0"
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
@@ -103,6 +107,7 @@ spec:
   scope: Node
   durationSeconds: 3600 # 4 cycles of 900 s load: 4 power cycles
   runner:
+    image: ghcr.io/baldwinspc/glimmer-burnin-thermal-soak:v0.11.2-unverified@sha256:0341994adae7556ada5a30fc2bc3ed7e81588a06c898d559c20973183c26b3f8
     privileged: true
     runAsUser: 0
     hostPaths:
@@ -152,6 +157,9 @@ spec:
     - metric: gpuTempC
       comparison: LessThanOrEqual
       value: "87"
+  resources:
+    limits:
+      nvidia.com/gpu: "1"
 ---
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInProfile

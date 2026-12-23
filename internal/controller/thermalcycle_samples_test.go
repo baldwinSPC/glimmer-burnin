@@ -140,6 +140,19 @@ func checkThermalCycleSample(t *testing.T, s sampleSuite, soakName string) int32
 			t.Errorf("%s Equal %s, want 0", metric, got)
 		}
 	}
+	// The default host-health and thermal-soak images print neither
+	// kernelFatalErrors nor referenceDrift, so on them a healthy node Fails
+	// this sample and stays cordoned.
+	for _, name := range []string{soakName, soak.Spec.Soak.ThermalCycle.HealthTest} {
+		bt := s.tests[name]
+		if bt == nil || bt.Spec.Runner == nil || !strings.Contains(bt.Spec.Runner.Image, "@sha256:") {
+			t.Errorf("%s names no image by digest: the default image does not print the metrics it gates", name)
+			continue
+		}
+		if q := bt.Spec.Resources.Limits[corev1.ResourceName("nvidia.com/gpu")]; q.Value() < 1 {
+			t.Errorf("%s requests no GPU: a pod that requests none may be shown none (#1233)", name)
+		}
+	}
 	return cycles
 }
 
