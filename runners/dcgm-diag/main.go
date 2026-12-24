@@ -254,16 +254,18 @@ func run() int {
 			"subtests needing them will report as not run", n)
 	}
 
+	var engineDied func() error
 	if cfg.startEngine {
-		stopEngine, err := startHostEngine(ctx, cfg)
+		stopEngine, died, err := startHostEngine(ctx, cfg)
 		if err != nil {
 			return finish(out, rep, exitError, markerError,
 				"could not start "+cfg.hostEngineBin+": "+err.Error())
 		}
 		defer stopEngine()
+		engineDied = died
 	}
 
-	gpus, err := waitForEngine(ctx, cfg)
+	gpus, err := waitForEngine(ctx, cfg, engineDied)
 	if err != nil {
 		return finish(out, rep, exitError, markerError, err.Error())
 	}
@@ -665,21 +667,32 @@ func checkDCGMPresent(cfg config) error {
 	return nil
 }
 
-// startHostEngine launches nv-hostengine and returns a function that stops it.
-func startHostEngine(ctx context.Context, cfg config) (func(), error) {
+// startHostEngine launches nv-hostengine. stop stops it; died is non-nil once
+// it has ended by a signal or a non-zero exit. An exit of 0 is an engine that
+// went to the background, which BURNIN_NV_HOSTENGINE_ARGS can ask for.
+func startHostEngine(ctx context.Context, cfg config) (stop func(), died func() error, err error) {
 	cmd := exec.CommandContext(ctx, cfg.hostEngineBin, cfg.hostEngineArgs...)
 	// Never stdout: stdout is the runner contract, and a host engine banner
 	// landing in it would be read as the run's Message.
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stopped := make(chan struct{})
+	var exit error
 	go func() {
-		_ = cmd.Wait()
+		exit = cmd.Wait()
 		close(stopped)
 	}()
+	died = func() error {
+		select {
+		case <-stopped:
+			return exit
+		default:
+			return nil
+		}
+	}
 	return func() {
 		if cmd.Process == nil {
 			return
@@ -690,7 +703,7 @@ func startHostEngine(ctx context.Context, cfg config) (func(), error) {
 		case <-time.After(5 * time.Second):
 			_ = cmd.Process.Kill()
 		}
-	}, nil
+	}, died, nil
 }
 
 // gpuCountOutcome decides what DCGM's GPU count alone settles. gpus is -1 when
@@ -739,8 +752,9 @@ var gpuCountPattern = regexp.MustCompile(`(?m)^\s*(\d+)\s+GPUs?\s+found`)
 // waitForEngine blocks until dcgmi can talk to the host engine, and reports how
 // many GPUs DCGM sees. It returns -1 when the count could not be read, which is
 // not an error: an unparseable banner is a reason to carry on to the
-// diagnostic, not a reason to condemn or excuse the node.
-func waitForEngine(ctx context.Context, cfg config) (int, error) {
+// diagnostic, not a reason to condemn or excuse the node. engineDied is nil when
+// the engine is not this runner's own.
+func waitForEngine(ctx context.Context, cfg config, engineDied func() error) (int, error) {
 	deadline := time.Now().Add(cfg.engineTimeout)
 	var last string
 	for {
@@ -762,6 +776,12 @@ func waitForEngine(ctx context.Context, cfg config) (int, error) {
 		if ctx.Err() != nil {
 			return -1, fmt.Errorf("gave up waiting for the DCGM host engine at %s: %v",
 				cfg.address, ctx.Err())
+		}
+		if engineDied != nil {
+			if exit := engineDied(); exit != nil {
+				return -1, fmt.Errorf("%s ended (%v) before it could be reached at %s; %s discovery: %s",
+					cfg.hostEngineBin, exit, cfg.address, cfg.dcgmiBin, last)
+			}
 		}
 		if time.Now().After(deadline) {
 			return -1, fmt.Errorf(
@@ -795,6 +815,9 @@ func runCmd(ctx context.Context, timeout time.Duration, name string, args ...str
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		code = exitErr.ExitCode()
+		if code == -1 && stderr.Len() == 0 {
+			stderr.WriteString(exitErr.Error()) // the signal that ended it
+		}
 		err = nil
 	}
 	return stdout.String(), stderr.String(), code, err
