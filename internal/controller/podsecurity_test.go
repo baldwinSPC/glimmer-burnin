@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -160,6 +161,43 @@ func TestPrepareContainersAreHardened(t *testing.T) {
 	}
 	if len(res.Limits) != 2 {
 		t.Errorf("prepare limits = %v; a copy needs no accelerator and no storage limit", res.Limits)
+	}
+}
+
+// dcgm-diag's prepared tree keeps its libraries where the runner image does not
+// look, so the pod names those directories, and the test's own value still wins.
+func TestPreparedDCGMLibrariesAreOnTheLoadersPath(t *testing.T) {
+	const want = "/usr/local/dcgm/lib:/usr/local/dcgm/lib/x86_64-linux-gnu:/usr/local/dcgm/lib/aarch64-linux-gnu:/usr/local/dcgm/lib64"
+	dcgm := []burninv1alpha1.PrepareStep{{Image: "example.invalid/dcgm:v1", CopyFrom: "/usr", MountPath: "/usr/local/dcgm"}}
+	for _, tc := range []struct {
+		name  string
+		kind  contract.TestKind
+		steps []burninv1alpha1.PrepareStep
+		env   []corev1.EnvVar
+		want  []string
+	}{
+		{"prepared", contract.KindDCGMDiag, dcgm, nil, []string{want}},
+		{"the test's own value is last", contract.KindDCGMDiag, dcgm,
+			[]corev1.EnvVar{{Name: "LD_LIBRARY_PATH", Value: "/own"}}, []string{want, "/own"}},
+		{"nothing prepared", contract.KindDCGMDiag, nil, nil, nil},
+		{"prepared elsewhere", contract.KindDCGMDiag,
+			[]burninv1alpha1.PrepareStep{{Image: "example.invalid/dcgm:v1", CopyFrom: "/usr", MountPath: "/opt/dcgm"}}, nil, nil},
+		{"another kind", contract.KindCustom, dcgm, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := hardenedPod(t, &burninv1alpha1.BurnInTestSpec{Kind: tc.kind, Runner: &burninv1alpha1.RunnerSpec{
+				Image: "example.invalid/r:v1", Prepare: tc.steps, Env: tc.env,
+			}})
+			var got []string
+			for _, e := range pod.Spec.Containers[0].Env {
+				if e.Name == "LD_LIBRARY_PATH" {
+					got = append(got, e.Value)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("LD_LIBRARY_PATH = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -697,6 +697,9 @@ func podForTest(
 	if spec.Runner != nil {
 		container.Command = spec.Runner.Command
 		container.Args = spec.Runner.Args
+		if path := runnerimages.PreparedLibraryPath(spec.Kind, spec.Runner.Prepare); path != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "LD_LIBRARY_PATH", Value: path})
+		}
 		// Appended LAST so an operator's explicit env wins over the injected
 		// defaults, which is the existing behaviour for BURNIN_DURATION_SECONDS
 		// and stays true of the rendezvous variables.
