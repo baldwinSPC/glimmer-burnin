@@ -22,6 +22,33 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `dcgm-diag` can start DCGM from the tree `spec.runner.prepare` copies, on
+  amd64 and arm64. `dcgmi` and `nv-hostengine` loaded the DCGM image's C library
+  under the runner image's loader and died at start, so every such run ended
+  Error with "did not become reachable within 30s". No manifest has to change
+  (#1263).
+  - A prepare step leaves out the source image's own glibc, the files in its
+    system library directories only, and its log lists them. A C library
+    elsewhere in the image is copied as before.
+  - `dcgm-diag` gets `LD_LIBRARY_PATH` naming the library directories under
+    `/usr/local/dcgm` when a prepare step is mounted there. Without it `nvvs`,
+    which runs every diagnostic, would not have found `libdcgm.so.4`. A value in
+    `spec.runner.env` wins.
+
+### Added
+
+- CI starts `nv-hostengine`, `dcgmi`, `nvvs` with each plugin, and the runner
+  from a prepared tree in the pinned `dcgm-diag` image, on amd64 and arm64
+  (#1263).
+
+### Changed
+
+- `dcgm-diag` reports a host engine that dies at start at once, with the signal
+  that ended it. This is runner source: it takes effect in the next published
+  image, not in the pinned one (#1263).
+
 ## [0.12.1] - 2026-12-23
 
 A run can no longer end Passed on a fault watch alone, and a required watch that

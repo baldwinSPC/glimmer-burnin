@@ -51,6 +51,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Verbose, so the log shows which cp and shell implementations this machine
+      # had: GNU, and BusyBox when the hosted image ships it.
+      - name: Run the copy script against a made-up image
+        run: go test ./internal/controller -run '^TestPrepareCopy' -count=1 -v
+
       - name: Start DCGM from the prepared tree
         env:
           BURNIN_DCGM_STAGE_DIR: ${{ runner.temp }}/dcgm-stage
