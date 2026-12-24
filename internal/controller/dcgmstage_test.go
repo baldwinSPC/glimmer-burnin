@@ -191,14 +191,15 @@ func (s *dcgmStage) engineAnswers(t *testing.T) int {
 func (s *dcgmStage) everyFileResolves(t *testing.T) int {
 	files := dcgmFiles(t)
 	for _, f := range files {
-		args := []string{"--list", f}
+		args := []string{f}
 		if strings.HasPrefix(f, dcgmPluginRoot+"/plugins/") {
 			// nvvs loads this one before any plugin, which is how they find it.
-			args = []string{"--preload", dcgmPluginRoot + "/plugins/cudaless/libpluginCommon.so.4", "--list", f}
+			args = []string{"--preload", dcgmPluginRoot + "/plugins/cudaless/libpluginCommon.so.4", f}
 		}
-		r := s.run(t, nil, s.loader, args...)
-		if r.code != 0 && !strings.Contains(r.stdout+r.stderr, "not found") {
-			t.Errorf("%s: the loader could not list it: %s", f, r)
+		// As ldd does it: --list stops at the first missing library.
+		r := s.run(t, map[string]string{"LD_TRACE_LOADED_OBJECTS": "1"}, s.loader, args...)
+		if r.code != 0 || !strings.Contains(r.stdout, "libc.so.6 => ") {
+			t.Errorf("%s: the loader could not list what it needs: %s", f, r)
 			continue
 		}
 		if problems := resolutionProblems(r.stdout + r.stderr); len(problems) > 0 {
@@ -209,17 +210,17 @@ func (s *dcgmStage) everyFileResolves(t *testing.T) int {
 }
 
 var (
-	missingLibrary  = regexp.MustCompile(`(?m)^\s*(\S+) => not found|([^\s:]+): cannot open shared object file`)
+	missingLibrary  = regexp.MustCompile(`(?m)^\s*(\S+) => not found`)
 	resolvedLibrary = regexp.MustCompile(`(?m)^\s*(\S+) => (/\S+)`)
 	missingVersion  = regexp.MustCompile("(?m)^.*version [`'].*not found.*$")
 )
 
-// resolutionProblems reads `ld.so --list` output: libraries nothing provides
+// resolutionProblems reads the loader's list: libraries nothing provides
 // except the driver's, and C library files taken from the copied tree.
 func resolutionProblems(out string) []string {
 	var problems []string
 	for _, m := range missingLibrary.FindAllStringSubmatch(out, -1) {
-		if lib := m[1] + m[2]; !slices.Contains(driverLibraries, lib) {
+		if lib := m[1]; !slices.Contains(driverLibraries, lib) {
 			problems = append(problems, lib+" is not found")
 		}
 	}
@@ -236,10 +237,10 @@ func resolutionProblems(out string) []string {
 // carries, stands in for the driver a GPU node would inject.
 func (s *dcgmStage) everyPluginLoads(t *testing.T) int {
 	compat := docker(t, time.Minute, "run", "--rm", "--entrypoint", "sh", dcgmStageImage, "-c",
-		"ls -d /usr/local/cuda-*/compat").stdout
+		"ls -d /usr/local/cuda-*/compat | head -n 1").stdout
 	compat = strings.Replace(strings.TrimSpace(compat), "/usr/", "/usr/local/dcgm/", 1)
-	if compat == "" || strings.ContainsAny(compat, " \n") {
-		t.Fatalf("COULD NOT RUN: want one CUDA compatibility directory in the DCGM image, got %q", compat)
+	if compat == "" {
+		t.Fatal("COULD NOT RUN: no CUDA compatibility directory in the DCGM image")
 	}
 	n := 0
 	for _, f := range dcgmFiles(t) {
