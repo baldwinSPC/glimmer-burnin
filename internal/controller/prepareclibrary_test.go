@@ -46,6 +46,9 @@ func TestPrepareCopy_LeavesOutTheSystemCLibrary(t *testing.T) {
 		// A tool's own C library, which its own loader starts.
 		"usr/libexec/tool/lib/ld-linux-x86-64.so.2",
 		"usr/libexec/tool/lib/libc.so.6",
+		// A tree with a root of its own: below it, this C library has the path
+		// of one of the image's system library directories.
+		"opt/root" + image + "/" + triplet + "libc.so.6",
 	}
 	for _, f := range append(slices.Clone(glibc), others...) {
 		mustMkdir(t, filepath.Dir(filepath.Join(image, f)), 0o755)
@@ -69,7 +72,7 @@ func TestPrepareCopy_LeavesOutTheSystemCLibrary(t *testing.T) {
 	script := prepareCopyScript(dirs)
 
 	for name, setup := range prepareShells(t) {
-		for _, from := range []string{"", "usr", "lib", strings.TrimSuffix(triplet, "/"), "usr/libexec/tool"} {
+		for _, from := range []string{"", "usr", "lib", strings.TrimSuffix(triplet, "/"), "usr/libexec/tool", "opt/root"} {
 			t.Run(name+"/"+from, func(t *testing.T) {
 				sh, bin := setup(t)
 				dst := t.TempDir()

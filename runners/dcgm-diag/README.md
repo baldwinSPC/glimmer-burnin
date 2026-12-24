@@ -482,6 +482,12 @@ both from v0.12.2:
   `LD_LIBRARY_PATH` on the runner to `/usr/local/dcgm/lib`, its two
   `lib/<triplet>` directories and `lib64`. A value in `spec.runner.env` wins.
 
+That `LD_LIBRARY_PATH` replaces the one the runner image sets, also when
+`spec.runner.image` names an image of your own. A program in your image then
+finds the copied libraries first. If it needs a newer version of one of them, it
+can fail with ``version `X' not found``. Set `LD_LIBRARY_PATH` in
+`spec.runner.env` to the order your image needs.
+
 A tree mounted with `hostPath` or `docker run -v` gets neither: leave the C
 library out of it yourself, and use the `lib/<triplet>` link.
 `.github/workflows/dcgm-stage.yml` starts DCGM from a prepared tree on amd64 and

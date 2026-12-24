@@ -1050,6 +1050,10 @@ type PrepareStep struct {
 	// MountPath is where the copied contents appear INSIDE THE RUNNER
 	// container, read-only. This list's identity: two entries may not share
 	// a MountPath, the same rule and the same reason as HostPathMount's.
+	//
+	// For dcgm-diag, /usr/local/dcgm also sets LD_LIBRARY_PATH to the copied
+	// libraries, over the runner image's own value, so a program in your own
+	// image can miss a symbol version. runner.env overrides it.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	// One spelling only — absolute, no empty, . or .. segment, no trailing
