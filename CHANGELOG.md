@@ -22,6 +22,20 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-24
+
+`dcgm-diag` can start DCGM. In every earlier release the prepare route ended
+Error before any diagnostic ran. The operator and the CRD descriptions change; no
+field, no manifest and no default runner pin does.
+
+**Read before upgrading.**
+
+- Apply the CRDs: their descriptions changed, and nothing else in them did.
+- A `dcgm-diag` test that names your own runner image and prepares
+  `/usr/local/dcgm` now gets the operator's `LD_LIBRARY_PATH` in place of the
+  image's. Set `LD_LIBRARY_PATH` in `spec.runner.env` to keep your own.
+- Coming from v0.12.0 or earlier, read v0.12.1's notes too.
+
 ### Fixed
 
 - `dcgm-diag` can start DCGM from the tree `spec.runner.prepare` copies, on
@@ -48,6 +62,44 @@ link at the bottom, and update the matrix in `docs/compatibility.md`.
 - `dcgm-diag` reports a host engine that dies at start at once, with the signal
   that ended it. This is runner source: it takes effect in the next published
   image, not in the pinned one (#1263).
+
+### Known issues
+
+- `dcgm-diag` has not run on a GPU with this release. CI starts DCGM on amd64 and
+  arm64 without a GPU, so no diagnostic level, driver or CUDA test is covered.
+- The default `dcgm-diag` image does not compare the number of GPUs DCGM sees with
+  the number the test expects. Read `devices_visible` before you trust a Passed.
+  The runner source has the check; no published image has it yet.
+- A program that the dynamic loader refuses exits 1, and the operator records that
+  as Failed. It says nothing about the hardware (#1284).
+- No watched run has Passed on hardware yet.
+- A required watch that sets both `runner.image` and `runner.imagesByVendor` is
+  not checked on a node with no known vendor (#1277).
+- Published with `acknowledge_stale_pins`: these 19 default runner pins were
+  built from a commit older than their runner's current source, so a node that
+  uses the default image does not run the source this release describes.
+  Republishing them is a hardware-verification claim, made one runner at a time,
+  and has not been done (#582). `release.yml` checks that this list is exactly
+  what `hack/checkpins` reports at the tag.
+  - `clockprobe`: pinned `v0.7.1`, built from `b0f4da2ecdad`
+  - `clockprobe-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `compute-smoke`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `compute-smoke-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `dcgm-diag`: pinned `v0.7.3`, built from `27bba5c0be19`
+  - `disk-io`: pinned `v0.1.2`, built from `7fac78544692`
+  - `gemm-sweep`: pinned `v0.7.0`, built from `6d1e0dc5bdcd`
+  - `gpu-burn`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `gpu-burn-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `gpudirect-rdma`: pinned `v0.6.4`, built from `28ab7849f933`
+  - `host-health`: pinned `v0.7.2`, built from `a226248777df`
+  - `ib-write-bw`: pinned `v0.6.5`, built from `605e996e11b5`
+  - `memory-bw`: pinned `v0.8.0`, built from `b0f4da2ecdad`
+  - `memory-bw-rocm`: pinned `v0.1.0`, built from `368e98649b37`
+  - `memory-stress`: pinned `v0.6.2`, built from `1364198fb379`
+  - `nccl`: pinned `v0.9.1`, built from `10e3c40a9509`
+  - `tcp-baseline`: pinned `v0.1.2`, built from `8c4ab0c33b78`
+  - `thermal-soak`: pinned `v0.7.2`, built from `d20119b6b30d`
+  - `thermal-soak-rocm`: pinned `v0.1.0`, built from `368e98649b37`
 
 ## [0.12.1] - 2026-12-23
 
@@ -1383,7 +1435,8 @@ v1.32.0, both nodes GB10, ConnectX-7 over 200G RoCE, per the release notes).
   observed (#61).
 - v0.2.0 ships no operator deployment manifest; see v0.2.2.
 
-[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/baldwinSPC/glimmer-burnin/compare/v0.11.2...v0.11.3
