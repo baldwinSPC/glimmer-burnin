@@ -471,6 +471,28 @@ That alone is not quite enough on its own: DCGM 4's plugins live under
 using this route needs a second `prepare` entry for it — `spec.runner.prepare`
 is a list for exactly this reason — with a matching `copyFrom` and `mountPath`.
 
+Two things then differ from the mounted layout above, and the operator handles
+both from v0.12.2:
+
+- `/usr` brings the DCGM image's own C library, which DCGM's RPATH would load
+  under this image's loader. DCGM then dies at start (#1263). The copy leaves
+  the C library out, so DCGM runs on this image's.
+- The libraries stay in `lib/<triplet>`, and this image's `LD_LIBRARY_PATH`
+  names only `lib`, so `nvvs` would not find `libdcgm.so.4`. The operator sets
+  `LD_LIBRARY_PATH` on the runner to `/usr/local/dcgm/lib`, its two
+  `lib/<triplet>` directories and `lib64`. A value in `spec.runner.env` wins.
+
+That `LD_LIBRARY_PATH` replaces the one the runner image sets, also when
+`spec.runner.image` names an image of your own. A program in your image then
+finds the copied libraries first. If it needs a newer version of one of them, it
+can fail with ``version `X' not found``. Set `LD_LIBRARY_PATH` in
+`spec.runner.env` to the order your image needs.
+
+A tree mounted with `hostPath` or `docker run -v` gets neither: leave the C
+library out of it yourself, and use the `lib/<triplet>` link.
+`.github/workflows/dcgm-stage.yml` starts DCGM from a prepared tree on amd64 and
+arm64, without a GPU.
+
 **2. Point at a host engine that is already running.** On a node with the GPU
 operator's `dcgm-exporter`, set `BURNIN_DCGM_HOSTENGINE_ADDRESS` so a second
 engine does not compete for the same device watches. `dcgmi` itself still has to

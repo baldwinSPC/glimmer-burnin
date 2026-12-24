@@ -1033,6 +1033,15 @@ type PrepareStep struct {
 
 	// CopyFrom is the path INSIDE Image to copy — recursively, contents and
 	// all — into MountPath.
+	//
+	// All except the image's own glibc: the dynamic loader and the C library
+	// files beside it in the image's system library directories (/lib, /usr/lib
+	// and their lib64, lib32 and multiarch forms). The RUNNER image's loader
+	// starts whatever is copied, and it works only with the runner's own C
+	// library, so a copied one can only crash the tool (#1263). The step's log
+	// lists what was left out. A C library anywhere else, such as
+	// /opt/tool/lib, is copied like any other file, for a tool started through
+	// a loader of its own.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/`
@@ -1041,6 +1050,10 @@ type PrepareStep struct {
 	// MountPath is where the copied contents appear INSIDE THE RUNNER
 	// container, read-only. This list's identity: two entries may not share
 	// a MountPath, the same rule and the same reason as HostPathMount's.
+	//
+	// For dcgm-diag, /usr/local/dcgm also sets LD_LIBRARY_PATH to the copied
+	// libraries, over the runner image's own value, so a program in your own
+	// image can miss a symbol version. runner.env overrides it.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	// One spelling only — absolute, no empty, . or .. segment, no trailing

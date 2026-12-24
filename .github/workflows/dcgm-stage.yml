@@ -1,0 +1,71 @@
+name: DCGM stage
+
+# Starts DCGM from the tree the operator's prepare steps copy, inside the pinned
+# dcgm-diag runner image, on both architectures (#1263). The test and what it
+# checks are in internal/controller/dcgmstage_test.go. It pulls NVIDIA's DCGM
+# image to the hosted runner and stores or publishes none of it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - internal/controller/**
+      - pkg/runnerimages/**
+      - runners/dcgm-diag/**
+      - go.mod
+      - .github/workflows/dcgm-stage.yml
+  pull_request:
+    paths:
+      - internal/controller/**
+      - pkg/runnerimages/**
+      - runners/dcgm-diag/**
+      - go.mod
+      - .github/workflows/dcgm-stage.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  dcgm-stage:
+    name: DCGM stage (${{ matrix.arch }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            host: ubuntu-24.04
+          - arch: arm64
+            host: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Verbose, so the log shows which cp and shell implementations this machine
+      # had: GNU, and BusyBox when the hosted image ships it.
+      - name: Run the copy script against a made-up image
+        run: go test ./internal/controller -run '^TestPrepareCopy' -count=1 -v
+
+      - name: Start DCGM from the prepared tree
+        env:
+          BURNIN_DCGM_STAGE_DIR: ${{ runner.temp }}/dcgm-stage
+        run: |
+          set -euo pipefail
+          df -h /
+          mkdir -p "$BURNIN_DCGM_STAGE_DIR"
+          go test ./internal/controller -run '^TestDCGMStage$' -count=1 -v -timeout 40m
+          test -f "$BURNIN_DCGM_STAGE_DIR/judged" || {
+            echo "TestDCGMStage did not judge the prepared tree; this job proves nothing"
+            exit 1
+          }
+          cat "$BURNIN_DCGM_STAGE_DIR/judged" >> "$GITHUB_STEP_SUMMARY"

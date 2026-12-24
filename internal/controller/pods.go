@@ -434,8 +434,15 @@ func hostPathVolumeName(index int, mountPath string) string {
 // mount it attaches to the same container; nothing else ever reads it.
 const prepareStagingPath = "/burnin-prepare-out"
 
+// systemLibraryDirs are the directories, as shell patterns, in which a Linux
+// image keeps the C library its own dynamic loader uses.
+var systemLibraryDirs = []string{
+	"/lib", "/lib64", "/lib32", "/lib/*-linux-gnu*",
+	"/usr/lib", "/usr/lib64", "/usr/lib32", "/usr/lib/*-linux-gnu*",
+}
+
 // prepareCopyScript copies "$1" into "$2", keeping mode, timestamps and
-// symlinks and never ownership.
+// symlinks and never ownership, and leaves out the image's system C library.
 //
 // A prepare step runs as the image's own user, root in most vendor images, with
 // every capability dropped. Without CAP_CHOWN root cannot give a file to a group
@@ -444,10 +451,54 @@ const prepareStagingPath = "/burnin-prepare-out"
 // GNU cp is therefore told which attributes to keep. BusyBox cp has no
 // --preserve option and leaves a failed chown out of its exit status, so it
 // keeps `cp -a`. `cp --version` succeeds only for GNU-compatible cp.
-const prepareCopyScript = `if cp --version >/dev/null 2>&1; then
-	exec cp -R -P --preserve=mode,timestamps,links -- "$1"/. "$2"/
+//
+// A copied program is started by the RUNNER image's dynamic loader, and glibc's
+// loader works only with the C library of its own build. A program whose RPATH
+// leads into the copied tree would load the source image's instead, and DCGM's
+// died that way on a divide error (#1263). So glibc's own libraries are removed
+// from the copy, by name, and the step's log lists them. The program then uses
+// the runner's, or fails on a named missing symbol version if that is too old.
+//
+// Only files that sit in systemDirs inside the image are removed. A C library
+// anywhere else, such as /opt/tool/lib, is one the tool brought with a loader of
+// its own, and it is kept. So is musl, whose loader and C library are one file.
+// Other libraries are kept: they use only glibc's versioned public symbols.
+func prepareCopyScript(systemDirs []string) string {
+	return `set -eu
+if cp --version >/dev/null 2>&1; then
+	cp -R -P --preserve=mode,timestamps,links -- "$1"/. "$2"/
+else
+	cp -a -- "$1"/. "$2"/
 fi
-exec cp -a -- "$1"/. "$2"/`
+from=$(cd -P -- "$1" && pwd -P)
+from=${from%/}
+out=
+for dir in ` + strings.Join(systemDirs, " ") + `; do
+	[ -d "$dir" ] || continue
+	dir=$(cd -P -- "$dir" && pwd -P)
+	case $dir/ in "$from"/*) ;; *) continue ;; esac
+	for f in "$2${dir#"$from"}"/* "$2${dir#"$from"}"/glibc-hwcaps/*/*; do
+		case ${f##*/} in
+		ld-linux*.so.[0-9] | ld64.so.[0-9] | ld-2.*.so) ;;
+		libc.so.6 | libm.so.6 | libmvec.so.1 | libdl.so.2 | libpthread.so.0 | librt.so.1) ;;
+		libutil.so.1 | libresolv.so.2 | libanl.so.1 | libnsl.so.1 | libBrokenLocale.so.1) ;;
+		libthread_db.so.1 | libthread_db-1.0.so | libc_malloc_debug.so.0) ;;
+		libnss_compat.so.2 | libnss_db.so.2 | libnss_dns.so.2 | libnss_files.so.2 | libnss_hesiod.so.2) ;;
+		libc-2.*.so | libm-2.*.so | libmvec-2.*.so | libdl-2.*.so | libpthread-2.*.so | librt-2.*.so) ;;
+		libutil-2.*.so | libresolv-2.*.so | libanl-2.*.so | libnsl-2.*.so | libBrokenLocale-2.*.so) ;;
+		libnss_compat-2.*.so | libnss_db-2.*.so | libnss_dns-2.*.so | libnss_files-2.*.so | libnss_hesiod-2.*.so) ;;
+		*) continue ;;
+		esac
+		rm -f -- "$f" 2>/dev/null || {
+			chmod u+w "${f%/*}"
+			rm -f -- "$f"
+			chmod u-w "${f%/*}"
+		}
+		out="$out ${f#"$2"/}"
+	done
+done
+[ -z "$out" ] || echo "prepare: left out this image's C library, so that the runner's own is used:$out"`
+}
 
 // prepareVolumesAndContainers builds the emptyDir volumes, the initContainers
 // that populate them, and the runner container's own read-only mounts for
@@ -486,7 +537,7 @@ func prepareVolumesAndContainers(steps []burninv1alpha1.PrepareStep) ([]corev1.V
 			// path containing a shell metacharacter from being interpreted
 			// as one. prepareCopyScript keeps the tree's modes, timestamps
 			// and symlinks, which a vendor binary's own layout relies on.
-			Command: []string{"sh", "-c", prepareCopyScript, "prepare"},
+			Command: []string{"sh", "-c", prepareCopyScript(systemLibraryDirs), "prepare"},
 			Args:    []string{s.CopyFrom, prepareStagingPath},
 			VolumeMounts: []corev1.VolumeMount{{
 				Name: name, MountPath: prepareStagingPath,
@@ -646,6 +697,9 @@ func podForTest(
 	if spec.Runner != nil {
 		container.Command = spec.Runner.Command
 		container.Args = spec.Runner.Args
+		if path := runnerimages.PreparedLibraryPath(spec.Kind, spec.Runner.Prepare); path != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "LD_LIBRARY_PATH", Value: path})
+		}
 		// Appended LAST so an operator's explicit env wins over the injected
 		// defaults, which is the existing behaviour for BURNIN_DURATION_SECONDS
 		// and stays true of the rendezvous variables.
