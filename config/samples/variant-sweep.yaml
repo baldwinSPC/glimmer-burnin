@@ -56,11 +56,8 @@
 # spec sheet rather than from hardware. Gather numbers with a baseline run first
 # (spec.baseline on the BurnInRun), then pin the floors.
 ---
-# The runner behind the sweep. There is no published gemm-sweep image yet, so
-# spec.runner.image is REQUIRED here and this sample names a placeholder:
-# publishing is manual and follows verification on real hardware, and without a
-# default the run fails at plan time naming the problem rather than
-# ImagePullBackOff-ing on every targeted node.
+# The runner behind the sweep. gemm-sweep has a pinned default image, so this
+# test names none (see the comment on spec.runner below).
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

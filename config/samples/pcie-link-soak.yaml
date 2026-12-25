@@ -28,8 +28,9 @@ spec:
   scope: Node
   durationSeconds: 1800
   runner:
-    # No image is published yet for either vendor; build runners/pcie-link-soak
-    # and runners/pcie-link-soak-rocm and name them here. Both report the same
+    # Both images are published unverified only (docs/verifying-images.md): name
+    # -unverified tags by digest here, or build runners/pcie-link-soak and
+    # runners/pcie-link-soak-rocm. Both report the same
     # metrics, so the gates below hold on either.
     imagesByVendor:
       - vendor: nvidia

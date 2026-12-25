@@ -11,7 +11,8 @@
 #   2. If the BMCs present a certificate from a site CA, put that CA in a
 #      ConfigMap (key ca.crt) and keep caBundle below; it then becomes the ONLY
 #      root trusted for the BMC. Verification cannot be turned off.
-#   3. Build runners/redfish-oob and name the image: none is published yet.
+#   3. Name the image: it is published unverified only, so name an
+#      -unverified tag by digest or build runners/redfish-oob.
 #
 # The pod runs OFF the node under test (any non-target node, never cordoned),
 # and the operator pins its egress to the BMC and DNS with a NetworkPolicy.

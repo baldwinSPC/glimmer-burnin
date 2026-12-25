@@ -20,8 +20,10 @@
 #   AMD Instinct Customer Acceptance Guide, MI325X: all 8 GPUs at 32GT/s x16.
 #     It gives no BabelStream figure for this part.
 #
-# Runner images: no -rocm image is published (pkg/runnerimages has no AMD
-# default), so each test names a REPLACE-ME image. The runners were written
+# Runner images: the AMD defaults in pkg/runnerimages (memory-bw-rocm and
+# gpu-burn-rocm among them) are v0.1.0, built for gfx1151 only, so they carry
+# no code for this part. Each test names a REPLACE-ME image: name an
+# -unverified tag by digest (docs/verifying-images.md) or your own build. The runners were written
 # for gfx942 (the same target as MI300X) but have not run on it (#661).
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest

@@ -24,7 +24,7 @@
 #   inference-canary  a short serving-shaped burst plus a longer soak cell
 #
 # power-swing and memory-retention exist as kinds and have cells below, but
-# neither has a published default image (#532): the two tests defined at the end
+# neither has a default image, only unverified tags (#532): the two tests defined at the end
 # of this file name a REPLACE-ME image in spec.runner.image, which you must set.
 
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -153,8 +153,8 @@ spec:
       # node-acceptance.yaml's header describes.
       nvidia.com/gpu: "2"
 ---
-# power-swing has no published default image (#532): build runners/power-swing
-# and name it here. Thresholdless on everything but correctness by design — no
+# power-swing has no default image, only unverified tags (#532): name one by
+# digest or build runners/power-swing. Thresholdless on everything but correctness by design — no
 # one has yet calibrated a post-ramp clock floor or ramp power ceiling.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
@@ -177,8 +177,8 @@ spec:
     limits:
       nvidia.com/gpu: "1"
 ---
-# memory-retention has no published default image (#532): build
-# runners/memory-retention and name it here. The duration must leave at least
+# memory-retention has no default image, only unverified tags (#532): name one
+# by digest or build runners/memory-retention. The duration must leave at least
 # 30 s per pattern after the fill/verify reserve or the runner refuses; set
 # resources.limits.memory (or BURNIN_RETENTION_MB) to size the region.
 apiVersion: burnin.glimmer.ai/v1alpha1
