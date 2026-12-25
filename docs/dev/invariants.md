@@ -419,10 +419,16 @@ made **permanent** at teardown. A stranded cordon, signed off as intentional.
 never overwritten, and it — not the node's annotation — decides what the release
 restores. The node annotation remains as the account a human reads off the node,
 and as the fallback for a run that started under an older operator. The
-deliberate consequence is that a cordon placed on a target *after* the run
+deliberate consequence is that a bare cordon placed on a target *after* the run
 started is not adopted and is undone at teardown. That is the right way round: a
 cordon undone is visible and one command to redo, while a node the fleet silently
-loses has nothing left in the cluster that knows it was taken.
+loses has nothing left in the cluster that knows it was taken. A cordon the node
+*announces* is kept: a NoSchedule/NoExecute taint, a cordon or quarantine
+annotation, or `burnin.<domain>/keep-cordoned` that was not in the run's
+start-time record (`status.priorCordonMarkers`) leaves the node cordoned on
+release, without the run's stamp, and records `NodeKeptCordoned`. A fault
+controller that does not repeat a cordon it has already placed would otherwise
+lose its quarantined node to the scheduler.
 
 **A runner pod is never safely evictable, and that is not a knob.** Every runner
 pod carries `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"`,

@@ -44,6 +44,11 @@ const (
 	eventMessageMaxRune = 512
 )
 
+// EventNodeKeptCordoned accompanies a NodeReleased whose node was left cordoned
+// because somebody marked it out of service while the run held it
+// (foreigncordon.go). Its message names the markers.
+const EventNodeKeptCordoned = "NodeKeptCordoned"
+
 // event records one Event against a run. A nil Events recorder (a unit test that
 // does not care) is a no-op, never a panic, so observability can never be the
 // reason a reconcile fails.
