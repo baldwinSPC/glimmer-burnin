@@ -218,6 +218,13 @@ func TestEachPreflightCheckRefusesOnItsOwnCondition(t *testing.T) {
 				if pc.Status != metav1.ConditionTrue {
 					t.Errorf("%s = %+v, want True: the fault was for %s alone", pc.Type, pc, tc.check)
 				}
+				// A target with no Node is read by NodeExists alone: every
+				// other check passed on the one target it read and names the
+				// missing one (#1282).
+				if tc.missing && (!strings.HasPrefix(pc.Message, "passed on 1 target(s)") ||
+					!strings.Contains(pc.Message, bad+" (no Node of that name)")) {
+					t.Errorf("%s = %+v, want passed on 1 target(s), naming %s", pc.Type, pc, bad)
+				}
 			}
 			if len(run.Status.Results) != 1 || run.Status.Results[0].Name != burninv1alpha1.SyntheticResultAdmission ||
 				!strings.Contains(run.Status.Results[0].Message, bad+": "+tc.check) {

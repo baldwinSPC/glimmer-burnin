@@ -44,6 +44,19 @@ type preflightOutcome struct {
 	// notes maps a check to what it could not look at, for its condition's
 	// message when it passed.
 	notes map[string][]string
+	// absent lists the targets with no Node, in target order. Only NodeExists
+	// reads them; every other check skips them, so they are not among the
+	// targets it passed on.
+	absent []string
+}
+
+// readBy is how many of targets a check read: all of them for NodeExists,
+// every target with a Node for any other check.
+func (o *preflightOutcome) readBy(check string, targets int) int {
+	if check == string(burninv1alpha1.PreflightNodeExists) {
+		return targets
+	}
+	return targets - len(o.absent)
 }
 
 // failed reports whether any check failed.
@@ -114,7 +127,15 @@ func (r *BurnInRunReconciler) preflight(ctx context.Context, run *burninv1alpha1
 			if spec.Enabled(burninv1alpha1.PreflightNodeExists) {
 				fail(name, burninv1alpha1.PreflightNodeExists, "no Node of that name exists")
 			}
-			// Nothing else can be checked on a node that is not there.
+			// Nothing else can be checked on a node that is not there. Every
+			// other check that ran says so, rather than reading as passed on
+			// it (#1282).
+			out.absent = append(out.absent, name)
+			for _, c := range out.ran {
+				if c != string(burninv1alpha1.PreflightNodeExists) {
+					note(burninv1alpha1.PreflightCheck(c), name+" (no Node of that name)")
+				}
+			}
 			continue
 		}
 
@@ -213,7 +234,9 @@ func (r *BurnInRunReconciler) preflightFingerprint(ctx context.Context, node str
 }
 
 // applyPreflightConditions records each check that ran as its own condition:
-// True when it passed on every target, False naming every failing node.
+// True when it passed on every target it read, False naming every failing
+// node, and Unknown when it found no fault but read no target at all. targets
+// is the number of targets; a target with no Node is read by NodeExists alone.
 func (r *BurnInRunReconciler) applyPreflightConditions(run *burninv1alpha1.BurnInRun, o *preflightOutcome, targets int) {
 	for _, check := range o.ran {
 		c := metav1.Condition{
@@ -221,14 +244,27 @@ func (r *BurnInRunReconciler) applyPreflightConditions(run *burninv1alpha1.BurnI
 			ObservedGeneration: run.Generation,
 			LastTransitionTime: metav1.NewTime(r.now()),
 		}
-		if f := o.failures[check]; len(f) > 0 {
+		read := o.readBy(check, targets)
+		switch f := o.failures[check]; {
+		case len(f) > 0:
 			c.Status = metav1.ConditionFalse
 			c.Reason = burninv1alpha1.ReasonPreflightCheckFailed
 			c.Message = strings.Join(f, "; ")
-		} else {
+		case read == 0:
+			// Not True: a check that looked at nothing has not passed. Not
+			// False either: it found no fault, and False is what refuses a
+			// run. Unknown, as a comparison with nothing to compare is
+			// elsewhere (expected_hardware.go).
+			c.Status = metav1.ConditionUnknown
+			c.Reason = burninv1alpha1.ReasonPreflightNoTargetRead
+			c.Message = "read no target"
+			if n := o.notes[check]; len(n) > 0 {
+				c.Message += ": not compared on " + strings.Join(n, ", ")
+			}
+		default:
 			c.Status = metav1.ConditionTrue
 			c.Reason = burninv1alpha1.ReasonPreflightCheckPassed
-			c.Message = fmt.Sprintf("passed on %d target(s)", targets)
+			c.Message = fmt.Sprintf("passed on %d target(s)", read)
 			if n := o.notes[check]; len(n) > 0 {
 				c.Message += "; not compared on " + strings.Join(n, ", ")
 			}
