@@ -238,17 +238,16 @@ bandwidth has no expected value yet.
 guide gives no per-level test list, so what levels 1-3 run comes from the
 capture.
 
-**The runtime linking assumption is probably wrong in a cluster.** Intel's GPU
+**The runtime linking assumption still needs a cluster test.** Intel's GPU
 device plugin (`cmd/gpu_plugin/README.md` in intel/intel-device-plugins-for-kubernetes)
 exposes only the `/dev/dri` nodes and expects the user-mode driver to be in
 the image ("UMDs within containers match KMDs used on the nodes"); unlike the
 NVIDIA Container Toolkit, nothing injects `libze_intel_gpu.so.1`. The Level
 Zero loader finds that library on `LD_LIBRARY_PATH` and then a fixed list of
 system library directories (`source/loader/linux/driver_discovery_lin.cpp` in
-oneapi-src/level-zero). So the first run should expect `xpu-smi` to find no
-driver, and the likely fix is to install the GPU user-mode driver in the image.
-That stays a hardware question: which driver version matches the node's kernel
-driver is exactly what the run has to show.
+oneapi-src/level-zero). The Dockerfile therefore bundles the Level Zero loader
+and Intel GPU user-mode driver; which bundled driver version matches a given
+node's kernel driver stays a hardware question that a live run has to answer.
 
 ## Still unverified
 

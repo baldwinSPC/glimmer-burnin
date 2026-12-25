@@ -73,7 +73,7 @@ not rebuild images: they carry the v0.2.0 tags.
 A cell of `-` means the kind had no default image in that release. v0.6.2 was
 never tagged.
 
-| kind | v0.6.0, v0.6.1 | v0.6.3 | v0.6.4 | v0.7.0 | v0.8.0 | v0.9.0 | v0.10.0 to v0.10.6 |
+| kind | v0.6.0, v0.6.1 | v0.6.3 | v0.6.4 | v0.7.0 | v0.8.0 | v0.9.0 | v0.10.0 to v0.12.2 |
 |---|---|---|---|---|---|---|---|
 | compute-smoke | v0.6.0 | v0.6.0 | v0.6.0 | v0.6.0 | v0.7.0 | v0.7.0 | v0.7.0 |
 | clockprobe | v0.6.0 | v0.6.0 | v0.6.0 | v0.6.0 | v0.7.0 | v0.7.0 | v0.7.1 |
@@ -91,9 +91,9 @@ never tagged.
 | disk-io | - | - | - | - | v0.1.2 | v0.1.2 | v0.1.2 |
 
 Kinds with no default image in any release need `spec.runner.image` (see
-`runnerimages.WithoutDefault()`). At v0.10.4 those are custom,
-fingerprint-probe, fabric-soak, power-swing, memory-retention, xpu-diag and
-cpu-bench.
+`runnerimages.WithoutDefault()`). At v0.12.2 those are `custom` plus the 17
+built-in kinds without a published default image listed in the
+[README](../README.md#test-kinds).
 
 ### Current defaults (v0.12.2)
 
@@ -123,14 +123,15 @@ here no longer matches the code.
 Seven of these pins are older than their runner's source in v0.10.0 to v0.10.6
 (thermal-soak, gpu-burn, memory-bw, disk-io, clockprobe, host-health,
 gemm-sweep); the releases were published with `acknowledge_stale_pins`. See the
-v0.10.0 entry in the changelog. v0.11.0 is published the same way with 19
-stale pins, every default above and the five `-rocm` defaults; its changelog
-entry names them and the `-unverified` images a site can opt into. Each pin is a hardware-verification claim and is
-bumped one runner at a time, never in bulk.
+v0.10.0 entry in the changelog. v0.11.0 through v0.12.2 were published the same
+way with 19 stale pins, every default above and the five `-rocm` defaults; each
+release's changelog entry names them and the `-unverified` images a site can opt
+into. Each pin is a hardware-verification claim and is bumped one runner at a
+time, never in bulk.
 
 ### Toolchain versions per runner image
 
-Read from each `runners/*/Dockerfile` at the current tree (v0.10.4 plus
+Read from each `runners/*/Dockerfile` at the current tree (v0.12.2 plus
 anything merged since). These are what a runner is built against, not what a
 node must have: driver, CUDA runtime and DCGM requirements on the node are the
 site's. The `dcgm-diag` image ships no DCGM; its DCGM version is the source tag

@@ -567,11 +567,9 @@ below. It is for a site's own registry, under its own licence acceptance.
 
 ### Publishing
 
-Publishing goes through the manual `publish-runner` workflow. That workflow's
-`runner` input is currently a fixed choice list containing only `compute-smoke`,
-so **adding `dcgm-diag` to it is a prerequisite for publishing** — a change
-outside this directory. Published tags are immutable; cut a new version rather
-than moving one a gate pins.
+Publishing goes through the manual `publish-runner` workflow (`runner=dcgm-diag`).
+Published tags are immutable; cut a new version rather than moving one a gate
+pins.
 
 ## Licensing
 
@@ -710,25 +708,26 @@ Three things in that output are the whole point of the wrapper:
    not been observed on real hardware. `nvidia-smi -pm 1` (as root, on the host)
    should produce it. Enabling it changes a driver-level system setting and was
    left to the machine's owner.
-2. **Levels 2–4.** Only level 1 has been run. The CUDA-backed levels need DCGM's
-   diagnostic plugins, and how completely a site's mounted tree provides them is
-   a property of that tree, not of this image.
+2. **Levels 3–4.** Levels 1 and 2 (`memory`, `pcie`) have been run on GB10 (see
+   *Measured on GB10* above); levels 3 and 4 have not. The CUDA-backed levels
+   need DCGM's diagnostic plugins, and how completely a site's mounted tree
+   provides them is a property of that tree, not of this image.
 3. **Multi-GPU aggregation.** The GB10 Spark has one GPU. The per-entity
    aggregation in `diagjson.go` (one failing GPU fails the test for the node) is
    covered by unit tests only.
 4. **`BURNIN_DCGM_HOSTENGINE_ADDRESS`.** Supported and exercised by the code
    path that skips starting an engine, but not tested against a real external
    `dcgm-exporter` host engine.
-7. **The GB10 skip path** — the whole point of this runner's exit 2. The exact
-   phrase DCGM emits on an unsupported part is unconfirmed; if it is not in
-   `unsupportedSignatures`, GB10 will report `Error` (unjudged) rather than
-   `Skip`. That is the safe direction to be wrong in, but it is still wrong, and
-   it is the first thing to check on real silicon.
-8. **How long an enabled plugin actually takes.** See the section below: the
-   same command took between 19s and 301s across six runs on one part, and
+5. **The unsupported-part skip path** — exit 2 when DCGM refuses an unsupported
+   GPU. The exact phrase DCGM emits on an unsupported part is unconfirmed; if it
+   is not in `unsupportedSignatures`, the runner reports `Error` (unjudged)
+   rather than `Skip`. That is the safe direction to be wrong in, but it is
+   still unverified on real silicon.
+6. **How long an enabled plugin actually takes.** See *Measured on GB10* above:
+   the same command took between 19s and 301s across six runs on one part, and
    nothing in the configuration explains the spread. Until that is understood,
    the budget for a run with plugins enabled has to be set from the worst case
    rather than from the level table.
-9. **Multi-plugin timing.** `memory` alone and `memory`+`pcie` were both
+7. **Multi-plugin timing.** `memory` alone and `memory`+`pcie` were both
    measured; the longer plugins (`targeted_stress`, `sm_stress`,
    `targeted_power`) have not been enabled on this part at all.

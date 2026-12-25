@@ -345,9 +345,8 @@ upstream's `COPYING` stops being Apache-2.0.
   nodes executed it. Other platforms (x86 DIMM configurations, an AMD APU) have
   not been exercised, and the parser's output shapes were taken from
   stressapptest's own format strings rather than a capture from every platform.
-- The base images are pinned by tag, not by digest. Pin digests before the first
-  publish; the publish workflow records the resulting image digest, but not the
-  bases it was built from.
+- All three base images in `runners/memory-stress/Dockerfile`
+  (`SAT_BUILD_IMAGE`, `GO_IMAGE`, `RUNTIME_IMAGE`) are pinned by digest.
 - `memory-stress` is published and has a `defaults` entry in
   `pkg/runnerimages/images.go`. An entry is only ever added once the image has
   been built, verified on real hardware, and published: one pointing at a tag

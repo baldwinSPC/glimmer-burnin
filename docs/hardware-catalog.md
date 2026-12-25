@@ -56,7 +56,7 @@ or document name, plus where in it, and for a derived value the arithmetic).
 |---|---|
 | `datasheet` | stated directly by a primary source: vendor datasheet, product page or technical document, or driver source |
 | `derived` | computed from datasheet values, e.g. a rack total divided by its GPU count |
-| `measured` | observed on real hardware (no entry uses this yet) |
+| `measured` | observed on real hardware (e.g. RTX PRO 6000 Server Edition power and GPU count) |
 | `unknown` | nobody confirmed it from a primary source; the value is zero and means nothing |
 
 A test holds the table to this: every known value has a source, and every

@@ -182,8 +182,7 @@ on the GB10 fleet this is what keeps the pod alive at all, see issue #52). No
 
 ## Status
 
-Built and unit-tested (the decision layer exhaustively, without a GPU); **not
-yet verified on real hardware**, and therefore unpublished — no tag exists and
-`pkg/runnerimages` deliberately carries no default image for this kind, so a
-BurnInTest must name `spec.runner.image` explicitly. The hardware-verification
-checklist, including what to capture for the parser tests, is issue #265.
+Built, unit-tested, and verified on GB10 hardware (#265, closed). Published and
+pinned as a default image in `pkg/runnerimages/images.go` (`v0.7.0`), so
+`spec.runner.image` is optional on SM12x parts; SM10x parts use
+`gemm-sweep-sm10x`.

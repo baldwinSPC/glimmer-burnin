@@ -21,13 +21,12 @@ Applying the CRDs yourself is therefore part of every upgrade, however you
 install the operator, and it comes first: a CRD that accepts more is harmless
 to the operator you are still running.
 
-Every release to date ships six CRDs serving one version, `v1alpha1`, so there
-is no conversion and no stored-version migration. Within `v1alpha1` fields are
-added between releases (see the changelog). The CRDs in this tree add four more
-kinds (`BurnInResult`, `BurnInBaseline`, `BurnInFacilityCeiling` and
-`BurnInPolicy`) and serve `v1beta1` beside `v1alpha1`, which stays the storage
-version, so there is still no migration; see
-[api-versioning.md](api-versioning.md).
+Releases before `v0.11.0` ship six CRDs serving one version, `v1alpha1`, with
+fields added between releases (see the changelog). Releases from `v0.11.0`
+onward ship ten CRDs — adding `BurnInResult`, `BurnInBaseline`,
+`BurnInFacilityCeiling` and `BurnInPolicy` — and serve `v1beta1` beside
+`v1alpha1`, which stays the storage version, so there is still no stored-version
+migration; see [api-versioning.md](api-versioning.md).
 
 ## Procedure
 
@@ -66,10 +65,9 @@ kubectl apply --server-side -f deploy/charts/glimmer-burnin/crds/
 ```
 
 This is the command the chart README gives. Without a checkout, the README also
-shows `helm show crds` against the chart in the registry, which needs the chart
-to be published at that version. `config/crd/` carries
-identical files (CI checks that the chart and `config/` agree), so a
-non-Helm install can apply that directory instead:
+shows `helm show crds` against the published chart in the registry (`v0.11.0`
+and later). `config/crd/` carries identical files (CI checks that the chart and
+`config/` agree), so a non-Helm install can apply that directory instead:
 
 ```sh
 kubectl apply --server-side -f config/crd/
@@ -92,15 +90,17 @@ directory, so there is no `kubectl apply -f https://.../config/crd/` form.
 kubectl wait --for=condition=Established --timeout=60s \
   crd/burninruns.burnin.glimmer.ai crd/burnintests.burnin.glimmer.ai \
   crd/burninprofiles.burnin.glimmer.ai crd/burninschedules.burnin.glimmer.ai \
-  crd/burninsinks.burnin.glimmer.ai crd/nodefingerprints.burnin.glimmer.ai
+  crd/burninsinks.burnin.glimmer.ai crd/nodefingerprints.burnin.glimmer.ai \
+  crd/burninresults.burnin.glimmer.ai crd/burninbaselines.burnin.glimmer.ai \
+  crd/burninfacilityceilings.burnin.glimmer.ai crd/burninpolicies.burnin.glimmer.ai
 kubectl get crd burninruns.burnin.glimmer.ai -o jsonpath='{.spec.versions[*].name}{"\n"}'
 ```
 
-The second command should print `v1alpha1` (`v1alpha1 v1beta1` with the CRDs
-in this tree). Every CRD in the group is named `<plural>.burnin.glimmer.ai`:
-`burninruns`, `burnintests`, `burninprofiles`, `burninschedules`, `burninsinks`
-and `nodefingerprints`, plus `burninresults`, `burninbaselines`,
-`burninfacilityceilings` and `burninpolicies` in this tree.
+The second command should print `v1alpha1 v1beta1` (`v1alpha1` on releases
+before `v0.11.0`). Every CRD in the group is named `<plural>.burnin.glimmer.ai`:
+`burninruns`, `burnintests`, `burninprofiles`, `burninschedules`, `burninsinks`,
+`nodefingerprints`, `burninresults`, `burninbaselines`,
+`burninfacilityceilings` and `burninpolicies`.
 
 ### 5. Upgrade the operator
 

@@ -65,8 +65,9 @@ history, a fault timeline (the first checkpoint in which each fault counter rose
 per node; it bounds the fault and does not time it), and series charts of
 temperature, power, clock and throughput metrics (HTML: inline SVG with colour and
 marker shape; markdown: a min/max/last table). A value is the metric folded over
-everything measured up to that checkpoint, not a raw sample; raw telemetry series
-are tracked in #755. The per-GPU breakdown shows the folded device facts, plus the
+everything measured up to that checkpoint, not a raw sample (raw per-device
+and node telemetry series live in `devlog.ndjson`, `telemetry.jsonl`, and
+`node-telemetry.jsonl`). The per-GPU breakdown shows the folded device facts, plus the
 per-device table when its `per-device.json` payload was supplied: `--run` reads it
 from the ConfigMap the result's artifact reference names, and `--results-dir`
 reads `<dir>/<node>/<test>/per-device.json`. Both check the recorded digest; a
@@ -443,14 +444,17 @@ parts, or a fleet manager quarantining eight devices. Once the document has been
 forwarded or re-serialised, eight objects are eight results and nothing carries the
 fact that they were one.
 
-It was also more wrong than "over-attribution" suggests: `clockprobe`,
-`thermal-soak` and `gpu-burn` run on one CUDA device and report for that device
-alone, so the verdict was never about all eight — it was about one the ordinal
-cannot identify, since MIG and `CUDA_VISIBLE_DEVICES` both remap it. The device
-that was actually measured is already in `info[]`, because every metric is emitted
-there as `key=value` and a runner that reported `pciBusId` has said which part was
-under load. An entity-less `results[]` entry is a shape DCGM itself produces — it is
-exactly what `test_summary` is — so binding to nothing costs no compatibility.
+It was also more wrong than "over-attribution" suggests: earlier releases of
+`clockprobe`, `thermal-soak` and `gpu-burn` ran on one CUDA device and reported
+for that device alone, so the verdict was never about all eight — it was about
+one the ordinal could not identify, since MIG and `CUDA_VISIBLE_DEVICES` both
+remap it. (Current runner source iterates every allocated device and folds
+per-device rows into `per-device.json`, while pinned defaults still vary by
+tag.) The device that was actually measured is already in `info[]`, because
+every metric is emitted there as `key=value` and a runner that reported
+`pciBusId` has said which part was under load. An entity-less `results[]` entry
+is a shape DCGM itself produces — it is exactly what `test_summary` is — so
+binding to nothing costs no compatibility.
 
 `GPU Device IDs` and `GPU Device Serials` are **deliberately never populated**, for
 a related reason: they are positional arrays built by appending non-empty values,
@@ -479,27 +483,29 @@ so that direction is not flagged.
 ### A genuine vendor document is evidence in its own right
 
 `report.Input.Artifacts` carries raw evidence a runner returned — a dcgmi JSON
-document, a captured topology. The rule attached to it is that **a renderer must
-never re-synthesise something it was handed for real**: a genuine vendor document
-and our reconstruction of one are different evidence, and only the first is worth
-attaching to an RMA. Merging a real `dcgmi diag -j` document into a synthesised
-NVVS-shaped one would destroy exactly that difference — the result would carry
-vendor-diagnosed findings and our own in one tree with nothing in the schema to
-separate them, and the provenance table above would then be describing a document
-that is only partly ours. A real vendor document belongs beside the rendered
-report, as its own file, under its own digest.
+document, a captured topology, or `per-device.json`. The rule attached to it is
+that **a renderer must never re-synthesise something it was handed for real**:
+a genuine vendor document and our reconstruction of one are different evidence,
+and only the first is worth attaching to an RMA. Merging a real `dcgmi diag -j`
+document into a synthesised NVVS-shaped one would destroy exactly that
+difference — the result would carry vendor-diagnosed findings and our own in one
+tree with nothing in the schema to separate them, and the provenance table above
+would then be describing a document that is only partly ours. A real vendor
+document belongs beside the rendered report, as its own file, under its own
+digest.
 
-Being precise about the current state: **no shipped renderer inlines an artifact
-payload, and neither the CLI's `--run` path nor its file-loading paths populate
-`Input.Artifacts` today.** What every format does carry is the artifact by
-*reference* — its name, media type, size, and the ConfigMap and key it was stored
-under, or the reason it was **not kept**. That last one is not cosmetic: "produced
-no evidence" and "the evidence was too large" are different facts and only one
-sends an engineer to a node, so a drop is reported on every surface (JUnit
-`system-out`, HTML and markdown warnings, NVVS `info[]` and `aux_data.warnings`)
-rather than swallowed. Fetching payloads and writing them out beside the rendered
-documents is the natural shape for this to take; it is not implemented, and this
-page does not claim it is.
+Being precise about the current state: `--run` and `--results-dir` populate
+`Input.Artifacts` with digest-verified `per-device.json` payloads for the
+per-device tables in HTML and markdown, while **no shipped renderer inlines a
+vendor diagnostic payload** (such as `dcgmi diag -j`). Every format carries
+artifacts by *reference* — name, media type, size, and the ConfigMap and key it
+was stored under, or the reason it was **not kept**. That last one is not
+cosmetic: "produced no evidence" and "the evidence was too large" are different
+facts and only one sends an engineer to a node, so a drop is reported on every
+surface (JUnit `system-out`, HTML and markdown warnings, NVVS `info[]` and
+`aux_data.warnings`) rather than swallowed. Writing vendor diagnostic payloads
+out beside the rendered documents is not yet implemented, and this page does not
+claim it is.
 
 ### What is not established
 

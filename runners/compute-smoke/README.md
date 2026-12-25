@@ -298,11 +298,12 @@ and nothing else. So:
 | H100, H200, A100, L40S (CC 9.0 / 8.x) | **Skip**, exit 2 — genuinely out of scope: no block-scaled FP4 on these parts at all |
 | B200, GB200 (CC 10.0), B300, GB300 (CC 10.3) | **Error**, exit 3, **unjudged** — these parts DO have NVFP4, by the `tcgen05.mma` + TMEM path this image does not implement. The test applies and was not run |
 
-Only the first row is a `Skip`, and the distinction is the point: a `Skip` says
+Only the second row is a `Skip`, and the distinction is the point: a `Skip` says
 acceptance does not apply, which is true of an A100 and false of a B200. None of
 these is a hardware `Fail`. Building the image for `linux/amd64` does not
 and cannot fix them: they are GPU-architecture limits, and the fix is a **second
-runner** for SM10x (tracked as issue #10), not PTX in this one. Adding a PTX
+runner** for SM10x (`runners/compute-smoke-sm10x`, hardware verification tracked
+in issue #10), not PTX in this one. Adding a PTX
 fallback here would let a JIT'd or emulated path produce a passing result without
 the FP4 units ever running, which destroys the only claim this test makes.
 

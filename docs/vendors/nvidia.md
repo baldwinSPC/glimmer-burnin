@@ -1,7 +1,9 @@
 # NVIDIA
 
-The project records NVIDIA qualification on DGX Spark (GB10). Each runner
-has its own architecture coverage and pinned image. [Hardware results](../../README.md#qualified-on-hardware--and-which-tags-that-covers)
+The project records NVIDIA qualification on DGX Spark (GB10), with an
+additional bare-metal run on a 4-GPU RTX PRO 6000 Server Edition using
+`-unverified` images. Each runner has its own architecture coverage and pinned
+image. [Hardware results](../../README.md#qualified-on-hardware--and-which-tags-that-covers)
 
 ## Coverage
 
@@ -26,7 +28,7 @@ verified, in tree, planned — is defined once in
 | `fabric-soak` | iterated RDMA writes over hours | in tree (vendor-free), verify [#283] |
 | `tcp-baseline` | plain TCP throughput and retransmits | shipped (vendor-free); [#237] partial |
 | `disk-io` | storage throughput and latency (direct I/O) | shipped (vendor-free); [#242] partial |
-| `fingerprint-probe` | what the hardware says about itself | in tree (vendor-free), verify [#354] |
+| `fingerprint-probe` | what the hardware says about itself | in tree (vendor-free) |
 | `vram-pattern` | device memory patterns over the VRAM the soaks never touch | in tree |
 | `p2p-link-soak` | NVLink/P2P peer links held for the soak, per directed link | in tree |
 | `pcie-link-soak` | sustained host↔device copies with link speed/width and AER watch | in tree |

@@ -9,9 +9,11 @@ so the operator ships a tenancy model and an opt-in set of
 ## The model
 
 - **One namespace per team.** Every burn-in object a team writes (`BurnInTest`,
-  `BurnInProfile`, `BurnInRun`, `BurnInSchedule`, `BurnInSink`) is namespaced,
-  and a profile, test or sink is only ever referenced from its own namespace.
-  The namespace is the unit of RBAC and the unit of policy.
+  `BurnInProfile`, `BurnInRun`, `BurnInSchedule`, `BurnInSink`,
+  `BurnInBaseline`) and the per-node `BurnInResult` detail the operator writes
+  are namespaced, and a profile, test, baseline or sink is only ever referenced
+  from its own namespace. The namespace is the unit of RBAC and the unit of
+  policy.
 - **The operator's own policy is cluster-scoped.** An optional `BurnInPolicy`
   named `default` lists which namespaces may run at all, which nodes each may
   target and its ceilings; the operator enforces it at admission. See

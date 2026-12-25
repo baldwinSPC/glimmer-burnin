@@ -164,6 +164,9 @@ all four phases rather than two ([#140]); and every metric declares how it
 combines across windows ([#141]), which is what lets a segmented soak render one
 verdict over many windows.
 
+R1 is complete: baseline runs, runner artifacts, and the JUnit/HTML/NVVS/markdown
+renderers all shipped.
+
 - [#142] A thresholdless sweep is indistinguishable from a certification
 - [#143] A runner has nowhere to put evidence that is not a metric
 - [#144] `pkg/report`: a stored verdict has no renderer
@@ -197,7 +200,7 @@ is the property the whole design rests on, and only two Sparks can confirm it.
 ### R3 — Test matrix and soak engine
 
 A seven-day soak was one pod. Any eviction, drain or kubelet restart
-ended the week, and a retry started it over.
+ended the week, and a retry started it over. R3 is complete.
 
 - [#155] One test, many cells: the matrix has no word in the API
 - [#156] The pinned plan cannot hold a matrix
@@ -220,15 +223,16 @@ ended the week, and a retry started it over.
   is in tree: worst window, spread, failed iterations, and a port error-counter
   DELTA rather than a lifetime total ([#283])
 - [#163] `ib-write-bw` reports a latency it cannot be asked for — the tail
-  (p99, min, max, message rate) now reaches the result; asking for latency as its
-  own gated execution still waits on variants ([#155])
+  (p99, min, max, message rate) now reaches the result, and variants ([#155])
+  allow asking for latency as its own gated execution
 - [#164] When a fabric test fails, nothing answers whether plain TCP works — the
   runner is published with its management-path guard; hardware verification is
   partial ([#237])
 - [#165] Storage is the one subsystem the suite never touches — the runner is
   published, standard-library-only because fio, IOR and elbencho are all GPL;
   hardware verification is partial ([#242])
-- [#166] Steady load never tests the power path's transients
+- [#166] Steady load never tests the power path's transients — `power-swing` is
+  in tree (duty-cycle and synchronised pulse modes)
 
 ### R6 — Heterogeneous fleets
 
@@ -250,26 +254,24 @@ branch. Adding an accelerator should mean adding a runner, not adding an
 
 ### R7 — Open-source launch
 
-This repository is already public. The items below are the ones that would
-normally have happened first. Most have since landed: private vulnerability
+This repository is already public. R7 is complete: private vulnerability
 reporting ([SECURITY.md](../SECURITY.md)), a supported install, signed
-artifacts, a CI licence check and a design document addressed to people.
+artifacts, a CI licence check, design documents, and the launch checklist have
+all landed (moving the module path to a vanity domain is tracked separately).
 
 - [#176] A stranger cannot report a vulnerability
 - [#174] There is still no supported way to install the operator
 - [#175] Nothing this project publishes is signed
 - [#177] The licence policy is enforced by prose, not by CI
 - [#178] The design lives in a file addressed to robots
-- [#179] The launch checklist that never happened, including the module-path
-  decision — now urgent, because an external consumer already imports these
-  packages and Go module paths do not follow redirects
+- [#179] The launch checklist
 
 ### R8 — Measurement discipline
 
 A verdict against a floor is only as good as the floor, and every floor in this
 project is one sample on one day. This milestone is the tooling that turns
 repeated runs into a distribution, says when a later run left it, and makes the
-evidence portable. Ordered as it will land.
+evidence portable. R8 is complete.
 
 - [#538] host-health counts corrected GHES records as hardware faults
 - [#544] Measurement runners record no clock, power or throttle state
@@ -283,14 +285,14 @@ evidence portable. Ordered as it will land.
 - [#547] Windowed runners report no steady-state signal
 - [#542] The suite has no CPU measurement
 - [#545] `disk-io` reports no random-read IOPS or tail latency
-- [#539] NVMe health is unread (blocked on [#302])
+- [#539] NVMe health in `host-health` (now read unprivileged via `burnin agent`)
 
 ### R-loop — Test factory
 
 Adding a TestKind was a research project, because the rules that govern one
 were spread across a design document, eleven runner READMEs, and a set of guard
 tests. Writing them down once, in [docs/dev/new-testkind-playbook.md], is what
-makes a new runner a routine change.
+makes a new runner a routine change. R-loop is complete.
 
 - [#180] Adding a TestKind is a research project every time
 - [#181] A runner proposal has no shape

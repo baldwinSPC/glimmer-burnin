@@ -292,9 +292,9 @@ until anybody aggregates, replays or archives envelopes.
 |---|---|
 | `name` | The test name from the profile. Together with `nodes` it is result identity. |
 | `kind` | The `TestKind` — `clockprobe`, `nccl`, `dcgm-diag`, … **Empty on a synthetic result** (below). |
-| `scope` | `Node`, `Pair` or `Group`. **Absent on a synthetic result.** |
+| `scope` | `Node`, `Pair`, `Group` or `Rack`. **Absent on a synthetic result.** |
 | `phase` | `Running`, `Passed`, `Failed`, `Error`, `Skipped`, `Cancelled`. |
-| `nodes` | Every node this result covers. **One entry for a Node test; two for a Pair; all of them for a Group** — a Pair verdict is about the *link* and a Group verdict is about the *collective*, and splitting either per node sends an engineer to the wrong part. |
+| `nodes` | Every node this result covers. **One entry for a Node or Rack test; two for a Pair; all of them for a Group** — a Pair verdict is about the *link* and a Group verdict is about the *collective*, and splitting either per node sends an engineer to the wrong part. |
 | `startedAt` / `finishedAt` | The first attempt's start and the last attempt's end, so the pair spans the test's real occupancy of the hardware — errored attempts and the gaps between repeats included. `startedAt` is when execution actually began, not when the pod was created. |
 | `metrics` | The parsed `key=value` results, **as strings and not all numeric** — `throttleClassification` above is one of five words, and `computeCap` is a `major.minor` version. With repeats and retries these are the metrics of the attempt that *decided* the verdict, so they always explain the phase beside them. |
 | `message` | Human-readable outcome. Names only the **first** violation, or the underlying error when `phase` is `Error`. Frozen. Do not parse it. |
@@ -328,7 +328,7 @@ both are about the **run**, not about any part:
 **`kind` is empty and `scope` and `nodes` are absent**, and that emptiness is the
 marker: every real `BurnInTest` has a kind, so a consumer tells a synthetic
 result from a real one by `kind == ""`, never by `name` — a real test may be
-called `resolve`. Do not validate `kind` as non-empty or `scope` as one of three
+called `resolve`. Do not validate `kind` as non-empty or `scope` as one of four
 values on a terminal `Error` envelope, or you will reject exactly the delivery
 that says the run was misconfigured. The run's `phase` is `Error` and no
 hardware verdict was produced; nothing here is a reason to touch a node.

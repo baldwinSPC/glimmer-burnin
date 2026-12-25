@@ -82,7 +82,11 @@ edited (CRD validation ratcheting).
 - `prepare[].mountPath` may not be `/`, `/usr`, `/var` or `/run`, or under the
   runner's `/bin`, `/sbin`, `/lib*`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`,
   `/usr/{bin,sbin,lib,lib32,lib64}` or its service-account secrets.
-  `/usr/local`, `/usr/libexec` and `/opt` stay open.
+  `/usr/local`, `/usr/libexec` and `/opt` stay open. Prepare copies omit the
+  source image's system glibc so copied binaries run under the runner image's
+  loader, and a `dcgm-diag` test prepared at `/usr/local/dcgm` receives
+  `LD_LIBRARY_PATH` pointing at the prepared library directories unless
+  `spec.runner.env` sets its own.
 
 ### BurnInProfile
 
@@ -175,13 +179,18 @@ A fault the watcher saw before it was lost still Fails the result: a fault
 observed is a fault. With `faultWatch.required: true` (the default), an Error
 from the watch keeps the run from settling Passed: the node is unjudged rather
 than certified. With `required: false`, the result is recorded as evidence and the
-tests alone decide the run.
+tests alone decide the run. A passing `fault-watch` never counts toward
+`minimumEvidence`: a node whose required tests all skipped or were
+`required: false` still settles `Error` (`NoEvidence`) rather than passing on
+the watch alone (#1274).
 
 ### BurnInRun
 
 One execution. This is where every knob with a facility consequence lives:
 `maxConcurrentNodes`, `force`, `retryOnErrorLimit`, `deadlineSeconds`,
-`suspend`, `cancel`, `baseline`, `ttlSecondsAfterFinished`.
+`suspend`, `cancel`, `baseline`, `ttlSecondsAfterFinished`. Individual tests
+and profiles can also set `deadlineGraceSeconds` to control how much grace time
+is added beyond a test's `durationSeconds` before its pod is deadlined.
 
 `spec.target` selects the nodes, by `nodeNames` or by `nodeSelector`, and
 carries `tolerations` that are applied to every test pod so it can land on
