@@ -4692,7 +4692,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuJunctionTempC`
 
-the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today; NVIDIA's NVML temperature is the die sensor, not a hotspot, and is not folded here. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction'; NVIDIA: NVML_TEMPERATURE_GPU_MAX, the hottest part of the die (NVML v615 and later), read through NVML only and n/a where the driver or part lacks it. NVIDIA's die temperature (NVML_TEMPERATURE_GPU) is never folded here. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 

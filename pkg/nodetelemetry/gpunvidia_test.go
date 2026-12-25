@@ -35,6 +35,12 @@ type fakeLib struct {
 		v  uint32
 		rc nvml.Return
 	}
+	// hot is NVML_TEMPERATURE_GPU_MAX per device; a device not in it
+	// answers NOT_SUPPORTED.
+	hot map[int]struct {
+		v  uint32
+		rc nvml.Return
+	}
 }
 
 func newFakeLib() *fakeLib {
@@ -44,7 +50,20 @@ func newFakeLib() *fakeLib {
 	}{}, power: map[int]struct {
 		v  uint32
 		rc nvml.Return
+	}{}, hot: map[int]struct {
+		v  uint32
+		rc nvml.Return
 	}{}}
+}
+
+// hotspot sets a device's NVML_TEMPERATURE_GPU_MAX answer (°C).
+func (f *fakeLib) hotspot(addr string, v uint32, rc nvml.Return) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hot[f.devs[addr]] = struct {
+		v  uint32
+		rc nvml.Return
+	}{v, rc}
 }
 
 // dev adds a device with a temperature (°C) and a power (mW) and their codes.
@@ -91,6 +110,16 @@ func (f *fakeLib) Temperature(d nvml.Device) (uint32, nvml.Return) {
 	return r.v, r.rc
 }
 
+func (f *fakeLib) HotspotTemperature(d nvml.Device) (uint32, nvml.Return) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.hot[int(d)]
+	if !ok {
+		return 0, nvml.ErrNotSupported
+	}
+	return r.v, r.rc
+}
+
 func (f *fakeLib) PowerUsage(d nvml.Device) (uint32, nvml.Return) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -114,6 +143,8 @@ func (f *fakeLib) ErrorString(rc nvml.Return) string {
 		return "Not Supported"
 	case nvml.ErrGPUIsLost:
 		return "GPU is lost"
+	case nvml.ErrInvalidArgument:
+		return "Invalid Argument"
 	}
 	return fmt.Sprintf("NVML error %d", int(rc))
 }
@@ -160,7 +191,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-const nv1, nv2, nv3 = "0000:01:00.0", "0000:41:00.0", "0000:81:00.0"
+const nv1, nv2, nv3, nv4 = "0000:01:00.0", "0000:41:00.0", "0000:81:00.0", "0000:c1:00.0"
 
 // The gpu source reads NVIDIA temperature and power through NVML, never
 // nvidia-smi, and only NOT_SUPPORTED is n/a.
@@ -179,9 +210,35 @@ func TestGPUNvidiaReadsNVML(t *testing.T) {
 	wantUnread(t, s, Key("gpu.powerW", nv2), "GPU is lost")
 	wantUnread(t, s, Key("gpu.edgeTempC", nv3), "NVML error 999")
 	wantUnread(t, s, Key("gpu.powerW", nv3), "no such entry point")
-	// The die sensor is not a hotspot: the junction gate is not fed from it.
-	wantAbsent(t, s, Key("gpu.junctionTempC", nv1), "die sensor")
-	wantAbsent(t, s, Key("gpu.memTempC", nv1), "die sensor")
+	wantAbsent(t, s, Key("gpu.memTempC", nv1), "not a memory sensor")
+}
+
+// gpu.junctionTempC is NVML_TEMPERATURE_GPU_MAX (#1270). A part or driver
+// without it is n/a, never the die temperature; a failed read is unreadable
+// with its reason; gpu.edgeTempC stays the die sensor.
+func TestGPUNvidiaJunctionIsTheNVMLHotspot(t *testing.T) {
+	env := fakePCI(t, map[string]string{nv1: "0x10de", nv2: "0x10de", nv3: "0x10de", nv4: "0x10de"})
+	lib := newFakeLib()
+	for _, a := range []string{nv1, nv2, nv3, nv4} {
+		lib.dev(a, 61, nvml.Success, 412500, nvml.Success)
+	}
+	lib.hotspot(nv1, 74, nvml.Success)
+	lib.hotspot(nv2, 0, nvml.ErrNotSupported)
+	lib.hotspot(nv3, 0, nvml.ErrGPUIsLost)
+	lib.hotspot(nv4, 0, nvml.ErrInvalidArgument) // a driver older than NVML v615
+	g := gpuCollector{nvidia: newNvidiaGPU(nvml.New(lib).Read, noSMI(t))}
+	s := settleGPU(t, g, env)
+
+	wantValue(t, s, Key("gpu.junctionTempC", nv1), 74)
+	wantAbsent(t, s, Key("gpu.junctionTempC", nv2), "Not Supported")
+	wantUnread(t, s, Key("gpu.junctionTempC", nv3), "GPU is lost")
+	wantAbsent(t, s, Key("gpu.junctionTempC", nv4), "predates the sensor")
+	for _, a := range []string{nv1, nv2, nv3, nv4} {
+		wantValue(t, s, Key("gpu.edgeTempC", a), 61)
+		if _, ok := s.Values[Key("gpu.junctionTempC", a)]; ok && a != nv1 {
+			t.Errorf("%s: the die temperature stood in for a missing hotspot", a)
+		}
+	}
 }
 
 // A slow nvmlInit never blocks Collect. The first samples say the read has not
@@ -224,6 +281,8 @@ func TestGPUNvidiaSlowInitDoesNotBlock(t *testing.T) {
 	s = settleGPU(t, g, env)
 	wantValue(t, s, Key("gpu.edgeTempC", nv1), 55)
 	wantValue(t, s, Key("gpu.powerW", nv1), 250)
+	// NVML has not answered yet and nvidia-smi has no hotspot: n/a, not 55.
+	wantAbsent(t, s, Key("gpu.junctionTempC", nv1), "has not answered on this node")
 	if smiCalls.Load() == 0 {
 		t.Fatal("nvidia-smi was not the fallback while nvmlInit was running")
 	}
@@ -256,8 +315,10 @@ func TestGPUNvidiaStaleCacheIsUnreadable(t *testing.T) {
 	c.now = now
 	c.nvmlWait = time.Hour // the hung read is NVML's; no nvidia-smi fallback here
 	g := gpuCollector{nvidia: c}
+	lib.hotspot(nv1, 77, nvml.Success)
 	s := settleGPU(t, g, env)
 	wantValue(t, s, Key("gpu.edgeTempC", nv1), 64)
+	wantValue(t, s, Key("gpu.junctionTempC", nv1), 77)
 
 	// The driver hangs: the next read does not come back. Sampling goes on at
 	// 1 s. The cached read is reported while it is younger than the bound
@@ -281,6 +342,8 @@ func TestGPUNvidiaStaleCacheIsUnreadable(t *testing.T) {
 		}
 		wantUnread(t, s, Key("gpu.edgeTempC", nv1), "longer than 15s")
 		wantUnread(t, s, Key("gpu.powerW", nv1), "the next has been running for")
+		// NVML has answered on this node, so a stale hotspot is a gap, not n/a.
+		wantUnread(t, s, Key("gpu.junctionTempC", nv1), "longer than 15s")
 		break
 	}
 
@@ -308,6 +371,10 @@ func TestGPUNvidiaFallsBackToNvidiaSMI(t *testing.T) {
 	wantAbsent(t, s, Key("gpu.edgeTempC", nv2), "[N/A]")
 	wantUnread(t, s, Key("gpu.powerW", nv2), "Unknown Error")
 	wantUnread(t, s, Key("gpu.powerW", nv3), "did not list this device")
+	// nvidia-smi has no hotspot, and NVML never answered here: n/a.
+	for _, a := range []string{nv1, nv2, nv3} {
+		wantAbsent(t, s, Key("gpu.junctionTempC", a), "read only through NVML")
+	}
 
 	g = gpuCollector{nvidia: newNvidiaGPU(unavailable, fixed("", errors.New("nvidia-smi: executable file not found")))}
 	s = settleGPU(t, g, env)
@@ -323,12 +390,12 @@ func TestGPUNvidiaFallsBackToNvidiaSMI(t *testing.T) {
 }
 
 // nvidiaNotSupported is an NVML that answers NOT_SUPPORTED for every NVIDIA
-// device's temperature and power.
+// device's temperatures and power.
 func nvidiaNotSupported(addrs []string) (map[string]nvml.Reading, error) {
 	out := map[string]nvml.Reading{}
 	for _, a := range addrs {
 		na := nvml.Value{State: nvml.NotSupported, Why: "Not Supported"}
-		out[a] = nvml.Reading{TemperatureC: na, PowerW: na}
+		out[a] = nvml.Reading{TemperatureC: na, HotspotC: na, PowerW: na}
 	}
 	return out, nil
 }
@@ -342,4 +409,26 @@ func settledGPUCollector(t *testing.T, root string, read nvml.ReadFunc) gpuColle
 		settleGPU(t, g, env)
 	}
 	return g
+}
+
+// Once NVML has answered on a node, a read that falls back to nvidia-smi has
+// no hotspot: gpu.junctionTempC is unreadable with the NVML reason, never n/a,
+// so a hung NVML cannot hide a hotspot a gate was reading.
+func TestGPUNvidiaJunctionAfterNVMLIsAGap(t *testing.T) {
+	env := fakePCI(t, map[string]string{nv1: "0x10de"})
+	var calls atomic.Int32
+	read := func([]string) (map[string]nvml.Reading, error) {
+		if calls.Add(1) == 1 {
+			ok := func(v float64) nvml.Value { return nvml.Value{V: v} }
+			return map[string]nvml.Reading{nv1: {TemperatureC: ok(60), HotspotC: ok(71), PowerW: ok(300)}}, nil
+		}
+		return nil, fmt.Errorf("%w: an NVML call has not returned", nvml.ErrUnavailable)
+	}
+	g := gpuCollector{nvidia: newNvidiaGPU(read, fixed("00000000:01:00.0, 59, 290.00\n", nil))}
+	s := settleGPU(t, g, env)
+	wantValue(t, s, Key("gpu.junctionTempC", nv1), 71)
+
+	s = settleGPU(t, g, env)
+	wantValue(t, s, Key("gpu.edgeTempC", nv1), 59)
+	wantUnread(t, s, Key("gpu.junctionTempC", nv1), "an NVML call has not returned")
 }

@@ -28,7 +28,7 @@ func init() {
 		{Name: "gpu.edgeTempC", Kind: Gauge,
 			Help: "amdgpu hwmon temperature labelled edge; NVIDIA: the NVML GPU die temperature (nvidia-smi temperature.gpu)"},
 		{Name: "gpu.junctionTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuJunctionTempC",
-			Help: "amdgpu hwmon temperature labelled junction (hotspot)"},
+			Help: "amdgpu hwmon temperature labelled junction (hotspot); NVIDIA: NVML_TEMPERATURE_GPU_MAX (NVML v615 and later), n/a where the driver or part lacks it"},
 		{Name: "gpu.memTempC", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuMemTempC",
 			Help: "amdgpu hwmon temperature labelled mem (HBM)"},
 		{Name: "gpu.powerW", Kind: Gauge, Fold: FoldMax, Metric: "nodeGpuPowerW",

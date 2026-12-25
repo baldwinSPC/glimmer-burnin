@@ -13,6 +13,8 @@ import (
 type fakeDev struct {
 	temp, power      uint32
 	tempRC, powerRC  Return
+	hot              uint32
+	hotRC            Return
 	ecc              uint32
 	eccRC            Return
 	corr, unc        uint64
@@ -58,7 +60,10 @@ func (f *fakeLib) DeviceByPCIBusID(id string) (Device, Return) {
 	return Device(len(f.order)), Success
 }
 func (f *fakeLib) Temperature(d Device) (uint32, Return) { return f.dev(d).temp, f.dev(d).tempRC }
-func (f *fakeLib) PowerUsage(d Device) (uint32, Return)  { return f.dev(d).power, f.dev(d).powerRC }
+func (f *fakeLib) HotspotTemperature(d Device) (uint32, Return) {
+	return f.dev(d).hot, f.dev(d).hotRC
+}
+func (f *fakeLib) PowerUsage(d Device) (uint32, Return) { return f.dev(d).power, f.dev(d).powerRC }
 func (f *fakeLib) EccModeCurrent(d Device) (uint32, Return) {
 	return f.dev(d).ecc, f.dev(d).eccRC
 }
@@ -80,7 +85,7 @@ func (f *fakeLib) PCIeLink(d Device, q PCIeQuery) (uint32, Return) {
 func (f *fakeLib) ErrorString(rc Return) string { return errorString(rc) }
 
 func healthy() *fakeDev {
-	return &fakeDev{temp: 45, power: 120500, ecc: 1, corr: 3, unc: 1, pending: true, link: [4]uint32{4, 5, 8, 16}}
+	return &fakeDev{temp: 45, hot: 58, power: 120500, ecc: 1, corr: 3, unc: 1, pending: true, link: [4]uint32{4, 5, 8, 16}}
 }
 
 func want(t *testing.T, name string, v Value, state State, val float64) {
@@ -104,6 +109,7 @@ func TestReadEveryValue(t *testing.T) {
 	}
 	g := got["0000:01:00.0"]
 	want(t, "temperature", g.TemperatureC, Read, 45)
+	want(t, "hotspot", g.HotspotC, Read, 58)
 	want(t, "power (mW to W)", g.PowerW, Read, 120.5)
 	if g.Ecc != EccEnabled || g.EccWhy != "" {
 		t.Errorf("ecc = %d %q", g.Ecc, g.EccWhy)
@@ -145,6 +151,43 @@ func TestOnlyNotSupportedIsNotApplicable(t *testing.T) {
 	for name, v := range map[string]Value{"temperature": unknown.TemperatureC, "power": unknown.PowerW,
 		"eccUncorrected": unknown.EccUncorrected, "pcieGen": unknown.PCIeGen} {
 		want(t, "a device NVML does not know: "+name, v, Failed, 0)
+	}
+}
+
+// The hotspot (NVML_TEMPERATURE_GPU_MAX) is its own read. A part that does
+// not have it, or a driver whose NVML predates it (INVALID_ARGUMENT for the
+// sensor), is n/a; never the die temperature. Any other error is a failed
+// read that names the call.
+func TestHotspot(t *testing.T) {
+	devs := map[string]*fakeDev{}
+	for addr, rc := range map[string]Return{
+		"0000:01:00.0": ErrNotSupported,
+		"0000:02:00.0": ErrInvalidArgument,
+		"0000:03:00.0": ErrGPUIsLost,
+		"0000:04:00.0": ErrFunctionMiss,
+	} {
+		d := healthy()
+		d.hotRC = rc
+		devs[addr] = d
+	}
+	addrs := []string{"0000:01:00.0", "0000:02:00.0", "0000:03:00.0", "0000:04:00.0", "0000:99:00.0"}
+	got, err := New(&fakeLib{devs: devs}).Read(addrs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "part without the sensor", got["0000:01:00.0"].HotspotC, NotSupported, 0)
+	want(t, "driver older than the sensor", got["0000:02:00.0"].HotspotC, NotSupported, 0)
+	if w := got["0000:02:00.0"].HotspotC.Why; !strings.Contains(w, "predates the sensor") {
+		t.Errorf("an old driver's n/a must say so: %q", w)
+	}
+	want(t, "lost GPU", got["0000:03:00.0"].HotspotC, Failed, 0)
+	want(t, "no entry point", got["0000:04:00.0"].HotspotC, Failed, 0)
+	want(t, "unknown device", got["0000:99:00.0"].HotspotC, Failed, 0)
+	for _, a := range addrs[:4] {
+		if w := got[a].HotspotC.Why; !strings.Contains(w, "NVML_TEMPERATURE_GPU_MAX") {
+			t.Errorf("%s: the reason must name the sensor: %q", a, w)
+		}
+		want(t, a+" die sensor unchanged", got[a].TemperatureC, Read, 45)
 	}
 }
 
