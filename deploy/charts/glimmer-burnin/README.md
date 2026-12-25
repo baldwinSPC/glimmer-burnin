@@ -51,6 +51,7 @@ please do not add one.
 | `scale.cacheOwnedOnly` | `true` | caches only the Pods and Services the operator created, and reads ConfigMaps directly, instead of holding every one in the cluster |
 | `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run.|
 | `gc.reapRendezvous` | `true` | deletes a Pair or Group attempt's Service once recorded, and its pods when it passed with its logs read; failing attempts keep their pods until the run's TTL |
+| `nodeAgent.nvidiaDriverInjection` | `true` | sets `NVIDIA_VISIBLE_DEVICES=all` and `NVIDIA_DRIVER_CAPABILITIES=utility` on the node agent (`nodeAgent.enabled`), so the NVIDIA Container Toolkit injects the driver's `libnvidia-ml` and the agent reads NVML in process. `utility` is NVML only and no `nvidia.com/gpu` is requested, so the agent holds no GPU. Off, NVIDIA telemetry falls back to `nvidia-smi`. See [`docs/node-agent.md`](../../../docs/node-agent.md) |
 | `gc.scheduleRunTTL` | `168h` | TTL for schedule-created runs whose template sets none; `0s` keeps them until the schedule's history limits remove them |
 
 ## CRDs and upgrades

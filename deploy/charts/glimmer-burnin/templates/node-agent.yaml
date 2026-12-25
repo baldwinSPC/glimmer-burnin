@@ -46,6 +46,15 @@ spec:
             # The host's /dev, for the NVMe SMART log (GET /v1/nvme/smart).
             - --nvme-dev-root=/host/dev
             - --socket-gid={{ .Values.nodeAgent.socketGroup }}
+          {{- if .Values.nodeAgent.nvidiaDriverInjection }}
+          # Asks the NVIDIA Container Toolkit for the driver's libnvidia-ml,
+          # which the agent dlopens for NVML. No nvidia.com/gpu is requested.
+          env:
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: all
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: utility
+          {{- end }}
           securityContext:
             privileged: true
             runAsUser: 0

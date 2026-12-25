@@ -400,8 +400,10 @@ jobs:
         # arm64-only locks an x86 fleet out of the project entirely, which is the
         # gap #86 closed for the runners.
         #
-        # This is a small CGO-free Go binary on distroless, so the emulated half
-        # costs little — unlike the runner images, it does not compile CUDA.
+        # The manager is a small CGO-free Go binary, cross-compiled. The node
+        # agent (/burnin) is built with cgo for its in-process NVML reader
+        # (#647), so its stage compiles under emulation for the other
+        # architecture: a plain Go build, minutes, not the runner images' CUDA.
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

@@ -201,6 +201,11 @@ func loadExports(t *testing.T) (map[string]string, []listedPackage) {
 	t.Helper()
 	cmd := exec.Command("go", "list", "-export", "-deps", "-json", operatorMain)
 	cmd.Dir = repoRoot(t)
+	// The manager is built CGO_ENABLED=0 (Dockerfile), so this lists the graph
+	// that binary links. With cgo on, pkg/nvml's dlopen loader (the node
+	// agent's, #647) would be listed instead of its stub, and this audit cannot
+	// type-check cgo from source.
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

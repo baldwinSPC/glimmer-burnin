@@ -88,7 +88,7 @@ func init() {
 		},
 		Metric{
 			Name: "nodeGpuJunctionTempC", Unit: UnitCelsius,
-			Description:  "the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today." + nodeAggregateNote,
+			Description:  "the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today; NVIDIA's NVML temperature is the die sensor, not a hotspot, and is not folded here." + nodeAggregateNote,
 			Aggregation:  AggMax,
 			Combination:  CombineMax,
 			ThresholdUse: ThresholdUseAcceptance,
@@ -102,7 +102,7 @@ func init() {
 		},
 		Metric{
 			Name: "nodeGpuPowerW", Unit: UnitWatts,
-			Description:  "the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input today." + nodeAggregateNote,
+			Description:  "the highest accelerator power during the window, sampled by the node. amdgpu hwmon power1_average/power1_input, and NVIDIA NVML power usage (else nvidia-smi power.draw)." + nodeAggregateNote,
 			Aggregation:  AggMax,
 			Combination:  CombineMax,
 			ThresholdUse: ThresholdUseEvidence,

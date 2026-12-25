@@ -211,9 +211,18 @@ networkPolicy:
 # profile's spec.nodeAgent.socketGroup, whose default is this same 2001, so a
 # profile that sets only spec.nodeAgent.image works against the default
 # install. hack/chart holds the two equal.
+#
+# nvidiaDriverInjection sets NVIDIA_VISIBLE_DEVICES=all and
+# NVIDIA_DRIVER_CAPABILITIES=utility on the agent, so on an NVIDIA node the
+# container toolkit injects the driver's libnvidia-ml and the agent reads NVML
+# in process. "utility" is NVML only (no compute), and no nvidia.com/gpu is
+# requested, so the agent holds no GPU. On a node without the toolkit it does
+# nothing. Turned off, NVIDIA telemetry falls back to nvidia-smi, which the
+# image does not carry, so NVIDIA readings are unreadable.
 nodeAgent:
   enabled: false
   socketGroup: 2001
+  nvidiaDriverInjection: true
   # Restrict the agent to accelerator nodes here if wanted.
   nodeSelector: {}
 
