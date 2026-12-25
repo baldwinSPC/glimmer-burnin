@@ -940,7 +940,7 @@ var registry = map[string]Metric{
 	},
 	"sustainedClockPct": {
 		Name: "sustainedClockPct", Unit: UnitPercent,
-		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz",
+		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz. n/a from clockprobe on an AMD APU whose shared package power the CPU was contending (powerSharedSuspected), where the clock reflects power arbitration rather than the part; that run is an Error and is retried",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -970,7 +970,7 @@ var registry = map[string]Metric{
 	},
 	"minSmClockPct": {
 		Name: "minSmClockPct", Unit: UnitPercent,
-		Description:  "the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet",
+		Description:  "the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet. n/a, as sustainedClockPct is, on an AMD APU whose shared package power the CPU was contending",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -2869,25 +2869,25 @@ var registry = map[string]Metric{
 	// Evidence.
 	"diagPulseTestPassed": {
 		Name: "diagPulseTestPassed", Unit: UnitNone,
-		Description:  "1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome",
+		Description:  "1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU DCGM reported for it, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run), including a skip on some GPUs and a pass on the rest. Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"diagPulseTestResult": {
 		Name: "diagPulseTestResult", Unit: UnitNone,
-		Description:  "outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed",
+		Description:  "outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins, and a skip on any GPU outranks a pass on the others; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
 	"diagMemtestPassed": {
 		Name: "diagMemtestPassed", Unit: UnitNone,
-		Description:  "1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome",
+		Description:  "1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU DCGM reported for it, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run), including a skip on some GPUs and a pass on the rest. Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
 	"diagMemtestResult": {
 		Name: "diagMemtestResult", Unit: UnitNone,
-		Description:  "outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed",
+		Description:  "outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins, and a skip on any GPU outranks a pass on the others; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
@@ -3650,6 +3650,12 @@ var registry = map[string]Metric{
 	"xidUnmeasurableReason": {
 		Name: "xidUnmeasurableReason", Unit: UnitNone,
 		Description:  "why host-health declared xidEvents, xidFatalEvents and xidPreexisting n/a: the PCI, module and NVML facts that establish the node has no NVIDIA hardware. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"pcieLinkUnmeasurableReason": {
+		Name: "pcieLinkUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared pcieLinkWidthDeficit and pcieLinkGenDeficit n/a on an NVIDIA node: every GPU reports c2c.mode Enabled and an x1 PCIe link, so it is attached over NVLink-C2C (DGX Spark, GB10) and the nominal link NVML reports is not its host link. Free text; never gateable",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

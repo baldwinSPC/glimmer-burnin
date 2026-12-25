@@ -348,6 +348,12 @@ spec:
   # (kernel, container-injection path or similar), not from how memory-bw
   # measures. Record the kernel and driver beside any floor you pin, and use
   # `burnin compare` to tell a configuration change from a regression.
+  #
+  # Re-measured 2026-12-25, one GB10, kernel 6.11.0-1014-nvidia, driver
+  # 580.82.09, container toolkit 1.19.1, memory-bw v0.8.0: CDI and legacy
+  # injection 5 runs each, alternated. H2D median 58.73 (CDI) / 58.66 (legacy),
+  # D2H 58.73 / 58.51 GB/s, difference inside the pooled spread. 53 is ~90 % of
+  # either. The 51.3-51.6 of #456 has not recurred on any path since 2026-09-28.
   thresholds:
     - metric: hostToDeviceBandwidthGBs
       comparison: GreaterThanOrEqual
@@ -442,7 +448,11 @@ spec:
 #     field on a perfectly healthy part. host-health emits `n/a` for them — it
 #     asked, and the hardware said there is nothing to count — and these gates
 #     are reported as NOT EVALUATED. The node passes, and the report says which
-#     gates did not run and why.
+#     gates did not run and why. Its GPU is also attached over NVLink-C2C, and
+#     NVML reports a nominal PCIe link of x1 of x16 that is not its host link:
+#     host-health declares pcie_link_width_deficit and pcie_link_gen_deficit
+#     `n/a` there (every GPU at x1 with c2c.mode Enabled), so its own link gate
+#     does not fail a healthy Spark.
 #
 #   - On an ECC-capable GPU (H100 and friends) nothing is relaxed. Real counters
 #     are reported, so a non-zero count still FAILS, and a GPU whose ECC has
@@ -466,15 +476,24 @@ metadata:
 spec:
   kind: host-health
   scope: Node
-  # NO accelerator request, on purpose: this test is also the one a profile
-  # points spec.faultWatch at, and a watcher holding the node's GPUs for the
-  # whole run would starve every test after it. Where containerd's default
-  # runtime is runc (device plugin or CDI), a pod that requests no GPU is shown
-  # none, and host-health then reports Error `NotAllocated` — the GPUs were not
-  # looked at — rather than a verdict on them (#1233). On such a cluster, give a
-  # COPY of this test used as an ordinary profile entry the node's GPUs:
+  # NO accelerator request, on purpose: host-health only READS the node, and
+  # the same shape is what a profile points spec.faultWatch at, where a watcher
+  # holding the node's GPUs for the whole run would starve every test after
+  # it. It also keeps this test vendor-neutral (docs/hardware/mi355x.md runs it
+  # on AMD nodes through imagesByVendor).
+  #
+  # Where containerd's default runtime is runc (device plugin or CDI), a pod
+  # that requests no GPU is shown none, and host-health then reports Error
+  # `NotAllocated` — the GPUs were not looked at — rather than a verdict on
+  # them (#1233). On such a cluster, name the RuntimeClass that injects the
+  # vendor's devices, and host-health sees and judges every GPU the node
+  # carries without being allocated any (the faultWatch copy too):
+  #   runner: { runtimeClassName: <your GPU RuntimeClass, often "nvidia"> }
+  # Or give a copy used as an ordinary profile entry, never the faultWatch
+  # copy, the node's GPUs:
   #   resources: { limits: { nvidia.com/gpu: "<the node's count>" } }
-  # and leave the faultWatch copy without them.
+  # Neither is set here: the RuntimeClass name is the site's, and a name the
+  # cluster does not have refuses the pod.
   durationSeconds: 30
   hostNetwork: true # NIC link state is read from the host's sysfs
   runner:

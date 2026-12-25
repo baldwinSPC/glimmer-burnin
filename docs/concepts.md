@@ -528,7 +528,11 @@ Still before anything is held, the run checks its targets. Two parts:
 
 Every check that ran is recorded as its own condition, `Preflight<Check>`
 (`PreflightNodeReady`, `PreflightNodeOccupied`, …): `True`/`CheckPassed`, or
-`False`/`CheckFailed` naming every failing node. A failure settles the run
+`False`/`CheckFailed` naming every failing node. A target with no Node is read
+by `NodeExists` alone: every other check counts only the targets it read
+(`passed on 1 target(s)`) and names the missing one under `not compared on`,
+and a check that read no target at all is `Unknown`/`NoTargetRead`, never
+`True`. A failure settles the run
 `Error` with `Admitted=False`, reason `PreflightFailed` (its message names the
 failing checks), and an `admission` result naming every failing node and check.
 Nothing was cordoned, so there is nothing to undo.
@@ -769,10 +773,42 @@ wrong:
   leaving the node unschedulable with **no stamp at all** and nothing in the
   cluster that knew it was held. Half a two-node fleet, gone, silently.
 
-The deliberate consequence: a cordon placed on a target *after* the run started
-is not adopted, and is undone at teardown. That is the right way round — a
-cordon undone is visible and one command to redo, and a node the fleet silently
-loses has nothing left in the cluster that knows it was taken.
+The deliberate consequence: a bare `kubectl cordon` on a target *after* the run
+started is not adopted, and is undone at teardown. Cordoning a node the run
+already holds changes nothing the operator can see, since the node is
+unschedulable already. That is the right way round — a cordon undone is visible
+and one command to redo, and a node the fleet silently loses has nothing left in
+the cluster that knows it was taken.
+
+### A cordon the node announces is kept
+
+A cordon that comes with a marker is different. When a release (between waves
+or at teardown) finds a marker on the node that was **not there when the run
+started**, it leaves the node cordoned, removes only its own stamp, and records
+a `NodeKeptCordoned` Warning Event on the run naming the marker. A marker is:
+
+- a `NoSchedule` or `NoExecute` taint, other than this operator's own and the
+  taints Kubernetes manages from a node's condition (`node.kubernetes.io/not-ready`,
+  `unreachable`, `unschedulable`, the pressure taints, and the cloud provider's
+  `uninitialized`/`shutdown`), which come and go with node health;
+- an annotation whose name contains `cordon` or `quarantine`, which is what
+  fault-handling controllers write beside the cordon they place;
+- `burnin.glimmer.ai/keep-cordoned` (under your [label domain](label-domain.md)),
+  the generic way for any controller or person to say "leave this node
+  cordoned". Its value is an optional free-text reason, repeated in the Event.
+
+The markers each target carried at start are recorded in
+`status.priorCordonMarkers` beside `status.priorUnschedulable`, and only a
+marker missing from that record counts: a standing taint on a dedicated pool
+does not keep every node cordoned after every run. Once the marker is gone the
+node is simply cordoned, and the next run finds it so and leaves it that way, as
+for any node cordoned before a run. To return it to service, `kubectl uncordon`
+it.
+
+So to take a node a run is holding out of service for good, cordon it **and**
+mark it — for example
+`kubectl annotate node <node> burnin.glimmer.ai/keep-cordoned="<reason>"` —
+or do it after the run lets the node go.
 
 Runner pods carry a toleration for `node.kubernetes.io/unschedulable:NoSchedule`
 unconditionally, scoped to that one taint by key. Without it the run cordons its
@@ -1143,7 +1179,7 @@ was one it would have passed clean.
 | Mechanism | Terminal | What happens to work in flight |
 |---|---|---|
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
-| `spec.cancel` + `cancelPolicy: Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
+| `spec.cancel` + `cancelPolicy: Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. An execution none of whose pods has started has measured nothing, so it is settled `Cancelled` at once and its pods deleted, under either policy. |
 | `spec.cancel` + `cancelPolicy: Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
 | `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
 

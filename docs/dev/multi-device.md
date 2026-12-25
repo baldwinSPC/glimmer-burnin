@@ -188,8 +188,14 @@ was allocated no accelerator (no limit, no claim), sees none, and the PCI bus
 still lists every GPU the node carries, host-health reports Error
 (`NotAllocated`: the GPUs were not looked at), not `ExpectedHardwareAbsent`.
 Fewer GPUs on the bus than expected is still the Fail. To have host-health judge
-the GPUs on such a cluster, give the test the node's GPUs in `resources.limits`
-(#1233).
+the GPUs on such a cluster, name the RuntimeClass that injects the vendor's
+devices in `spec.runner.runtimeClassName` (the pod then sees every GPU without
+being allocated any, which also suits a fault watcher), or give the test the
+node's GPUs in `resources.limits` (#1233). The operator does not drop
+`BURNIN_EXPECTED_ACCELERATORS` for a pod that requested no accelerator: under
+a runtime that shows such a pod every GPU, the expectation is what catches one
+that left the bus, and deciding which resource name is an accelerator is
+vendor knowledge the reconciler does not hold.
 
 ## Verdict semantics, keeping the flat metric grammar
 

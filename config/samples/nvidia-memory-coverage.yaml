@@ -40,7 +40,8 @@ spec:
   scope: Node
   durationSeconds: 300
   runner:
-    # No image is published yet; build runners/vram-pattern and name it here.
+    # Published unverified only: name a vram-pattern -unverified tag by digest
+    # (docs/verifying-images.md) or build runners/vram-pattern. It has not run on hardware.
     image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
     privileged: true
     runAsUser: 0
@@ -113,8 +114,10 @@ spec:
   thresholds:
     # A card that trained x8 in an x16 slot reads 8 while every compute test
     # still passes. Taken against the best width seen during the copies, so a
-    # link that only dozed between tests is not short. n/a where NVML exposes
-    # no link (GB10's C2C).
+    # link that only dozed between tests is not short. Not for a DGX Spark
+    # (GB10): its GPU is on NVLink-C2C, yet NVML still reports a nominal PCIe
+    # link of x1 of x16, so memory-bw reads 15 here on a healthy part. Drop
+    # this gate on a Spark (host-health declares the same figure n/a there).
     - metric: pcieLinkWidthDeficit
       comparison: Equal
       value: "0"

@@ -1016,11 +1016,17 @@ disagree about the same hardware. One brain, two dispatchers.
   before the first cordon and never overwritten, and it — not the node's
   annotation — decides what the release restores. The node annotation stays as
   the account a human reads off the node and as the fallback for a run that
-  started under an older operator. The deliberate consequence: a cordon placed
-  on a target after the run started is not adopted and is undone at teardown.
-  That is the right way round, since a cordon undone is visible and one command
-  to redo, and a node the fleet silently loses has nothing left in the cluster
-  that knows it was taken.
+  started under an older operator. The deliberate consequence: a bare cordon
+  placed on a target after the run started is not adopted and is undone at
+  teardown. That is the right way round, since a cordon undone is visible and
+  one command to redo, and a node the fleet silently loses has nothing left in
+  the cluster that knows it was taken. A cordon the node ANNOUNCES is kept: a
+  NoSchedule/NoExecute taint, a cordon or quarantine annotation, or
+  `burnin.<domain>/keep-cordoned`, absent from `status.priorCordonMarkers`
+  (captured with `priorUnschedulable`), leaves the node cordoned on release
+  without the run's stamp, with a `NodeKeptCordoned` Event
+  (`internal/controller/foreigncordon.go`). Never name a vendor's own keys
+  there; the generic annotation is the interface.
 - **A pod may only be destroyed once the status justifying its destruction is
   readable from the apiserver.** The rule and its consequence in `terminate` are
   documented at that function. For a terminating run the justifying record is
@@ -1102,6 +1108,13 @@ the invariants; the playbook is the procedure, and it does not restate them.
   `compute-smoke` shipped `v0.1.0` reporting all three of those as exit 1; that
   is the shape of the bug to look for. The skip path matters for the same
   reason: a node that cannot run a test must skip cleanly, not report a failure.
+- **An exit 1 the dynamic loader produced is an `Error`, not a `Fail`.** A
+  program built against a newer glibc than its image exits 1 with the loader's
+  "version `GLIBC_x' not found (required by …)" line before it runs.
+  `pkg/runner` reads that line only when the exit 1 carried no contract output
+  (no `key=value`, no `_PASS`/`_FAIL`/`_SKIP`/`_ERROR` marker) and matches its
+  whole shape; `burnin run` passes its separate stderr through
+  `runner.ParseStreams` so both dispatchers agree (#1284).
 - **A SKIP MUST BE DECLARED, NOT MERELY EXITED.** Exit 2 is honoured as `Skip`
   only when stdout also carries a marker — an upper-case token ending in `_SKIP`
   at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`),

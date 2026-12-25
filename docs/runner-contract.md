@@ -63,6 +63,21 @@ a hardware FAILURE verdict against every node it could not run on. That tag is
 public and immutable and still behaves that way; `v0.2.0` was the first build
 where they are exit 3. That is the shape of the bug to look for in your own.
 
+One exit 1 is not the runner's at all. A program the dynamic loader refuses
+(built against a newer glibc than the image has) exits 1 with a line like
+
+```
+/opt/tool/bin/tool: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.42' not found (required by /opt/tool/bin/tool)
+```
+
+before its own code runs. When an exit 1 carries **no contract output at all**
+(no `key=value` line, no `_PASS` / `_FAIL` / `_SKIP` / `_ERROR` marker) and one
+of its lines is that line, whole, both dispatchers record an `Error` with the
+loader's line as its message (`pkg/runner.Parse`; `burnin run`, which keeps
+stderr apart, through `pkg/runner.ParseStreams`). A runner that printed
+anything in the contract's terms ran, and its exit 1 stands. A library missing
+altogether makes the loader exit 127, which is already an `Error`.
+
 `ib-write-bw` is the worked example of the discipline. It exits 0 on any
 completed measurement and lets the profile's thresholds decide, because a 200G
 fabric and a 100G fabric are both healthy and a runner that hard-coded a floor
@@ -422,7 +437,7 @@ with four remapped rows as having twelve after a three-segment soak.
 | `BURNIN_VARIANT_<AXIS>` | one per variant axis, axis name upper-cased, value passed through uninterpreted |
 | `BURNIN_RESOURCE_LIMITS` | the pod's own `spec.resources.limits`, verbatim: `name=quantity,…` in sorted key order (`memory=2Gi,nvidia.com/gpu=8,rdma/hca=1`). Absent when the test declares no limits. A multi-device runner reads its own vendor's count-shaped names out of it to learn how many accelerators it was ALLOCATED, as distinct from how many it can see — the operator interprets nothing. See [docs/dev/multi-device.md](dev/multi-device.md) |
 | `BURNIN_RESOURCE_CLAIMS` | what the pod's Dynamic Resource Allocation claims (`spec.resourceClaims`) request, per DeviceClass: `class=count,…` sorted by class (`compute-domain-default-channel.nvidia.com=1,gpu.nvidia.com=4`). A count is a whole number, `all` (allocationMode All: every matching device on the node) or `?` (not established: alternatives that differ, or a shared-capacity request). Absent when the pod has no claims. A multi-device runner adds its own vendor's accelerator classes to the budget from `BURNIN_RESOURCE_LIMITS`; `?` or an unknown class of its vendor is exit 3. See `runners/common/device_fold.h` (C++) and `parseResourceClaims` in `hack/runnerlib/runnerlib.go.src` (Go) |
-| `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper; host-health alone exits 3 (`NotAllocated`) instead when the pod was allocated no accelerator and the PCI bus still lists every GPU the node carries (#1233). See [docs/dev/multi-device.md](dev/multi-device.md) |
+| `BURNIN_EXPECTED_ACCELERATORS` | how many accelerators the operator knows the node carries, from its NodeFingerprint; set only when positive and when the node's accelerators are all one vendor, absent otherwise (absent means unknown). A device runner that sees none, or fewer than the smaller of this and its own allocation, exits 1 with a message starting `ExpectedHardwareAbsent` and naming `devicesMissing=N`, instead of reporting Skip. The Go runners that skip on no device (nccl, dcgm-diag) and host-health, which never skips, do the same through the stamped `acceleratorShortfall` helper; host-health alone exits 3 (`NotAllocated`) instead when the pod was allocated no accelerator and the PCI bus still lists every GPU the node carries (#1233); set on such pods too, and `spec.runner.runtimeClassName` is how a test that requests none is shown the node's GPUs. See [docs/dev/multi-device.md](dev/multi-device.md) |
 
 Some kinds get variables of their own on top of these (for example
 `BURNIN_NODE_AGENT_SOCKET` and `BURNIN_ACCELERATOR_MODES` for `host-health`,

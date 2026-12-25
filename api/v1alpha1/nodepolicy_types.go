@@ -78,9 +78,11 @@ const PreflightOccupancyCheck = "NodeOccupied"
 
 // Every pre-flight check that ran is recorded as its OWN condition on the run,
 // of type PreflightConditionType(check) — PreflightNodeReady,
-// PreflightNodeOccupied, … — True when it passed on every target and False,
-// with every failing node in its message, when it did not. A check that did not
-// run has no condition. Admitted carries only the decision.
+// PreflightNodeOccupied, … — True when it passed on every target it read and
+// False, with every failing node in its message, when it did not. A target with
+// no Node is read by NodeExists alone; every other check names it in its
+// message, and a check that read no target at all is Unknown, never True. A
+// check that did not run has no condition. Admitted carries only the decision.
 const (
 	// PreflightConditionPrefix prefixes the check's name to form its
 	// condition type.
@@ -89,6 +91,10 @@ const (
 	ReasonPreflightCheckPassed = "CheckPassed"
 	// ReasonPreflightCheckFailed: the check failed on at least one target.
 	ReasonPreflightCheckFailed = "CheckFailed"
+	// ReasonPreflightNoTargetRead: the check found no fault but read no target,
+	// because no target has a Node, so it has nothing to say it passed on. The
+	// condition is Unknown.
+	ReasonPreflightNoTargetRead = "NoTargetRead"
 )
 
 // PreflightConditionType is the condition type a pre-flight check is recorded

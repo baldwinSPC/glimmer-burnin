@@ -152,7 +152,9 @@ const (
 	// running finish, so their results and metrics are recorded. This is the
 	// default because an in-flight burn-in is expensive evidence: a soak that
 	// is four hours in has already cost the fleet those four hours, and
-	// throwing the result away means paying for them again.
+	// throwing the result away means paying for them again. An execution whose
+	// pods have not started has measured nothing and is not waited for: it is
+	// settled Cancelled at once and its pods are deleted.
 	CancelGraceful CancelPolicy = "Graceful"
 	// CancelImmediate deletes in-flight test pods now. Use it when the reason
 	// for cancelling is the load itself — a facility power or cooling event,
@@ -1363,6 +1365,22 @@ type BurnInRunStatus struct {
 	// exist at start, or a run that began under an older operator) fall back to
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
+
+	// PriorCordonMarkers is what each target node carried, when the run found
+	// it, that says somebody wants the node out of service: a NoSchedule or
+	// NoExecute taint as "<key>:<effect>", and a cordon or quarantine
+	// annotation, or the keep-cordoned annotation, as its key. Captured in the
+	// same moment as PriorUnschedulable and never recomputed. Only nodes that
+	// carried a marker appear.
+	//
+	// A release compares the node against it: a marker the node carries now
+	// and did not carry then was placed by somebody else while the run held
+	// the node, and the release leaves the node cordoned rather than restoring
+	// the schedulability in PriorUnschedulable. A node with no entry in
+	// PriorUnschedulable has no start-time reading at all, and is restored as
+	// before.
+	// +optional
+	PriorCordonMarkers map[string][]string `json:"priorCordonMarkers,omitempty"`
 
 	// DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
 	// on each node, keyed by node name. It is what the drain's timeout is

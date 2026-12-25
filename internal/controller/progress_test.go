@@ -126,6 +126,29 @@ func TestStallWindowDefaultOptOutAndSuspend(t *testing.T) {
 	}
 }
 
+// The derived stall window is the longest attempt's budget, and that budget
+// includes the test's own spec.deadlineGraceSeconds. Sized from the default
+// 120 s, a pod legitimately running into a long grace would be reported as
+// stalled before it could have finished.
+func TestStallWindowUsesThePerTestGrace(t *testing.T) {
+	long := smokeTest("long")
+	long.Spec.DeadlineGraceSeconds = int32p(3000)
+	p := &plan{Targets: []string{"n"}, Tests: []plannedTest{
+		{Name: "plain", Spec: smokeTest("plain").Spec}, {Name: "long", Spec: long.Spec},
+	}}
+	run := newRun("r", "acceptance", "n")
+	if got, want := stallWindow(run, p), (600+3000+600)*time.Second; got != want {
+		t.Errorf("derived window = %v, want %v (the long test's own grace)", got, want)
+	}
+
+	// A grace of 0 is honoured, not replaced by the default.
+	long.Spec.DeadlineGraceSeconds = int32p(0)
+	p.Tests = []plannedTest{{Name: "long", Spec: long.Spec}}
+	if got, want := stallWindow(run, p), (600+0+600)*time.Second; got != want {
+		t.Errorf("grace 0: window = %v, want %v", got, want)
+	}
+}
+
 // The stall window is a signal; the deadline is what ends the run, and ending
 // it clears the stalled series.
 func TestStalledRunStillEndsAsErrorAtTheDeadline(t *testing.T) {

@@ -5,16 +5,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/baldwinSPC/glimmer-burnin/internal/controller"
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
@@ -25,8 +30,10 @@ import (
 const fakeStatsPayload = `{"name":"memory","GPU0":{"timing":[{"subtest":"L1","seconds":1.0}]}}` + "\n"
 
 // fakeDcgmi writes a stand-in dcgmi into a temp dir and returns its path and
-// the file its argv is appended to, one invocation per line.
-func fakeDcgmi(t *testing.T) (bin, argvLog string) {
+// the file its argv is appended to, one invocation per line. Handed
+// --statspath, it copies every file in statsSrc there; nil statsSrc means one
+// stats_memory.json holding fakeStatsPayload.
+func fakeDcgmi(t *testing.T, statsSrc map[string]string) (bin, argvLog string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in dcgmi is a shell script")
@@ -37,9 +44,17 @@ func fakeDcgmi(t *testing.T) (bin, argvLog string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statsBody := filepath.Join(dir, "stats-body.json")
-	if err := os.WriteFile(statsBody, []byte(fakeStatsPayload), 0o644); err != nil {
+	if statsSrc == nil {
+		statsSrc = map[string]string{"stats_memory.json": fakeStatsPayload}
+	}
+	statsDir := filepath.Join(dir, "stats-src")
+	if err := os.Mkdir(statsDir, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for name, body := range statsSrc {
+		if err := os.WriteFile(filepath.Join(statsDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	script := `#!/bin/sh
 echo "$*" >> '` + argvLog + `'
@@ -51,7 +66,7 @@ diag)
     if [ "$1" = "--statspath" ]; then dir="$2"; fi
     shift
   done
-  if [ -n "$dir" ]; then cp '` + statsBody + `' "$dir/stats_memory.json"; fi
+  if [ -n "$dir" ]; then cp '` + statsDir + `'/* "$dir/"; fi
   cat '` + doc + `'
   ;;
 esac
@@ -79,16 +94,35 @@ func diagArgv(t *testing.T, argvLog string) string {
 	return ""
 }
 
+// runWithFakeDcgmi runs the runner against the stand-in dcgmi and a stand-in
+// host engine the runner starts itself, which is what --statspath needs.
 func runWithFakeDcgmi(t *testing.T, stats string) (runner.Result, int, string) {
 	t.Helper()
-	bin, argvLog := fakeDcgmi(t)
+	stdout, code, argv := runStdoutWithFakeDcgmi(t, stats, false, nil)
+	return runner.Parse("dcgm-diag", stdout, code), code, argv
+}
+
+// runStdoutWithFakeDcgmi is runWithFakeDcgmi returning the raw stdout.
+// external points the runner at an already-running host engine instead.
+func runStdoutWithFakeDcgmi(t *testing.T, stats string, external bool, statsSrc map[string]string) (string, int, string) {
+	t.Helper()
+	bin, argvLog := fakeDcgmi(t, statsSrc)
 	t.Setenv("BURNIN_DCGM_BIN", bin)
-	t.Setenv("BURNIN_DCGM_HOSTENGINE_ADDRESS", "127.0.0.1:5555")
+	if external {
+		t.Setenv("BURNIN_DCGM_HOSTENGINE_ADDRESS", "127.0.0.1:5555")
+	} else {
+		engine := filepath.Join(t.TempDir(), "nv-hostengine")
+		if err := os.WriteFile(engine, []byte("#!/bin/sh\nexec sleep 300\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("BURNIN_DCGM_HOSTENGINE_ADDRESS", "")
+		t.Setenv("BURNIN_NV_HOSTENGINE_BIN", engine)
+	}
 	t.Setenv("BURNIN_DURATION_SECONDS", "60")
 	t.Setenv("BURNIN_DCGM_SAMPLE_INTERVAL_SECONDS", "60")
 	t.Setenv(envStats, stats)
 	stdout, code := captureRun(t)
-	return runner.Parse("dcgm-diag", stdout, code), code, diagArgv(t, argvLog)
+	return stdout, code, diagArgv(t, argvLog)
 }
 
 func artifactNamed(res runner.Result, name string) (runner.Artifact, bool) {
@@ -205,7 +239,7 @@ func TestStatsIndexRecordsWhatItCouldNotKeep(t *testing.T) {
 	big := strings.Repeat("x", maxStatsArtifactBytes+1)
 	files := map[string]string{
 		"stats_big.json":   big,
-		"stats_cr.json":    "{}\r\n",
+		"stats_cr.txt":     "a\r\n",
 		"stats_fence.json": artifactEndLine + "\n",
 		"stats ok.json":    "{}\n",
 		"stats_ok.log":     "plain",
@@ -235,7 +269,7 @@ func TestStatsIndexRecordsWhatItCouldNotKeep(t *testing.T) {
 	for _, f := range idx.Files {
 		byName[f.File] = f
 	}
-	for _, name := range []string{"stats_big.json", "stats_cr.json", "stats_fence.json", "stats ok.json", "sub"} {
+	for _, name := range []string{"stats_big.json", "stats_cr.txt", "stats_fence.json", "stats ok.json", "sub"} {
 		f, ok := byName[name]
 		if !ok || f.Omitted == "" || f.Artifact != "" {
 			t.Errorf("%s: index entry %+v, want it recorded as omitted with a reason", name, f)
@@ -262,9 +296,9 @@ func TestStatsIndexRecordsWhatItCouldNotKeep(t *testing.T) {
 // Asked for and not obtained must still say so.
 func TestStatsIndexExplainsAnEmptyResult(t *testing.T) {
 	var out bytes.Buffer
-	writeStatsArtifacts(&out, t.TempDir(), nil, true)
-	if !strings.Contains(out.String(), "BURNIN_DCGM_HOSTENGINE_ADDRESS") {
-		t.Errorf("an external engine with no stats files is not explained:\n%s", out.String())
+	writeStatsArtifacts(&out, t.TempDir(), nil, false)
+	if !strings.Contains(out.String(), "DCGM wrote no stats files") {
+		t.Errorf("an empty stats directory is not explained:\n%s", out.String())
 	}
 
 	out.Reset()
@@ -280,5 +314,149 @@ func TestStatsCapIsTheParsersCap(t *testing.T) {
 	if maxStatsArtifactBytes != runner.MaxArtifactBytes {
 		t.Errorf("maxStatsArtifactBytes = %d, pkg/runner.MaxArtifactBytes = %d",
 			maxStatsArtifactBytes, runner.MaxArtifactBytes)
+	}
+}
+
+// #1268: DCGM checks --statspath on the host engine's side, so a directory in
+// this container means nothing to an external engine. The flag is not passed,
+// and the index says why.
+func TestStatsAreNotPassedToAnExternalEngine(t *testing.T) {
+	stdout, code, argv := runStdoutWithFakeDcgmi(t, "1", true, nil)
+	if strings.Contains(argv, "--statspath") {
+		t.Fatalf("dcgmi diag argv %q carries --statspath to an external host engine", argv)
+	}
+	res := runner.Parse("dcgm-diag", stdout, code)
+	ia, ok := artifactNamed(res, statsIndexArtifact)
+	if !ok || ia.Dropped != "" {
+		t.Fatalf("no index for stats that were asked for: %+v", res.Artifacts)
+	}
+	var idx statsIndex
+	if err := json.Unmarshal([]byte(ia.Payload), &idx); err != nil {
+		t.Fatal(err)
+	}
+	if idx.StatsPath != "" || len(idx.Files) != 0 ||
+		!strings.Contains(idx.Note, "BURNIN_DCGM_HOSTENGINE_ADDRESS") ||
+		!strings.Contains(idx.Note, "--statspath was not passed") {
+		t.Errorf("index = %+v, want no statspath, no files and the external engine as the reason", idx)
+	}
+}
+
+// prettyStats is a stats file the way DCGM writes one: indented, about four
+// lines per sample.
+func prettyStats(t *testing.T, plugin string, samples int) string {
+	t.Helper()
+	type sample struct {
+		Timestamp int64   `json:"timestamp"`
+		Value     float64 `json:"value"`
+	}
+	doc := struct {
+		Name    string   `json:"name"`
+		Samples []sample `json:"samples"`
+	}{Name: plugin}
+	for i := 0; i < samples; i++ {
+		doc.Samples = append(doc.Samples, sample{Timestamp: 1700000000000000 + int64(i)*1000000, Value: float64(i) + 0.25})
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b) + "\n"
+}
+
+// tailOpener serves log the way the kubelet does for ReadRunnerLogs: a line
+// tail, or a byte-limited head.
+func tailOpener(log string) controller.LogOpener {
+	return func(_ context.Context, o *corev1.PodLogOptions) (io.ReadCloser, error) {
+		text := log
+		if o.TailLines != nil {
+			lines := strings.SplitAfter(strings.TrimSuffix(text, "\n"), "\n")
+			if n := int(*o.TailLines); len(lines) > n {
+				lines = lines[len(lines)-n:]
+			}
+			text = strings.Join(lines, "") + "\n"
+		}
+		if o.LimitBytes != nil && int64(len(text)) > *o.LimitBytes {
+			text = text[:*o.LimitBytes]
+		}
+		return io.NopCloser(strings.NewReader(text)), nil
+	}
+}
+
+// #1268: the operator reads the end of the log only. A stats set longer than
+// that window, read the way the operator reads it, must never leave the index
+// naming as kept a file the read lost.
+func TestStatsIndexNeverNamesAFileTheOperatorsReadLost(t *testing.T) {
+	src := map[string]string{
+		// Pretty-printed, these alone are several times the 2000-line window.
+		"stats_memory.json":         prettyStats(t, "memory", 1000),
+		"stats_pcie.json":           prettyStats(t, "pcie", 1000),
+		"stats_targeted_power.json": prettyStats(t, "targeted_power", 1000),
+	}
+	// And these, even compacted, are more bytes than the operator keeps.
+	for _, p := range []string{"stats_a.json", "stats_b.json", "stats_c.json", "stats_d.json", "stats_e.json"} {
+		src[p] = prettyStats(t, p, 4000)
+	}
+	stdout, code, _ := runStdoutWithFakeDcgmi(t, "1", false, src)
+	// Whatever the runner logged before the stats is older than them.
+	log := strings.Repeat("sampler: reading GPU fields\n", 3000) + stdout
+
+	text, err := controller.ReadRunnerLogs(context.Background(), tailOpener(log))
+	if err != nil && !errors.Is(err, controller.ErrLogTruncated) {
+		t.Fatal(err)
+	}
+	res := runner.Parse("dcgm-diag", text, code)
+	if full := runner.Parse("dcgm-diag", stdout, code); res.Verdict != full.Verdict || res.Message != full.Message {
+		t.Errorf("verdict through the operator's read = %v %q, from the whole log = %v %q",
+			res.Verdict, res.Message, full.Verdict, full.Message)
+	}
+	ia, ok := artifactNamed(res, statsIndexArtifact)
+	if !ok || ia.Dropped != "" {
+		t.Fatalf("the index did not survive the operator's read: %+v", res.Artifacts)
+	}
+	var idx statsIndex
+	if err := json.Unmarshal([]byte(ia.Payload), &idx); err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Files) != len(src) {
+		t.Fatalf("index lists %d files, DCGM wrote %d", len(idx.Files), len(src))
+	}
+	kept, omitted := 0, 0
+	for _, f := range idx.Files {
+		if f.Artifact == "" {
+			if f.Omitted == "" {
+				t.Errorf("%s is neither kept nor omitted with a reason", f.File)
+			}
+			omitted++
+			continue
+		}
+		kept++
+		a, ok := artifactNamed(res, f.Artifact)
+		if !ok || a.Dropped != "" {
+			t.Errorf("the index names %s as kept in %s, which the operator's read lost (%+v)", f.File, f.Artifact, a)
+			continue
+		}
+		var want bytes.Buffer
+		if err := json.Compact(&want, []byte(src[f.File])); err != nil {
+			t.Fatal(err)
+		}
+		if a.Payload != want.String()+"\n" || !f.Compacted {
+			t.Errorf("%s: artifact is not the compacted file (compacted=%v, %d bytes)", f.File, f.Compacted, len(a.Payload))
+		}
+		sum := sha256.Sum256([]byte(src[f.File]))
+		if f.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Errorf("%s: index sha256 is not of the file as DCGM wrote it", f.File)
+		}
+	}
+	if kept == 0 || omitted == 0 {
+		t.Errorf("kept %d, omitted %d: the test is meant to exercise both", kept, omitted)
+	}
+}
+
+// The runner's share of the log is held under the operator's window, with
+// room left for the index, the metrics and the verdict after it.
+func TestStatsLogBudgetIsWithinTheOperatorsWindow(t *testing.T) {
+	if 2*statsLogLines > controller.LogTailLines || 2*statsLogBytes > controller.LogMaxBytes {
+		t.Errorf("stats budget %d lines / %d bytes is more than half the operator's window, %d lines / %d bytes",
+			statsLogLines, statsLogBytes, controller.LogTailLines, controller.LogMaxBytes)
 	}
 }

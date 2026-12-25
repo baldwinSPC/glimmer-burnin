@@ -577,7 +577,7 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	// overwritten, so re-entering this path after a failed status write — or a
 	// manager restart — cannot change what the run believes it must restore.
 	if run.Status.PriorUnschedulable == nil {
-		run.Status.PriorUnschedulable = r.capturePriorSchedulability(ctx, p.Targets)
+		run.Status.PriorUnschedulable, run.Status.PriorCordonMarkers = r.capturePriorSchedulability(ctx, p.Targets)
 	}
 	// Recovery path again: a crash after pinning the plan loses the in-memory
 	// rack skeleton start built, so rebuild it before anything can run.
@@ -2360,7 +2360,7 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 		}
 	}
 
-	message := "run cancelled: " + run.Annotations[cancellingAnnotation()]
+	message := cancelMessage(run)
 
 	// Harvest under BOTH policies before doing anything else. An execution
 	// whose pod has already terminated is not "in flight" under any reading of
@@ -2399,6 +2399,41 @@ func (r *BurnInRunReconciler) cancel(ctx context.Context, run *burninv1alpha1.Bu
 		return ctrl.Result{}, err
 	}
 	return r.terminate(ctx, run, p.Sinks, burninv1alpha1.RunCancelled)
+}
+
+// cancelMessage is what a cancel settles results with.
+func cancelMessage(run *burninv1alpha1.BurnInRun) string {
+	return "run cancelled: " + run.Annotations[cancellingAnnotation()]
+}
+
+// cancelUnstarted settles an execution Cancelled at once when the run is
+// cancelling and none of the attempt's pods has started — issue #1281. Such an
+// attempt has measured nothing, so even a Graceful cancel has nothing to wait
+// for, and waiting meant holding the run Running, and its nodes cordoned, until
+// podOverdue gave up on the pod. The pods are named in the effect, so they are
+// deleted once the record is durable. Once any pod of the attempt has started,
+// or an attempt is open, it reports false and the attempt drains as before.
+func (r *BurnInRunReconciler) cancelUnstarted(run *burninv1alpha1.BurnInRun, t plannedTest, nodes []string,
+	pods ...*corev1.Pod) (advanceEffect, bool) {
+	if run.Annotations[cancellingAnnotation()] == "" {
+		return advanceEffect{}, false
+	}
+	var kill []*corev1.Pod
+	for _, pod := range pods {
+		if pod == nil {
+			continue
+		}
+		if podStarted(pod) {
+			return advanceEffect{}, false
+		}
+		kill = append(kill, pod)
+	}
+	if _, opened := nextAttempt(resultFor(run, t.Name, nodes[0])); opened {
+		return advanceEffect{}, false
+	}
+	settleResult(ensureResult(run, t, nodes), burninv1alpha1.RunCancelled, cancelMessage(run), metav1.NewTime(r.now()))
+	recount(run)
+	return advanceEffect{dirty: true, kill: kill}, true
 }
 
 // deadlineExceeded reports whether the run has outlived spec.deadlineSeconds,
@@ -2456,21 +2491,25 @@ func (r *BurnInRunReconciler) settleRemaining(
 			continue
 		}
 		for _, nodes := range executionUnits(p, t) {
-			res := ensureResult(run, t, nodes)
-			if res.Phase.IsTerminal() {
-				continue
-			}
-			res.Phase = phase
-			res.FinishedAt = &now
-			res.Message = message
-			if n := len(res.Attempts); n > 0 && !res.Attempts[n-1].Phase.IsTerminal() {
-				res.Attempts[n-1].Phase = phase
-				res.Attempts[n-1].FinishedAt = &now
-				res.Attempts[n-1].Message = message
+			if res := ensureResult(run, t, nodes); !res.Phase.IsTerminal() {
+				settleResult(res, phase, message, now)
 			}
 		}
 	}
 	recount(run)
+}
+
+// settleResult gives one unsettled result, and its open attempt if it has
+// one, the phase a stopped run settles it with.
+func settleResult(res *burninv1alpha1.TestResult, phase burninv1alpha1.RunPhase, message string, now metav1.Time) {
+	res.Phase = phase
+	res.FinishedAt = &now
+	res.Message = message
+	if n := len(res.Attempts); n > 0 && !res.Attempts[n-1].Phase.IsTerminal() {
+		res.Attempts[n-1].Phase = phase
+		res.Attempts[n-1].FinishedAt = &now
+		res.Attempts[n-1].Message = message
+	}
 }
 
 // ─── Finalize and terminal handling ───────────────────────────────────────────

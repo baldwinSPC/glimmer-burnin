@@ -351,3 +351,43 @@ func TestSamplesAgreeWithTheRunnerImageTable(t *testing.T) {
 		t.Errorf("no sample carries the %q marker, so nothing keeps the samples' image claims honest", marker)
 	}
 }
+
+// A sample that says a runner has no published image sends an operator off to
+// build one, when every runner but xpu-diag is published as an -unverified tag
+// (docs/verifying-images.md) that they could name by digest instead. Twenty-odd
+// samples said so after the tags existed (#532), and three AMD ones said
+// pkg/runnerimages had no AMD default while it had five. Like the generated
+// list above, this holds the samples' comments to what is true: a runner with
+// no default is "published unverified only", never "not published".
+func TestNoSampleSaysARunnerHasNoPublishedImage(t *testing.T) {
+	stale := regexp.MustCompile(`(?i)\b(no(?: -rocm| \S+)? image is published|image is not published|not published yet|none is published|no published(?: \S+)?(?: default)? image|has no AMD default|Not published:)`)
+	if len(vendorDefaults["amd"]) == 0 {
+		t.Fatal("no AMD defaults: the 'has no AMD default' check below would be wrong")
+	}
+	if _, ok := Default(contract.KindGemmSweep); !ok {
+		t.Fatal("gemm-sweep has no default: the samples' 'no published gemm-sweep image' check would be wrong")
+	}
+	files, err := filepath.Glob(filepath.Join("..", "..", "config", "samples", "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	space := regexp.MustCompile(`\s+`)
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Comments only, joined, so a phrase wrapped across lines still matches.
+		var comments []string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if l := strings.TrimSpace(line); strings.HasPrefix(l, "#") {
+				comments = append(comments, strings.TrimSpace(strings.TrimLeft(l, "#")))
+			}
+		}
+		text := space.ReplaceAllString(strings.Join(comments, " "), " ")
+		for _, m := range stale.FindAllStringIndex(text, -1) {
+			t.Errorf("%s says %q: the image is published unverified; say so and point at docs/verifying-images.md",
+				filepath.Base(file), text[max(0, m[0]-30):min(len(text), m[1]+30)])
+		}
+	}
+}

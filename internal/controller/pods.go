@@ -804,7 +804,11 @@ func podForTest(
 			// creates one, because a cluster-scoped object minted by a
 			// test-runner is a footgun and a permission it should not hold.
 			// Unset is the default and means exactly what it means today.
-			PriorityClassName:     priorityClassOf(spec),
+			PriorityClassName: priorityClassOf(spec),
+			// Passthrough as well (#1233): the site's RuntimeClass, for a probe
+			// that must see the node's accelerators without being allocated
+			// any. Nil when the test names none, which is today's pod exactly.
+			RuntimeClassName:      runtimeClassOf(spec),
 			ActiveDeadlineSeconds: &deadline,
 			Containers:            []corev1.Container{container},
 			// DRA claims (#675), verbatim and nil when the test lists none. The
@@ -1286,6 +1290,15 @@ func priorityClassOf(spec *burninv1alpha1.BurnInTestSpec) string {
 		return ""
 	}
 	return spec.Runner.PriorityClassName
+}
+
+// runtimeClassOf reads the test's requested RuntimeClass, or nil for none.
+func runtimeClassOf(spec *burninv1alpha1.BurnInTestSpec) *string {
+	if spec == nil || spec.Runner == nil || spec.Runner.RuntimeClassName == "" {
+		return nil
+	}
+	name := spec.Runner.RuntimeClassName
+	return &name
 }
 
 // pinToNodeName requires scheduling onto the node with exactly this name.

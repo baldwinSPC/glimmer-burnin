@@ -41,6 +41,7 @@ func TestLoaderAgainstAStandInLibrary(t *testing.T) {
 	}
 	a := got["0000:01:00.0"]
 	want(t, "temperature", a.TemperatureC, Read, 45)
+	want(t, "hotspot", a.HotspotC, Read, 58)
 	want(t, "power", a.PowerW, Read, 120.5)
 	want(t, "eccCorrected", a.EccCorrected, Read, 3)
 	want(t, "eccUncorrected", a.EccUncorrected, Read, 1)
@@ -53,6 +54,7 @@ func TestLoaderAgainstAStandInLibrary(t *testing.T) {
 
 	b := got["0000:02:00.0"]
 	want(t, "no sensor", b.TemperatureC, NotSupported, 0)
+	want(t, "no hotspot sensor", b.HotspotC, NotSupported, 0)
 	if !strings.Contains(b.PowerW.Why, "GPU is lost") {
 		t.Errorf("the driver's own error string is the reason: %q", b.PowerW.Why)
 	}
@@ -61,6 +63,22 @@ func TestLoaderAgainstAStandInLibrary(t *testing.T) {
 		t.Errorf("no ECC subsystem: ecc %d %q", b.Ecc, b.EccWhy)
 	}
 	want(t, "unknown device", got["0000:03:00.0"].PowerW, Failed, 0)
+}
+
+// A driver older than NVML v615 answers INVALID_ARGUMENT for
+// NVML_TEMPERATURE_GPU_MAX: the hotspot is n/a and the die sensor still reads.
+func TestLoaderDriverWithoutHotspot(t *testing.T) {
+	buildFake(t, "-DNO_GPU_MAX")
+	got, err := New(&dlLib{}).Read([]string{"0000:01:00.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got["0000:01:00.0"]
+	want(t, "temperature", a.TemperatureC, Read, 45)
+	want(t, "hotspot", a.HotspotC, NotSupported, 0)
+	if !strings.Contains(a.HotspotC.Why, "Invalid Argument") || !strings.Contains(a.HotspotC.Why, "predates") {
+		t.Errorf("the reason names the driver's answer and why it is n/a: %q", a.HotspotC.Why)
+	}
 }
 
 func TestLoaderRefusals(t *testing.T) {

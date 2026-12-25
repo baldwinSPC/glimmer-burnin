@@ -95,7 +95,7 @@ name and ignores names it does not know.
 | `nic.tempC` | gauge | netdev | hwmon under `/sys/class/net/<dev>/device` | `nodeNicTempC` (Max) |
 | `thermal.zoneTempC` | gauge | zone | `/sys/class/thermal/thermal_zoneN/temp` | `nodeThermalZoneTempC` (Max) |
 | `gpu.edgeTempC` | gauge | device | `amdgpu` hwmon, label edge; NVIDIA: the NVML GPU die temperature, else `nvidia-smi` `temperature.gpu` | series only |
-| `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction | `nodeGpuJunctionTempC` (Max) |
+| `gpu.junctionTempC` | gauge | device | `amdgpu` hwmon, label junction; NVIDIA: NVML `NVML_TEMPERATURE_GPU_MAX` (hotspot), NVML only | `nodeGpuJunctionTempC` (Max) |
 | `gpu.memTempC` | gauge | device | `amdgpu` hwmon, label mem | `nodeGpuMemTempC` (Max) |
 | `gpu.powerW` | gauge | device | `amdgpu` hwmon `power1_average`, else `power1_input`; NVIDIA: NVML power usage, else `nvidia-smi` `power.draw` | `nodeGpuPowerW` (Max) |
 | `mce.correctedErrors`, `mce.uncorrectedErrors` | counter | — | `/dev/kmsg` lines classified by `pkg/kernsig` | `nodeMceCorrectedErrors`, `nodeMceUncorrectedErrors` (Sum of increase) |
@@ -116,16 +116,44 @@ sampled; where neither is established its fields are absent.
 The fabric source's congestion, FEC and other optic fields, and the
 `nvidiamem` PCIe link fields, are series only.
 
+A port whose module EEPROM read fails is asked again at most once a minute
+(#1280): some drivers log a kernel error on every refused read, and at one
+sample a second that fills the kernel ring and pushes real errors out of the
+node agent's records. Between tries the optic fields are unread, with the
+error the kernel returned as the reason. A readable module is read on every
+sample, and every port's counters on every sample.
+
 Every window also publishes `nodeTelemetrySamples` (the heartbeat: how many
 samples fell in the window), `nodeTelemetryUnreadable` (how many reads failed,
 summed over samples; 0 when every source the node has answered every time) and
 `nodeTelemetryAbsent` (how many distinct fields the node does not have).
 
-NVIDIA devices fill `gpu.edgeTempC` and `gpu.powerW`. NVML's GPU temperature
+NVIDIA devices fill `gpu.edgeTempC`, `gpu.junctionTempC` and `gpu.powerW`.
+NVML's GPU temperature (`NVML_TEMPERATURE_GPU`, nvidia-smi `temperature.gpu`)
 is the die sensor, not the hotspot `nodeGpuJunctionTempC` promises, so it fills
-`gpu.edgeTempC`, and `gpu.junctionTempC` and `gpu.memTempC` stay absent for
-NVIDIA devices, with that reason. Their memory health is in the `nvidiamem`
-fields.
+`gpu.edgeTempC` and is never copied into `gpu.junctionTempC`.
+
+`gpu.junctionTempC` is `NVML_TEMPERATURE_GPU_MAX`, the temperature of the
+hottest part of the die. NVIDIA added that sensor in NVML v615 (the NVML API
+change log, "Changes between NVML v610 and v615"), so only a driver whose NVML
+is v615 or later can answer it. The 240 RTX PRO 6000 readings this project
+holds are from driver 595.112.07, which predates it, and none of them include
+a hotspot. No reading on hand yet shows which parts answer on a v615 driver.
+The rules:
+
+- a part that answers `NOT_SUPPORTED`, or a driver whose NVML predates the
+  sensor (it answers `INVALID_ARGUMENT` for an unknown sensor type), is n/a,
+  with that reason, never the die temperature;
+- any other error (a lost GPU, an unknown error) is unreadable, with NVML's
+  reason, so a gate on `nodeGpuJunctionTempC` fails closed;
+- it is read through NVML only. `nvidia-smi` has no hotspot column, so on a
+  node where NVML has never answered (a binary built without cgo, or no
+  `libnvidia-ml`) it is n/a. Once NVML has answered on a node, a sample
+  without an NVML answer (NVML hung, or the cache is stale) is unreadable,
+  not n/a.
+
+`gpu.memTempC` stays absent for NVIDIA devices, with that reason. Their memory
+health is in the `nvidiamem` fields.
 
 A binary built with cgo, such as the node agent, reads NVIDIA devices through
 NVML in process (`pkg/nvml`). Any other binary, or one on a node without

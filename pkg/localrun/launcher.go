@@ -181,7 +181,7 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 	// handling here: the colliding name is withheld, so its gate fails closed
 	// and names the metric.
 	h.execution(t.Name, attempt, exec)
-	parsed, _ := plan.ApplyManifest(t, runner.Parse(string(t.Spec.Kind), exec.Stdout, verdictExit))
+	parsed, _ := plan.ApplyManifest(t, runner.ParseStreams(string(t.Spec.Kind), exec.Stdout, exec.Stderr, verdictExit))
 	measured := len(parsed.Printed()) > 0
 	parsed = mergeNodeTelemetry(parsed, nodeAgg)
 	h.attempt(t.Name, attempt, parsed)
@@ -229,7 +229,9 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 		}
 		message, diagnostic = lead, ""
 	}
-	if diagnostic != "" {
+	if diagnostic != "" && diagnostic != strings.TrimSpace(message) {
+		// A message that already IS the diagnostic (the dynamic loader's
+		// line, read from stderr) is not repeated.
 		message = strings.TrimSpace(message + " [" + diagnostic + "]")
 	}
 	if phase == api.RunError {

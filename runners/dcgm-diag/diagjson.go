@@ -77,6 +77,11 @@ type diagResults struct {
 	// acceptance is a statement about the node.
 	tests map[string]status
 	order []string
+	// skippedOn records every test DCGM skipped on at least one GPU. The max
+	// in tests ranks Skip below Pass, so without it one Pass and seven Skip
+	// read as a pass on all eight (#1268); Counts and pluginOutcome read it so
+	// a test that ran on only some GPUs is never reported as passed.
+	skippedOn map[string]bool
 
 	// skipReasons and failReasons carry whatever prose DCGM attached, so a
 	// verdict can say WHY rather than only that it happened.
@@ -114,10 +119,15 @@ type diagCounts struct {
 	Warned   int
 	NotRun   int
 	Skipped  int
+	// PartlySkipped counts subtests DCGM skipped on some GPUs and ran on
+	// others (#1268). Not one of the outcomes above, which partition Total:
+	// such a subtest is counted under its worst per-GPU outcome as well.
+	PartlySkipped int
 
 	FailedNames []string
 
-	// SkippedNames are subtests DCGM declined to run. Named rather than only
+	// SkippedNames are subtests DCGM declined to run, on every GPU or on
+	// some (PartlySkipped). Named rather than only
 	// counted: "4 skipped" does not tell an operator whether the memory test or
 	// the PCIe test is the one that never ran.
 	SkippedNames []string
@@ -146,8 +156,8 @@ func parseDiagJSON(stdout string) (*diagResults, error) {
 	if err := json.Unmarshal([]byte(body), &root); err != nil {
 		return nil, fmt.Errorf("dcgmi output is not valid JSON: %w", err)
 	}
-	r := &diagResults{tests: map[string]status{}, findings: map[string][]finding{},
-		versionDepth: -1, driverDepth: -1}
+	r := &diagResults{tests: map[string]status{}, skippedOn: map[string]bool{},
+		findings: map[string][]finding{}, versionDepth: -1, driverDepth: -1}
 	r.walk(root, "", 0)
 	return r, nil
 }
@@ -240,6 +250,7 @@ func (r *diagResults) record(name string, st status, node map[string]any) {
 	}
 	switch st {
 	case statusSkip:
+		r.skippedOn[name] = true
 		r.skipReasons = appendReasons(r.skipReasons, name, node)
 	case statusFail, statusWarn:
 		// findings only from results that actually FAILED, while failReasons
@@ -502,11 +513,23 @@ func reduceKey(s string) string {
 	return b.String()
 }
 
+// anySkipped is how many subtests DCGM skipped on at least one GPU.
+func (c diagCounts) anySkipped() int { return c.Skipped + c.PartlySkipped }
+
 // Counts tallies the aggregated per-test statuses.
 func (r *diagResults) Counts() diagCounts {
 	var c diagCounts
 	for _, name := range r.order {
 		c.Total++
+		// A test that ran on some GPUs and was skipped on others is ALSO
+		// counted as partly skipped (#1268), so tests_skipped and
+		// diag_skipped_subtests say what the per-GPU max hides and the
+		// partial-skip rule in verdict() applies: the skipped GPUs were never
+		// tested. Its outcome stays the max, because DCGM did judge the others.
+		if r.tests[name] != statusSkip && r.skippedOn[name] {
+			c.PartlySkipped++
+			c.SkippedNames = append(c.SkippedNames, name)
+		}
 		switch r.tests[name] {
 		case statusPass:
 			c.Passed++

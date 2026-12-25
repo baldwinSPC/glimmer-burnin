@@ -13,8 +13,10 @@
 # the silent fall back to tcp when the fast provider did not load — fails the
 # link (exit 1) with fabricProvider in the result.
 #
-# NOTE ON THE IMAGE. Not published yet, so spec.runner.image is REQUIRED and this
-# names a placeholder. Publishing follows verification on real hardware.
+# NOTE ON THE IMAGE. fabric-bw is published unverified only (docs/verifying-images.md), so it has
+# no default: spec.runner.image is REQUIRED and this names a placeholder. Name
+# an -unverified tag by digest or your own build. A verified publish follows
+# verification on real hardware.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

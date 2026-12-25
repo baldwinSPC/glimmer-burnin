@@ -192,6 +192,9 @@ func TestRunOnGB10DeclaresECCUnmeasurableAndStillPasses(t *testing.T) {
 		keyECCErrors + "=" + unmeasurableValue,
 		keyRowsRemapped + "=" + unmeasurableValue,
 		"ecc_mode=unsupported",
+		// Its GPU is on NVLink-C2C: the nominal x1 PCIe link is not a host link.
+		keyPCIeLinkWidthDeficit + "=" + unmeasurableValue,
+		keyPCIeLinkGenDeficit + "=" + unmeasurableValue,
 		// Everything the part CAN report is still measured and gated.
 		keyXidCount + "=0",
 		keyNICLinkDown + "=0",

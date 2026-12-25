@@ -4,9 +4,10 @@
 # no Node Feature Discovery, no labels — because PCI IDs are reported by the
 # device over a bus rather than written by software that chose to describe it.
 #
-# NOTE ON THE IMAGE. There is no published fingerprint-probe image yet, so
-# spec.runner.image is REQUIRED and this names a placeholder. Publishing is
-# manual and follows verification on real hardware.
+# NOTE ON THE IMAGE. fingerprint-probe is published unverified only
+# (docs/verifying-images.md), so it has no default: spec.runner.image is REQUIRED and this
+# names a placeholder. Name an -unverified tag by digest or your own build. A
+# verified publish is manual and follows verification on real hardware.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

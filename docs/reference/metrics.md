@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 925 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 926 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -1677,7 +1677,7 @@ Emitted by: [host-health](runners.md#host-health)
 
 ### `diagMemtestPassed`
 
-1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome
+1 when DCGM's memtest plugin (dcgmi diag level 4) passed on every GPU DCGM reported for it, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run), including a skip on some GPUs and a pass on the rest. Omitted when the document has no memtest result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagMemtestResult says which outcome
 
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -1685,7 +1685,7 @@ Emitted by: [dcgm-diag](runners.md#dcgm-diag)
 
 ### `diagMemtestResult`
 
-outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed
+outcome of DCGM's memtest plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins, and a skip on any GPU outranks a pass on the others; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagMemtestPassed
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -1693,7 +1693,7 @@ Emitted by: [dcgm-diag](runners.md#dcgm-diag)
 
 ### `diagPulseTestPassed`
 
-1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU it ran on, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run). Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome
+1 when DCGM's pulse_test plugin (dcgmi diag level 4) passed on every GPU DCGM reported for it, 0 when DCGM reported any other outcome for it (fail, warn, skip, not run), including a skip on some GPUs and a pass on the rest. Omitted when the document has no pulse_test result at all, so a Required gate Equal 1 fails closed on a run that never attempted it. diagPulseTestResult says which outcome
 
 **Unit** none · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -1701,7 +1701,7 @@ Emitted by: [dcgm-diag](runners.md#dcgm-diag)
 
 ### `diagPulseTestResult`
 
-outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed
+outcome of DCGM's pulse_test plugin over every GPU it ran on: pass, fail, warn, skip or not_run (the worst wins, and a skip on any GPU outranks a pass on the others; a failure whose findings were all node settings reads not_run). A LABEL, so Evidence: gate diagPulseTestPassed
 
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -3926,7 +3926,7 @@ Emitted by: [gpu-burn](runners.md#gpu-burn), [power-swing](runners.md#power-swin
 
 ### `minSmClockPct`
 
-the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet
+the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet. n/a, as sustainedClockPct is, on an AMD APU whose shared package power the CPU was contending
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
@@ -4692,7 +4692,7 @@ Emitted by: the operator, pkg/nodetelemetry (the node-telemetry sampler the node
 
 ### `nodeGpuJunctionTempC`
 
-the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today; NVIDIA's NVML temperature is the die sensor, not a hotspot, and is not folded here. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
+the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction'; NVIDIA: NVML_TEMPERATURE_GPU_MAX, the hottest part of the die (NVML v615 and later), read through NVML only and n/a where the driver or part lacks it. NVIDIA's die temperature (NVML_TEMPERATURE_GPU) is never folded here. Read by the node-telemetry sampler during the test's window; n/a when this node does not have the source, and omitted (so any gate on it fails closed) when the source exists and its read failed, with the reason in the test's evidence.
 
 **Unit** `C` · **Use** Acceptance · **Across windows** Max · **Across ranks** Max
 
@@ -5554,6 +5554,14 @@ the first PCIe links counted unknown, one per device: PCI address, class and wha
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieLinkUnmeasurableReason`
+
+why host-health declared pcieLinkWidthDeficit and pcieLinkGenDeficit n/a on an NVIDIA node: every GPU reports c2c.mode Enabled and an x1 PCIe link, so it is attached over NVLink-C2C (DGX Spark, GB10) and the nominal link NVML reports is not its host link. Free text; never gateable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
 
 ### `pcieLinkWidthDeficit`
 
@@ -6884,7 +6892,7 @@ Emitted by: [cpu-bench](runners.md#cpu-bench)
 
 ### `sustainedClockPct`
 
-achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz
+achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz. n/a from clockprobe on an AMD APU whose shared package power the CPU was contending (powerSharedSuspected), where the clock reflects power arbitration rather than the part; that run is an Error and is retried
 
 **Unit** `Pct` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 

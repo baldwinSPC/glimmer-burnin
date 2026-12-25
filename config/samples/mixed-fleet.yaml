@@ -51,7 +51,8 @@ spec:
       - vendor: nvidia
         image: ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep:v0.7.0@sha256:2fc0c19782d7c7da99848da5ea6bea434fe63a52276d259a231c01c17066d151
       - vendor: amd
-        # Not published: runners/gemm-sweep-rocm has never run on hardware.
+        # Published unverified only: runners/gemm-sweep-rocm has never run on
+        # hardware.
         image: ghcr.io/baldwinspc/glimmer-burnin-gemm-sweep-rocm:REPLACE-ME
         resources:
           limits:
@@ -62,8 +63,9 @@ spec:
     []
 
 ---
-# power-swing has no published image for EITHER vendor yet, so both entries are
-# placeholders and the kind has no default to fall through to: a node of any
+# power-swing has no verified image for EITHER vendor yet (both are published
+# unverified only), so both entries are placeholders and the kind has no
+# default to fall through to: a node of any
 # other vendor fails at plan time naming it. As above, NVIDIA's image asks the
 # runtime for every GPU and AMD's entry must request its devices; set the count
 # to the board's for a whole-node swing.

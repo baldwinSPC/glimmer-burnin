@@ -30,6 +30,16 @@ func TestASoakOnARAMBackedTargetIsRefusedBeforeAnyWrite(t *testing.T) {
 			func(string) (fsIdentity, error) { return fsIdentity{magic: magicTmpfs, devMinor: 23}, nil })},
 		// A loop device whose backing file could not be followed: fail closed.
 		{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0"},
+		// A loop device over a block device (losetup /dev/loop0 /dev/nvme0n1p3):
+		// not followed, so refused (#1256). The backing is stat'ed as a device
+		// node on /dev's devtmpfs.
+		{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0", loop: resolveLoop(
+			fsIdentity{magic: magicExt4, devMajor: loopMajor, blockDev: "loop0"}, "/sys/block",
+			func(string) ([]byte, error) { return []byte("/dev/nvme0n1p3\n"), nil },
+			func(string) (fsIdentity, error) {
+				return identifyStat(statInfo{magic: magicTmpfs, dev: 6, mode: 0o060660, rdev: 259<<8 | 3},
+					func(uint64, uint64) string { return "nvme0n1p3" }), nil
+			})},
 	} {
 		orig := targetFS
 		targetFS = func(string) (fsIdentity, error) { return id, nil }

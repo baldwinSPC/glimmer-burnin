@@ -71,9 +71,18 @@ canonical name.
 | `nvmeCriticalWarning` | `nvmeCriticalWarning` | both ends of the window (bits ORed across controllers and readings) | NVMe SMART log; `n/a` on a node with no NVMe controller |
 | `nvmeMediaErrorsDelta` | `nvmeMediaErrorsDelta` | window (summed over controllers) | NVMe SMART log; `n/a` on a node with no NVMe controller |
 | `thermal_margin_c` | `thermalMarginC` | snapshot | degrees below the device's own slowdown threshold (nvidia-smi `temperature.gpu.tlimit`; amdgpu hwmon `tempN_crit`); smallest across devices; `n/a` where not exposed |
-| `pcie_link_width_deficit` | `pcieLinkWidthDeficit` | snapshot | lanes below the device's reported maximum width (nvidia-smi; sysfs `current_link_width`/`max_link_width`) |
-| `pcie_link_gen_deficit` | `pcieLinkGenDeficit` | snapshot | evidence only: an idle link retrains to a lower generation |
+| `pcie_link_width_deficit` | `pcieLinkWidthDeficit` | snapshot | lanes below the device's reported maximum width (nvidia-smi; sysfs `current_link_width`/`max_link_width`); `n/a` when every GPU reports `c2c.mode` Enabled at x1 (see below) |
+| `pcie_link_gen_deficit` | `pcieLinkGenDeficit` | snapshot | evidence only: an idle link retrains to a lower generation; `n/a` on the same terms as the width |
 | `power_limit_ratio_pct` | `powerLimitRatioPct` | snapshot | enforced power limit as a percentage of the default (NVIDIA only); `n/a` where the driver hides the limits |
+
+A DGX Spark's (GB10's) GPU is attached over NVLink-C2C, not a PCIe slot, yet
+NVML and sysfs report a nominal link of x1 of x16, gen 1 of 1, at idle and under
+load. When **every** GPU on the node reports `c2c.mode` Enabled **and** an x1
+link, both link figures are `n/a` and `pcie_link_unmeasurable_reason` says why.
+The rule is that narrow on purpose: a C2C part at any other width (GB200 and
+GH200 have not been measured) is still checked, and an x1 link on a GPU that
+does not report C2C, or whose driver cannot say, is still a deficit.
+`c2c.mode` is queried only when every GPU reads x1.
 
 `ecc_errors` used to be published as `eccErrors`. That name now means only the
 soak family's per-window delta (corrected + uncorrected ECC errors during the

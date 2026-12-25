@@ -52,7 +52,13 @@ import (
 
 // NVML's published ABI values (nvml.h), not values this package chooses.
 const (
-	temperatureGPU     = 0 // NVML_TEMPERATURE_GPU
+	temperatureGPU = 0 // NVML_TEMPERATURE_GPU
+	// NVML_TEMPERATURE_GPU_MAX, "temperature from the hottest part of the GPU
+	// die": nvmlTemperatureSensors_t's second enumerator, added in NVML v615
+	// (NVIDIA's NVML API change log, "Changes between NVML v610 and v615";
+	// the value is the one NVIDIA's cuda-python bindings publish for
+	// nvml.TemperatureSensors.TEMPERATURE_GPU_MAX).
+	temperatureGPUMax  = 1
 	memErrCorrected    = 0 // NVML_MEMORY_ERROR_TYPE_CORRECTED
 	memErrUncorrected  = 1 // NVML_MEMORY_ERROR_TYPE_UNCORRECTED
 	volatileEccCounter = 0 // NVML_VOLATILE_ECC
@@ -173,6 +179,15 @@ func (l *dlLib) Temperature(d Device) (uint32, Return) {
 	}
 	var v C.uint
 	rc := Return(C.gb_call_i_u(l.temp, C.uintptr_t(d), temperatureGPU, &v))
+	return uint32(v), rc
+}
+
+func (l *dlLib) HotspotTemperature(d Device) (uint32, Return) {
+	if l.temp == nil {
+		return 0, ErrFunctionMiss
+	}
+	var v C.uint
+	rc := Return(C.gb_call_i_u(l.temp, C.uintptr_t(d), temperatureGPUMax, &v))
 	return uint32(v), rc
 }
 

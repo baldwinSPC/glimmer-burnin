@@ -384,6 +384,10 @@ func (r *BurnInRunReconciler) gateWorkersOnRoot(
 		return advanceHarvested, advanceEffect{dirty: true, kill: pods}, nil
 	}
 
+	if effect, settled := r.cancelUnstarted(run, t, nodes, pods...); settled {
+		return advancePending, effect, nil // a cancel, and no rank started (#1281)
+	}
+
 	if r.podOverdue(root, &t.Spec) {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, root.Name, root, runner.Result{
 			Verdict: runner.VerdictError,

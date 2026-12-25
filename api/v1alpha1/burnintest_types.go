@@ -767,21 +767,44 @@ type RunnerSpec struct {
 	// +kubebuilder:validation:items:Minimum=1
 	SupplementalGroups []int64 `json:"supplementalGroups,omitempty"`
 
+	// When to set priorityClassName, kept out of the CRD text to make room for
+	// runtimeClassName below (the size budget is described there): on
+	// contended hardware, where a multi-day soak is otherwise one preemption
+	// away from an Error. Every runner pod already carries the autoscaler's
+	// safe-to-evict: false annotation, which handles consolidation; this
+	// handles contention, which is a different mechanism and needs a
+	// different answer.
+
 	// PriorityClassName points this test's pods at a PriorityClass the SITE
-	// manages.
+	// manages, for contended hardware.
 	//
 	// Passthrough only. This operator never creates a PriorityClass: a
 	// cluster-scoped object minted by a test-runner is a footgun, and it is a
 	// permission the operator should not need — its RBAC does not grow for this
 	// field, which is the point.
-	//
-	// It is worth setting on contended hardware, where a multi-day soak is
-	// otherwise one preemption away from an Error. Every runner pod already
-	// carries the autoscaler's safe-to-evict: false annotation, which handles
-	// consolidation; this handles contention, which is a different mechanism
-	// and needs a different answer.
 	// +optional
 	PriorityClassName string `json:"priorityClassName,omitempty"`
+
+	// Why runtimeClassName exists (#1233), kept out of the CRD text because
+	// the BurnInProfile CRD, which embeds this struct twice, is at the size
+	// budget api/v1beta1's TestEveryCRDFitsAClientSideApply enforces.
+	//
+	// A probe that reads every accelerator on the node without being
+	// allocated any (host-health, and the fault watcher, which must not hold
+	// the node's GPUs for the whole run) is shown none where containerd's
+	// default runtime is runc and devices come from a device plugin or CDI.
+	// Naming the vendor's RuntimeClass lets that runtime inject them from the
+	// image's own visibility setting, and the probe then judges the whole
+	// node; BURNIN_EXPECTED_ACCELERATORS is unchanged, so a GPU the runtime
+	// does not show is still a Fail. Passthrough only, like
+	// PriorityClassName: the operator never creates a RuntimeClass, its RBAC
+	// does not grow, and no vendor knowledge enters the reconciler. A name the
+	// cluster lacks refuses the pod at creation. `burnin run` ignores it: on
+	// bare metal the CLI injects devices itself. See docs/dev/multi-device.md.
+
+	// RuntimeClassName is a RuntimeClass the site manages, set on this test's pods.
+	// +optional
+	RuntimeClassName string `json:"runtimeClassName,omitempty"`
 
 	// HostPaths are paths on the NODE made visible inside the runner container.
 	//

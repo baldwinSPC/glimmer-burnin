@@ -83,17 +83,17 @@ func identifyOne(path string) (fsIdentity, error) {
 	if err := syscall.Stat(path, &st); err != nil {
 		return fsIdentity{}, fmt.Errorf("stat: %w", err)
 	}
-	dev := uint64(st.Dev) // uint32 on some architectures
-	id := fsIdentity{
-		magic: uint32(sf.Type),
-		// The kernel's new_encode_dev layout, as glibc's major() and minor().
-		devMajor: (dev>>8)&0xfff | (dev>>32)&0xfffff000,
-		devMinor: dev&0xff | (dev>>12)&0xffffff00,
+	// Dev and Rdev are uint32 on some architectures.
+	si := statInfo{magic: uint32(sf.Type), dev: uint64(st.Dev), mode: uint32(st.Mode), rdev: uint64(st.Rdev)}
+	return identifyStat(si, sysDevName), nil
+}
+
+// sysDevName names the block device behind major:minor from /sys/dev/block,
+// or "" when sysfs does not say.
+func sysDevName(major, minor uint64) string {
+	link, err := os.Readlink(fmt.Sprintf("%s/%d:%d", sysDevBlock, major, minor))
+	if err != nil {
+		return ""
 	}
-	if id.devMajor != 0 {
-		if link, err := os.Readlink(fmt.Sprintf("%s/%d:%d", sysDevBlock, id.devMajor, id.devMinor)); err == nil {
-			id.blockDev = filepath.Base(link)
-		}
-	}
-	return id, nil
+	return filepath.Base(link)
 }

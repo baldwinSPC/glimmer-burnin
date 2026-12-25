@@ -4,8 +4,10 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -122,5 +124,116 @@ func TestAMDLimitsNotExposedIsDeclaredAndPartialIsOmitted(t *testing.T) {
 	emitAMD(out, s, s)
 	if v, ok := out.get("thermal_margin_c"); ok {
 		t.Errorf("thermal_margin_c = %q, want omitted", v)
+	}
+}
+
+// A DGX Spark's GPU is attached over NVLink-C2C and NVML reports a nominal x1
+// of x16 PCIe link. That is not a host link, so both link figures are declared
+// n/a with a reason, and the runner's own gate passes the node.
+func TestDeviceLimitsC2CAtX1IsDeclaredUnmeasurable(t *testing.T) {
+	out, _ := smiNode(sparkGPU())
+	wantKV(t, out, map[string]string{
+		keyPCIeLinkWidthDeficit: unmeasurableValue,
+		keyPCIeLinkGenDeficit:   unmeasurableValue,
+	})
+	if v, ok := out.get(keyPCIeLinkUnmeasurableReason); !ok || v == "" {
+		t.Errorf("%s missing: a declaration must carry its reason", keyPCIeLinkUnmeasurableReason)
+	}
+	// The GPU probe alone measures no gated counter here, so the node-level
+	// pass is TestRunOnGB10DeclaresECCUnmeasurableAndStillPasses's to prove;
+	// this only proves the link no longer fails it.
+	if code, msg := decide(out); code == exitFail {
+		t.Errorf("decide = %d (%s), want no fail", code, msg)
+	}
+}
+
+// The rule is narrow. A C2C-attached GPU at any other width (GB200 and GH200
+// have not been measured) is still checked, and an x1 link on a GPU that does
+// not say it is C2C-attached — or whose driver cannot say — is a real deficit.
+func TestDeviceLimitsC2CRuleIsNarrow(t *testing.T) {
+	cases := []struct {
+		name    string
+		mutate  func(g map[string]string)
+		width   string
+		gen     string
+		failing bool
+	}{
+		{"C2C enabled, wider link", func(g map[string]string) {
+			g[fLinkWidthCur], g[fLinkGenCur] = "8", "1"
+		}, "8", "0", true},
+		{"C2C enabled, full link", func(g map[string]string) {
+			g[fLinkWidthCur], g[fLinkWidthMax] = "16", "16"
+		}, "0", "0", false},
+		{"C2C disabled, x1", func(g map[string]string) {
+			g[fC2CMode] = "Disabled"
+		}, "15", "0", true},
+		{"C2C not reported, x1", func(g map[string]string) {
+			g[fC2CMode] = "[N/A]"
+		}, "15", "0", true},
+		{"driver does not know c2c.mode, x1", func(g map[string]string) {
+			delete(g, fC2CMode)
+		}, "15", "0", true},
+		{"C2C disabled, x1, gen below max", func(g map[string]string) {
+			g[fC2CMode] = "Disabled"
+			g[fLinkGenMax] = "4"
+		}, "15", "3", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := sparkGPU()
+			c.mutate(g)
+			out, _ := smiNode(g)
+			wantKV(t, out, map[string]string{
+				keyPCIeLinkWidthDeficit: c.width,
+				keyPCIeLinkGenDeficit:   c.gen,
+			})
+			if v, ok := out.get(keyPCIeLinkUnmeasurableReason); ok {
+				t.Errorf("%s = %q, want absent when the link is judged", keyPCIeLinkUnmeasurableReason, v)
+			}
+			code, msg := decide(out)
+			if c.failing && code != exitFail {
+				t.Errorf("decide = %d (%s), want fail", code, msg)
+			}
+			if !c.failing && code != exitPass {
+				t.Errorf("decide = %d (%s), want pass", code, msg)
+			}
+		})
+	}
+}
+
+// Every GPU must match. A node where one GPU is C2C at x1 and another is a
+// PCIe GPU at x1 is not excused for either.
+func TestDeviceLimitsC2CMixedNodeIsJudged(t *testing.T) {
+	pcie := sparkGPU()
+	pcie[fC2CMode] = "Disabled"
+	out, _ := smiNode(sparkGPU(), pcie)
+	wantKV(t, out, map[string]string{keyPCIeLinkWidthDeficit: "15"})
+}
+
+// c2c.mode is asked for only when every GPU is at x1: no other node pays for
+// the extra nvidia-smi call.
+func TestC2CModeQueriedOnlyAtX1(t *testing.T) {
+	for _, tc := range []struct {
+		width string
+		want  bool
+	}{{"1", true}, {"16", false}} {
+		g := sparkGPU()
+		g[fLinkWidthCur] = tc.width
+		asked := false
+		smi := fakeSMI(g)
+		s := probeGPU(testConfig(func(ctx context.Context, name string, args []string) (string, error) {
+			for _, a := range args {
+				if strings.Contains(a, fC2CMode) {
+					asked = true
+				}
+			}
+			return smi(ctx, name, args)
+		}))
+		if !s.ok() {
+			t.Fatalf("width %s: probe status %q", tc.width, s.status)
+		}
+		if asked != tc.want {
+			t.Errorf("width %s: c2c.mode queried = %v, want %v", tc.width, asked, tc.want)
+		}
 	}
 }

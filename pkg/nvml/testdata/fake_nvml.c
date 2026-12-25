@@ -12,13 +12,16 @@
 // Copyright the Glimmer authors.
 //
 // Two devices:
-//   0000:01:00.0  every read answers: 45 C, 120500 mW, ECC on, 3 corrected and
+//   0000:01:00.0  every read answers: 45 C on the die, 58 C at the hotspot
+//                 (NVML_TEMPERATURE_GPU_MAX), 120500 mW, ECC on, 3 corrected and
 //                 1 uncorrected volatile errors, a remap pending, PCIe 4 of 5
 //                 and x8 of x16.
-//   0000:02:00.0  no ECC subsystem and no temperature sensor (NOT_SUPPORTED),
+//   0000:02:00.0  no ECC subsystem and no die or hotspot sensor (NOT_SUPPORTED),
 //                 and a power read that finds the GPU lost.
 // Any other bus id is NOT_FOUND. Built with -DNO_INIT it lacks nvmlInit, and
-// with -DINIT_FAILS its nvmlInit answers DRIVER_NOT_LOADED.
+// with -DINIT_FAILS its nvmlInit answers DRIVER_NOT_LOADED. Built with
+// -DNO_GPU_MAX it is a driver older than NVML v615: it does not know sensor 1
+// and answers INVALID_ARGUMENT, as NVML documents for an unknown sensorType.
 
 #include <string.h>
 
@@ -38,6 +41,7 @@ const char *nvmlErrorString(int r) {
   switch (r) {
   case 0: return "Success";
   case 3: return "Not Supported";
+  case 2: return "Invalid Argument";
   case 6: return "Not Found";
   case 9: return "Driver Not Loaded";
   case 15: return "GPU is lost";
@@ -55,9 +59,13 @@ int nvmlDeviceGetHandleByPciBusId(const char *id, nvmlDevice_t *d) {
 }
 
 int nvmlDeviceGetTemperature(nvmlDevice_t d, int sensor, unsigned int *t) {
+#ifdef NO_GPU_MAX
   if (sensor != 0) return 2;
+#else
+  if (sensor != 0 && sensor != 1) return 2;
+#endif
   if (dev(d) != 1) return 3;
-  *t = 45;
+  *t = sensor == 0 ? 45 : 58;
   return 0;
 }
 

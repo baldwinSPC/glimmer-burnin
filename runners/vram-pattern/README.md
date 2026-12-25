@@ -74,8 +74,8 @@ takes seconds, and tens of seconds with the retention pause. **A later round
 starts only when one more, at the last round's pace, ends inside the window**:
 starting one that cannot overran the window by up to a whole round, which on a
 4-GPU GB300 tray with ~279 GB HBM per GPU (40 s a round at the default 300 s)
-went past the pod's fixed deadline grace (duration + 120 s), and the kill took
-the whole report with it.
+went past the pod's deadline (duration + `spec.deadlineGraceSeconds`, 120 s by
+default), and the kill took the whole report with it.
 
 **SIGTERM** (the kubelet at `activeDeadlineSeconds`, or `burnin run`'s timeout)
 stops each device at the next pass boundary, or out of the retention pause.

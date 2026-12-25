@@ -40,8 +40,15 @@ import (
 // die sensor. It is not the hotspot that gpu.junctionTempC and its
 // acceptance metric nodeGpuJunctionTempC promise, and a die reading there
 // would understate a hotspot ceiling. It fills gpu.edgeTempC, which has no
-// window metric. gpu.junctionTempC and gpu.memTempC have no source in this
-// reader, so they stay n/a for NVIDIA devices, as before.
+// window metric.
+//
+// gpu.junctionTempC is NVML_TEMPERATURE_GPU_MAX, the hottest part of the die,
+// which NVML added in v615 (#1270). It is read through NVML only: a driver or
+// part without it is n/a, never the die temperature, and a failed read is
+// unreadable. The nvidia-smi fallback has no hotspot, so a node where NVML has
+// never answered reports it n/a; once NVML has answered on this node, a read
+// without an NVML answer is unreadable, so a hung NVML cannot turn a measured
+// hotspot into n/a. gpu.memTempC has no source in this reader and stays n/a.
 
 const (
 	// nvidiaGPUNVMLWait is how long one refresh waits on NVML before it reads
@@ -75,6 +82,8 @@ func queryNvidiaGPU(ctx context.Context) ([]byte, error) {
 // nvidiaGPUReading is one device's temperature and power, already judged.
 type nvidiaGPUReading struct {
 	temp, power nvidiaCell
+	// hotspot is NVML_TEMPERATURE_GPU_MAX; set only when NVML answered.
+	hotspot nvidiaCell
 }
 
 // nvidiaGPU is the gpu source's cache of NVIDIA readings.
@@ -89,6 +98,12 @@ type nvidiaGPU struct {
 	mu       sync.Mutex
 	readings map[string]nvidiaGPUReading // normalised PCI address
 	err      error
+	// viaNVML: the cached readings came from NVML, so they carry the hotspot.
+	viaNVML bool
+	// nvmlSeen: NVML has answered a read on this node at least once.
+	nvmlSeen bool
+	// nvmlErr is why the cached read did not come from NVML.
+	nvmlErr  error
 	at       time.Time // when the cached read finished
 	have     bool
 	inflight bool
@@ -110,9 +125,7 @@ func newNvidiaGPU(read nvml.ReadFunc, query func(context.Context) ([]byte, error
 // next read if none is running. It never waits on a read.
 func (c *nvidiaGPU) collect(ctx context.Context, addrs []string, s *Sample) {
 	for _, addr := range addrs {
-		for _, f := range []string{"gpu.junctionTempC", "gpu.memTempC"} {
-			s.Absent(f, addr, "NVIDIA: NVML's GPU temperature is the die sensor (gpu.edgeTempC), not a hotspot or memory sensor; this reader has none")
-		}
+		s.Absent("gpu.memTempC", addr, "NVIDIA: NVML's GPU temperatures are the die and its hottest part, not a memory sensor; this reader has none")
 	}
 
 	now := c.now()
@@ -129,6 +142,7 @@ func (c *nvidiaGPU) collect(ctx context.Context, addrs []string, s *Sample) {
 		go c.refresh(context.WithoutCancel(ctx), addrs)
 	}
 	have, readings, err, at, started, inflight := c.have, c.readings, c.err, c.at, c.started, c.inflight
+	viaNVML, nvmlSeen, nvmlErr := c.viaNVML, c.nvmlSeen, c.nvmlErr
 	stale := max(3*c.period, nvidiaGPUStaleFloor)
 	c.mu.Unlock()
 
@@ -157,6 +171,30 @@ func (c *nvidiaGPU) collect(ctx context.Context, addrs []string, s *Sample) {
 			emitCell(s, "gpu.edgeTempC", addr, r.temp)
 			emitCell(s, "gpu.powerW", addr, r.power)
 		}
+		switch {
+		case reason == "" && ok && viaNVML:
+			emitCell(s, "gpu.junctionTempC", addr, r.hotspot)
+		case nvmlSeen:
+			// NVML has answered here before, so the hotspot is a source this
+			// node has, and this sample did not get it.
+			why := reason
+			switch {
+			case why == "" && !ok:
+				why = "NVIDIA: the read did not list this device"
+			case why == "":
+				why = "NVIDIA: the hotspot is read only through NVML, and this read fell back to nvidia-smi"
+				if nvmlErr != nil {
+					why += ": " + nvmlErr.Error()
+				}
+			}
+			s.Unread("gpu.junctionTempC", addr, why)
+		default:
+			why := "NVIDIA: the hotspot (NVML_TEMPERATURE_GPU_MAX) is read only through NVML, which has not answered on this node"
+			if nvmlErr != nil {
+				why += ": " + nvmlErr.Error()
+			}
+			s.Absent("gpu.junctionTempC", addr, why)
+		}
 	}
 }
 
@@ -180,10 +218,11 @@ func (c *nvidiaGPU) refresh(ctx context.Context, addrs []string) {
 		if got, nvErr = c.readNVML(addrs); nvErr == nil {
 			readings = make(map[string]nvidiaGPUReading, len(got))
 			for addr, r := range got {
-				readings[normalisePCI(addr)] = nvidiaGPUReading{temp: nvmlCell(r.TemperatureC), power: nvmlCell(r.PowerW)}
+				readings[normalisePCI(addr)] = nvidiaGPUReading{temp: nvmlCell(r.TemperatureC), power: nvmlCell(r.PowerW), hotspot: nvmlCell(r.HotspotC)}
 			}
 		}
 	}
+	viaNVML := readings != nil
 	if readings == nil {
 		var out []byte
 		if out, err = c.query(ctx); err == nil {
@@ -196,6 +235,10 @@ func (c *nvidiaGPU) refresh(ctx context.Context, addrs []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.readings, c.err, c.at, c.have, c.inflight = readings, err, c.now(), true, false
+	c.viaNVML, c.nvmlErr = viaNVML, nvErr
+	if viaNVML {
+		c.nvmlSeen = true
+	}
 }
 
 // readNVML calls NVML, waiting at most nvmlWait. A call that has not answered
