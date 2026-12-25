@@ -775,11 +775,19 @@ static int runMain() {
 	};
 	const devices::Folded folded = devices::fold(reports, kDeviceFold, "sustained_clock_pct");
 
-	if (auto it = folded.values.find("sustained_clock_pct"); it != folded.values.end()) {
-		std::printf("sustained_clock_pct=%.2f\n", it->second);
-	}
-	if (auto it = folded.values.find("min_sm_clock_pct"); it != folded.values.end()) {
-		std::printf("min_sm_clock_pct=%.2f\n", it->second);
+	// #534: a device that judged its clock power-shared withdrew both keys, and
+	// that withdrawal is printed as n/a so a RequiredIfMeasurable gate is not
+	// evaluated. Any other absence stays an omission and fails closed
+	// (sysfs_clocks.h, WithdrawnForPowerSharing).
+	for (const char *key : {"sustained_clock_pct", "min_sm_clock_pct"}) {
+		const auto it = folded.values.find(key);
+		std::vector<sysfsclocks::DeviceKey> perDevice;
+		for (const auto &r : results) perDevice.push_back({r.values.count(key) > 0, r.powerShared});
+		if (it != folded.values.end()) {
+			std::printf("%s=%.2f\n", key, it->second);
+		} else if (sysfsclocks::WithdrawnForPowerSharing(false, perDevice)) {
+			std::printf("%s=n/a\n", key);
+		}
 	}
 	if (auto it = folded.values.find("gpu_temp_c"); it != folded.values.end()) {
 		std::printf("gpu_temp_c=%.2f\n", it->second);

@@ -940,7 +940,7 @@ var registry = map[string]Metric{
 	},
 	"sustainedClockPct": {
 		Name: "sustainedClockPct", Unit: UnitPercent,
-		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz",
+		Description:  "achieved SM clock as a percentage of the part's rated boost clock, averaged over the load window; the SKU-portable form of smClockMHz. n/a from clockprobe on an AMD APU whose shared package power the CPU was contending (powerSharedSuspected), where the clock reflects power arbitration rather than the part; that run is an Error and is retried",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
@@ -970,7 +970,7 @@ var registry = map[string]Metric{
 	},
 	"minSmClockPct": {
 		Name: "minSmClockPct", Unit: UnitPercent,
-		Description:  "the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet",
+		Description:  "the LOWEST single SM-clock sample of the load window, as a percentage of rated boost; a floor on it asserts the part never dropped out, which sustainedClockPct's average can hide. It is a single sample, so it moves on one transient dip — calibrate it against measured fleet behaviour rather than against a spec sheet. n/a, as sustainedClockPct is, on an AMD APU whose shared package power the CPU was contending",
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
