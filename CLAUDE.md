@@ -1102,6 +1102,13 @@ the invariants; the playbook is the procedure, and it does not restate them.
   `compute-smoke` shipped `v0.1.0` reporting all three of those as exit 1; that
   is the shape of the bug to look for. The skip path matters for the same
   reason: a node that cannot run a test must skip cleanly, not report a failure.
+- **An exit 1 the dynamic loader produced is an `Error`, not a `Fail`.** A
+  program built against a newer glibc than its image exits 1 with the loader's
+  "version `GLIBC_x' not found (required by …)" line before it runs.
+  `pkg/runner` reads that line only when the exit 1 carried no contract output
+  (no `key=value`, no `_PASS`/`_FAIL`/`_SKIP`/`_ERROR` marker) and matches its
+  whole shape; `burnin run` passes its separate stderr through
+  `runner.ParseStreams` so both dispatchers agree (#1284).
 - **A SKIP MUST BE DECLARED, NOT MERELY EXITED.** Exit 2 is honoured as `Skip`
   only when stdout also carries a marker — an upper-case token ending in `_SKIP`
   at the start of a line (`FP4_GEMM_SKIP:`, `NCCL_SKIP:`, `IB_WRITE_BW_SKIP:`),

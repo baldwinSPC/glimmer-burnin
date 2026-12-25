@@ -63,6 +63,21 @@ a hardware FAILURE verdict against every node it could not run on. That tag is
 public and immutable and still behaves that way; `v0.2.0` was the first build
 where they are exit 3. That is the shape of the bug to look for in your own.
 
+One exit 1 is not the runner's at all. A program the dynamic loader refuses
+(built against a newer glibc than the image has) exits 1 with a line like
+
+```
+/opt/tool/bin/tool: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.42' not found (required by /opt/tool/bin/tool)
+```
+
+before its own code runs. When an exit 1 carries **no contract output at all**
+(no `key=value` line, no `_PASS` / `_FAIL` / `_SKIP` / `_ERROR` marker) and one
+of its lines is that line, whole, both dispatchers record an `Error` with the
+loader's line as its message (`pkg/runner.Parse`; `burnin run`, which keeps
+stderr apart, through `pkg/runner.ParseStreams`). A runner that printed
+anything in the contract's terms ran, and its exit 1 stands. A library missing
+altogether makes the loader exit 127, which is already an `Error`.
+
 `ib-write-bw` is the worked example of the discipline. It exits 0 on any
 completed measurement and lets the profile's thresholds decide, because a 200G
 fabric and a 100G fabric are both healthy and a runner that hard-coded a floor
