@@ -466,15 +466,24 @@ metadata:
 spec:
   kind: host-health
   scope: Node
-  # NO accelerator request, on purpose: this test is also the one a profile
-  # points spec.faultWatch at, and a watcher holding the node's GPUs for the
-  # whole run would starve every test after it. Where containerd's default
-  # runtime is runc (device plugin or CDI), a pod that requests no GPU is shown
-  # none, and host-health then reports Error `NotAllocated` — the GPUs were not
-  # looked at — rather than a verdict on them (#1233). On such a cluster, give a
-  # COPY of this test used as an ordinary profile entry the node's GPUs:
+  # NO accelerator request, on purpose: host-health only READS the node, and
+  # the same shape is what a profile points spec.faultWatch at, where a watcher
+  # holding the node's GPUs for the whole run would starve every test after
+  # it. It also keeps this test vendor-neutral (docs/hardware/mi355x.md runs it
+  # on AMD nodes through imagesByVendor).
+  #
+  # Where containerd's default runtime is runc (device plugin or CDI), a pod
+  # that requests no GPU is shown none, and host-health then reports Error
+  # `NotAllocated` — the GPUs were not looked at — rather than a verdict on
+  # them (#1233). On such a cluster, name the RuntimeClass that injects the
+  # vendor's devices, and host-health sees and judges every GPU the node
+  # carries without being allocated any (the faultWatch copy too):
+  #   runner: { runtimeClassName: <your GPU RuntimeClass, often "nvidia"> }
+  # Or give a copy used as an ordinary profile entry, never the faultWatch
+  # copy, the node's GPUs:
   #   resources: { limits: { nvidia.com/gpu: "<the node's count>" } }
-  # and leave the faultWatch copy without them.
+  # Neither is set here: the RuntimeClass name is the site's, and a name the
+  # cluster does not have refuses the pod.
   durationSeconds: 30
   hostNetwork: true # NIC link state is read from the host's sysfs
   runner:

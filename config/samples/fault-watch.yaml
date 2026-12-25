@@ -38,6 +38,9 @@ spec:
   scope: Node
   # NO accelerator request, on purpose. A watcher holds its pod for the whole
   # run, so one holding the node's GPUs would starve every test after it.
+  # Where containerd's default runtime is runc, a pod that requests no GPU is
+  # shown none; set spec.runner.runtimeClassName to the RuntimeClass that
+  # injects the vendor's devices to let the watcher read them (#1233).
   hostNetwork: true # NIC and InfiniBand link state is read from the host's sysfs
   runner:
     # The watch mode (BURNIN_FAULT_WATCH) is newer than the default host-health
