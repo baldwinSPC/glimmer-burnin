@@ -9,8 +9,9 @@
 # steady maximum. Keep maxConcurrentNodes at 1 until the feed has been
 # qualified, then raise it deliberately.
 #
-# The power-swing image is not published or pinned yet (no hardware pass), so
-# the image below is a placeholder to replace with your own build.
+# The power-swing image is published unverified only (docs/verifying-images.md) and has no
+# pinned default, so the image below is a placeholder: name an -unverified tag
+# by digest or your own build.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

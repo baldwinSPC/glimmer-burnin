@@ -8,7 +8,8 @@
 # disk-io's rules: no declared path means a Skip, it only ever writes one file
 # it created (.burnin-disk-soak.tmp), and it refuses to leave under 2 GiB free.
 #
-# Not yet run on hardware: no image is published and no fleet baseline exists.
+# Not yet run on hardware: the image is published unverified only and no fleet
+# baseline exists.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:
@@ -18,7 +19,8 @@ spec:
   scope: Node
   durationSeconds: 1800
   runner:
-    # No image is published yet; build runners/disk-soak and name it here.
+    # Published unverified only: name a disk-soak -unverified tag by digest
+    # (docs/verifying-images.md) or build runners/disk-soak. It has not run on hardware.
     image: ghcr.io/baldwinspc/glimmer-burnin-disk-soak:REPLACE-ME
     hostPaths:
       - path: /mnt/scratch

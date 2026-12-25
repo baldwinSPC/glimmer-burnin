@@ -20,8 +20,9 @@ spec:
   scope: Node
   durationSeconds: 300
   runner:
-    # No image is published yet for either vendor; build runners/vram-pattern
-    # and runners/vram-pattern-rocm and name them here. Each node gets the
+    # Both images are published unverified only (docs/verifying-images.md): name
+    # -unverified tags by digest here, or build runners/vram-pattern and
+    # runners/vram-pattern-rocm. Each node gets the
     # image for the vendor its fingerprint declares, and both images report the
     # same metrics, so the two gates below hold on either.
     imagesByVendor:

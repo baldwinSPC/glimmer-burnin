@@ -13,8 +13,9 @@
 # cuFile cannot serve directly, or compatibility mode allowed) is an Error
 # naming why — never a quieter number from a host bounce buffer.
 #
-# UNVERIFIED: not built or run on real hardware. No image is published, so
-# spec.runner.image is required and names a placeholder.
+# UNVERIFIED: not run on real hardware. The image is published unverified only
+# (docs/verifying-images.md), so it has no default: spec.runner.image is required and names
+# a placeholder.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

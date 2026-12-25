@@ -4,10 +4,11 @@
 # the load that drives accelerators, host memory and the fabric together, which
 # is the worst case for a room's power and cooling.
 #
-# UNVERIFIED. Both runners have been built but never run on hardware, and no
-# image is published: runners/hpl-mxp-rocm (AMD, wrapping rocHPL-MxP) and
-# runners/hpl-mxp (NVIDIA, an in-house CUTLASS solver — no cuBLAS may ship in
-# a runner image). Build one and name it below. This sample is the AMD form;
+# UNVERIFIED. Both runners have been built but never run on hardware, and each
+# image is published unverified only (docs/verifying-images.md): runners/hpl-mxp-rocm
+# (AMD, wrapping rocHPL-MxP) and runners/hpl-mxp (NVIDIA, an in-house CUTLASS
+# solver — no cuBLAS may ship in a runner image). Name an -unverified tag by
+# digest, or build one, below. This sample is the AMD form;
 # for NVIDIA, name the hpl-mxp image and request nvidia.com/gpu instead. A
 # group is one vendor: every node must contribute the same accelerator count.
 #

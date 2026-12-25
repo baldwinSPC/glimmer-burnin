@@ -40,7 +40,8 @@ spec:
   scope: Node
   durationSeconds: 300
   runner:
-    # No image is published yet; build runners/vram-pattern and name it here.
+    # Published unverified only: name a vram-pattern -unverified tag by digest
+    # (docs/verifying-images.md) or build runners/vram-pattern. It has not run on hardware.
     image: ghcr.io/baldwinspc/glimmer-burnin-vram-pattern:REPLACE-ME
     privileged: true
     runAsUser: 0

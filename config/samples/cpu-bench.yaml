@@ -62,7 +62,8 @@ spec:
   scope: Node
   durationSeconds: 60
   runner:
-    # No image is published yet; build runners/cpu-bench and name it here.
+    # Published unverified only: name a cpu-bench -unverified tag by digest
+    # (docs/verifying-images.md) or build runners/cpu-bench. It has not run on hardware.
     image: ghcr.io/baldwinspc/glimmer-burnin-cpu-bench:REPLACE-ME
     # The kernel log, for the machine-check gates.
     privileged: true
@@ -105,7 +106,8 @@ spec:
   scope: Node
   durationSeconds: 3600
   runner:
-    # No image is published yet; build runners/memory-retention and name it here.
+    # Published unverified only: name a memory-retention -unverified tag by digest
+    # (docs/verifying-images.md) or build runners/memory-retention. It has not run on hardware.
     image: ghcr.io/baldwinspc/glimmer-burnin-memory-retention:REPLACE-ME
   thresholds:
     - metric: retentionBitFlips

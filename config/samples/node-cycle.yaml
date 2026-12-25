@@ -16,8 +16,9 @@
 # host network and refuses the interface carrying the default route or any of
 # the node's Kubernetes addresses.
 #
-# No node-cycle or fingerprint-probe image is published yet: build
-# runners/node-cycle and runners/fingerprint-probe and name them below.
+# node-cycle and fingerprint-probe are published unverified only
+# (docs/verifying-images.md): name -unverified tags by digest below, or build
+# runners/node-cycle and runners/fingerprint-probe.
 apiVersion: burnin.glimmer.ai/v1alpha1
 kind: BurnInTest
 metadata:

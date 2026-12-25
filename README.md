@@ -137,8 +137,10 @@ and states what each release was and was not verified against. A test that names
 `spec.runner.image` gets the built-in default for its kind; `spec.runner.image`
 overrides it, which is the seam new hardware arrives through.
 
-Seventeen more built-in kinds have a runner in the tree but **no published image**, so
-a test of that kind must name `spec.runner.image` explicitly:
+Seventeen more built-in kinds have a runner in the tree but **no verified image** (every
+one but `xpu-diag` is published as an `-unverified` tag; see
+[verifying images](docs/verifying-images.md#unverified-images)), so a test of that kind
+must name `spec.runner.image` explicitly:
 `fingerprint-probe`, `fabric-soak`, `fabric-bw`, `power-swing`, `memory-retention`,
 `cpu-bench`, `cpu-soak`, `disk-soak`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `rvs-diag`, `vram-pattern`, `pcie-link-soak`, `gpudirect-storage`, `p2p-link-soak` and `xpu-diag` (an Intel diagnostic spike, unverified by design) —
 exactly `pkg/runnerimages.WithoutDefault()`, less `custom`. Their state is in the
