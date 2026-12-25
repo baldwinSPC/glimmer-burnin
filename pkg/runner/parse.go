@@ -753,6 +753,9 @@ func Parse(kind, stdout string, exitCode int) Result {
 	if unregistered != "" {
 		res.Message = unregistered
 	}
+	// An exit 1 the dynamic loader produced is a program that never started,
+	// not a Fail: see loaderRefusalMessage.
+	res = res.refusedByLoader(lines, "")
 	// An Error measured nothing, whatever it printed on the way: a soak
 	// SIGTERMed after a progress snapshot has the snapshot on stdout, and it is
 	// the run so far, not a measurement. It is kept, apart, in Partial.
