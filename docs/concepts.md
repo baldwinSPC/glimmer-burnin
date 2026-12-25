@@ -528,7 +528,11 @@ Still before anything is held, the run checks its targets. Two parts:
 
 Every check that ran is recorded as its own condition, `Preflight<Check>`
 (`PreflightNodeReady`, `PreflightNodeOccupied`, …): `True`/`CheckPassed`, or
-`False`/`CheckFailed` naming every failing node. A failure settles the run
+`False`/`CheckFailed` naming every failing node. A target with no Node is read
+by `NodeExists` alone: every other check counts only the targets it read
+(`passed on 1 target(s)`) and names the missing one under `not compared on`,
+and a check that read no target at all is `Unknown`/`NoTargetRead`, never
+`True`. A failure settles the run
 `Error` with `Admitted=False`, reason `PreflightFailed` (its message names the
 failing checks), and an `admission` result naming every failing node and check.
 Nothing was cordoned, so there is nothing to undo.

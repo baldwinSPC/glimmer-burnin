@@ -222,6 +222,7 @@ const (
 	PreflightOccupancyCheck                          = v1alpha1.PreflightOccupancyCheck
 	ReasonPreflightCheckFailed                       = v1alpha1.ReasonPreflightCheckFailed
 	ReasonPreflightCheckPassed                       = v1alpha1.ReasonPreflightCheckPassed
+	ReasonPreflightNoTargetRead                      = v1alpha1.ReasonPreflightNoTargetRead
 	ReasonRackRamping                                = v1alpha1.ReasonRackRamping
 	ScopeRack                                        = v1alpha1.ScopeRack
 	ScaleUpDomainAny                                 = v1alpha1.ScaleUpDomainAny

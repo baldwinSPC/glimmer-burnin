@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -305,6 +306,51 @@ func TestNoPreflightMeansNoRefusal(t *testing.T) {
 	o, err = h.r.preflight(context.Background(), run, &plan{Targets: []string{"no-such-node"}})
 	if err != nil || len(o.lines()) != 1 || !strings.Contains(o.lines()[0], "NodeExists") {
 		t.Errorf("preflight = %+v, %v; want one NodeExists failure", o, err)
+	}
+}
+
+// TestAMissingTargetIsNotCountedAsPassed (#1282): a run without spec.preflight
+// and with drain mode Refuse runs only the occupancy check. On one existing and
+// one missing target it passed on the one it read and names the other; on the
+// missing target alone it read nothing, so it is not True.
+func TestAMissingTargetIsNotCountedAsPassed(t *testing.T) {
+	occupied := burninv1alpha1.PreflightConditionType(burninv1alpha1.PreflightOccupancyCheck)
+	run := &burninv1alpha1.BurnInRun{}
+	run.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainRefuse}
+	h := newHarness(t, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}})
+
+	targets := []string{"node-a", "node-b"}
+	o, err := h.r.preflight(context.Background(), run, &plan{Targets: targets})
+	if err != nil || o.failed() {
+		t.Fatalf("preflight = %+v, %v; want no failure", o, err)
+	}
+	h.r.applyPreflightConditions(run, o, len(targets))
+	c := apimeta.FindStatusCondition(run.Status.Conditions, occupied)
+	if c == nil || c.Status != metav1.ConditionTrue || c.Reason != burninv1alpha1.ReasonPreflightCheckPassed ||
+		!strings.HasPrefix(c.Message, "passed on 1 target(s)") || !strings.Contains(c.Message, "not compared on node-b (no Node of that name)") {
+		t.Errorf("%s = %+v, want True, passed on 1 target(s), naming node-b", occupied, c)
+	}
+
+	run = &burninv1alpha1.BurnInRun{}
+	run.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainRefuse}
+	targets = []string{"node-b"}
+	o, err = h.r.preflight(context.Background(), run, &plan{Targets: targets})
+	if err != nil || o.failed() {
+		t.Fatalf("preflight = %+v, %v; want no failure", o, err)
+	}
+	h.r.applyPreflightConditions(run, o, len(targets))
+	if len(run.Status.Conditions) == 0 {
+		t.Fatal("no pre-flight condition recorded for the occupancy check that ran")
+	}
+	for _, c := range run.Status.Conditions {
+		if c.Status == metav1.ConditionTrue {
+			t.Errorf("%s = %+v on a run whose only target has no Node; want no True pre-flight condition", c.Type, c)
+		}
+	}
+	if c := apimeta.FindStatusCondition(run.Status.Conditions, occupied); c == nil ||
+		c.Status != metav1.ConditionUnknown || c.Reason != burninv1alpha1.ReasonPreflightNoTargetRead ||
+		!strings.Contains(c.Message, "node-b") {
+		t.Errorf("%s = %+v, want Unknown/%s naming node-b", occupied, c, burninv1alpha1.ReasonPreflightNoTargetRead)
 	}
 }
 
