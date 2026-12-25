@@ -352,11 +352,11 @@ the agent was stopped by hand: a stop on SIGTERM is recorded as clean.
 
 This is part of #647. Each item below is a follow-up:
 
-- **In-process NVML in the DaemonSet.** The reader is in place
-  ([above](#in-process-nvml)), and the DaemonSet asks the container toolkit
-  for `libnvidia-ml`. The `gpu.*` node-telemetry fields read NVML through a
-  cache ([docs/node-telemetry.md](node-telemetry.md)).
-  Both still need a run on NVIDIA hardware.
+- **A run of in-process NVML on NVIDIA hardware.** The reader is in place
+  ([above](#in-process-nvml)), the DaemonSet asks the container toolkit for
+  `libnvidia-ml`, and the `gpu.*` node-telemetry fields read NVML through a
+  cache ([docs/node-telemetry.md](node-telemetry.md)). None of this has run
+  on NVIDIA hardware yet.
 
 The implementation language is settled: the decision record
 ([docs/dev/adr-implementation-language.md](dev/adr-implementation-language.md),
