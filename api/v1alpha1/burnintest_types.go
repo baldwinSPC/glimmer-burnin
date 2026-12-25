@@ -783,6 +783,35 @@ type RunnerSpec struct {
 	// +optional
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 
+	// RuntimeClassName points this test's pods at a RuntimeClass the SITE
+	// manages, for example the one whose handler is the accelerator vendor's
+	// container runtime.
+	//
+	// It exists for a probe that reads every accelerator on the node WITHOUT
+	// being allocated any, which is host-health's shape (and the fault
+	// watcher's, which must not hold the node's GPUs for the whole run). Where
+	// containerd's default runtime is runc and devices come from a device
+	// plugin or CDI, a pod that requests no accelerator is shown none, so such
+	// a probe cannot judge the GPUs the node's fingerprint says it carries
+	// (#1233). Naming the vendor's RuntimeClass here lets the runtime inject
+	// them from the image's own visibility setting instead, and the probe then
+	// sees and judges the whole node. The expectation from the fingerprint
+	// (BURNIN_EXPECTED_ACCELERATORS) is unchanged, so a GPU missing from what
+	// the runtime shows is still a Fail.
+	//
+	// Passthrough only, like PriorityClassName: this operator never creates a
+	// RuntimeClass and does not interpret the name, so its RBAC does not grow
+	// and no vendor knowledge enters the reconciler. A name the cluster does
+	// not have is refused by the apiserver when the pod is created, and a
+	// RuntimeClass with its own scheduling constraints applies them to the
+	// pod; on a mixed fleet, use it only on tests that land on the nodes the
+	// class serves. `burnin run` ignores it: on bare metal the CLI injects
+	// devices itself.
+	// +optional
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	RuntimeClassName string `json:"runtimeClassName,omitempty"`
+
 	// HostPaths are paths on the NODE made visible inside the runner container.
 	//
 	// This is the most security-relevant field in this API and it is deliberately
