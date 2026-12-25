@@ -3,7 +3,12 @@
 
 package nodetelemetry
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/baldwinSPC/glimmer-burnin/internal/fabriccounters"
+)
 
 func TestFabricCollectorReadsActivePortsFromFakeSysfs(t *testing.T) {
 	root := tree(t, map[string]string{
@@ -14,7 +19,7 @@ func TestFabricCollectorReadsActivePortsFromFakeSysfs(t *testing.T) {
 		"class/infiniband/mlx5_1/ports/1/state":                   "1: DOWN",
 		"class/infiniband/mlx5_1/ports/1/counters/symbol_error":   "99",
 	})
-	s := collect(t, fabricCollector{}, root)
+	s := collect(t, newFabricCollector(fabriccounters.FabricSystemEthtool(), time.Now), root)
 	wantValue(t, s, "fabric.errors[port=mlx5_0/1]", 4)
 	wantValue(t, s, "fabric.cnpSent[port=mlx5_0/1]", 9)
 	wantUnread(t, s, "fabric.ecnMarked[port=mlx5_0/1]", "no such counter")
@@ -23,6 +28,6 @@ func TestFabricCollectorReadsActivePortsFromFakeSysfs(t *testing.T) {
 		t.Error("a DOWN port was sampled")
 	}
 
-	none := collect(t, fabricCollector{}, tree(t, map[string]string{"class/net/lo/mtu": "65536"}))
+	none := collect(t, newFabricCollector(fabriccounters.FabricSystemEthtool(), time.Now), tree(t, map[string]string{"class/net/lo/mtu": "65536"}))
 	wantAbsent(t, none, "fabric.errors", "no ACTIVE RDMA port")
 }
