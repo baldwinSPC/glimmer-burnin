@@ -707,18 +707,27 @@ const maxUnwatchableNodes = 10
 // run Passed (#1275). Any other image is taken at the author's word; the
 // watcher's own output is what says whether it speaks the mode.
 //
-// A node with no known vendor is not judged when the watch has imagesByVendor:
-// its fingerprint may still arrive, and the image is picked when its watcher
-// is built.
+// A node with no known vendor is not judged in full when the watch has
+// imagesByVendor: its fingerprint may still arrive, and the image and resources
+// are picked when its watcher is built. An explicit spec.runner.image wins over
+// imagesByVendor, though, so that image is the node's whatever its vendor turns
+// out to be, and it is checked now.
 func (r *BurnInRunReconciler) refuseUnwatchable(ctx context.Context, p *plan) error {
 	if p.FaultWatch == nil || !p.FaultWatch.Required {
 		return nil
 	}
-	byVendor := p.FaultWatch.Spec.Runner != nil && len(p.FaultWatch.Spec.Runner.ImagesByVendor) > 0
+	rs := p.FaultWatch.Spec.Runner
+	byVendor := rs != nil && len(rs.ImagesByVendor) > 0
 	nodes := map[string][]string{}
 	for _, node := range p.Targets {
 		vendors := r.vendorFor(ctx, node)
 		if byVendor && len(vendors) == 0 {
+			// The resources may still depend on the vendor, so only the image
+			// is judged here.
+			if rs.Image != "" && runnerimages.PredatesFaultWatch(rs.Image) {
+				why := predatesFaultWatch(rs.Image)
+				nodes[why] = append(nodes[why], node)
+			}
 			continue
 		}
 		why := ""
