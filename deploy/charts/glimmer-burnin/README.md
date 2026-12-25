@@ -22,8 +22,9 @@ puts load on a node and releases once it is no longer holding any, so its
 footprint tracks `maxConcurrentNodes` rather than the size of your target list.
 The capacity arithmetic for long runs is in [`docs/soaks.md`](../../../docs/soaks.md).
 
-**Runner images execute against real hardware**, and the defaults are
-NVIDIA-oriented. Set `spec.runner.image` per test for anything else.
+**Runner images execute against real hardware.** Built-in defaults cover
+NVIDIA nodes and five ROCm kinds for AMD nodes (selected by node vendor). Set
+`spec.runner.image` per test for other hardware or kinds without a default.
 
 ## No cert-manager
 
@@ -67,9 +68,8 @@ git checkout v0.12.2
 kubectl apply --server-side --force-conflicts -f deploy/charts/glimmer-burnin/crds/
 ```
 
-Or without a checkout, from the chart in the registry. **This works only from
-the first release that publishes the chart** (see below); until then, use the
-checkout form above:
+Or without a checkout, from the published chart in the registry (`v0.11.0` and
+later):
 
 ```sh
 helm show crds oci://ghcr.io/baldwinspc/charts/glimmer-burnin --version 0.12.2 \
@@ -89,15 +89,15 @@ which one is stored, and how a version is retired is in
 
 `.github/workflows/publish-chart.yml` pushes the chart to
 `oci://ghcr.io/baldwinspc/charts/glimmer-burnin` at a chart version equal to the
-release tag without its `v` (tag `v0.10.5` is chart `0.10.5`), once the operator
+release tag without its `v` (tag `v0.12.2` is chart `0.12.2`), once the operator
 image for that tag exists. The chart is signed by digest with cosign (keyless)
 and carries SLSA provenance, verified as in
 [`docs/verifying-images.md`](../../../docs/verifying-images.md) with the
 `publish-chart.yml` workflow path. The release notes record the digest, so a
 consumer can pin `--version` and the digest.
 
-**No release has published the chart yet**, so the `oci://` commands in this
-README work from the next release onward; until then install from a clone.
+The chart is published from `v0.11.0` onward; for earlier releases, install from
+a checkout of the release tag.
 
 `helm uninstall` leaves the CRDs, and therefore every `BurnInRun`, in place. That
 is the right default: a verdict is worth more than a tidy uninstall. Removing

@@ -254,9 +254,10 @@ identity check, not a performance claim, so a baseline profile drops it.
 ## 3. Acceptance in 30 minutes, per platform
 
 A first acceptance pass on one machine, with a clock. These are the two
-platforms with a path today. Neither is a fleet baseline: one node is a sample of
-one, so treat every number as a seed for measure-then-pin, not a gate. Generated
-per-platform profiles are tracked separately (#770).
+platforms with a manual walkthrough below. Neither is a fleet baseline: one
+node is a sample of one, so treat every number as a seed for measure-then-pin,
+not a gate. To generate a profile for a known platform directly, run
+`burnin profile platforms` and `burnin profile generate`.
 
 ### Single NVIDIA GPU (about 30 minutes)
 

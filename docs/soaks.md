@@ -345,9 +345,10 @@ history), so a gate on `referenceDrift` fails closed on an unsegmented run and t
 `referenceChecked` floor refuses a soak whose comparisons were lost. For a golden
 value, gate `referenceDigest Equal <value>`; it is only meaningful for one GPU model,
 driver and runner image, **and for the seed of the final segment**, so a golden is
-practical on an unsegmented run (seed 0, the original operands). `burnin run`
-executes a soak as one process with the original operands, so it reports
-`referenceDigest` only.
+practical on an unsegmented run (seed 0, the original operands). Without
+`--results-dir`, `burnin run` executes a soak as one process with the original
+operands, so it reports `referenceDigest` only; with `--results-dir`, it
+segments the soak into one container per segment (all at seed 0).
 
 #### Which device? (`referenceDeviceDigests`, `referenceDriftWorstDeviceIndex`)
 
@@ -434,7 +435,7 @@ format, the fields and the folding rules are in
 **The heartbeat watchdog.** A runner that prints a progress counter —
 `snapshotSeq` on every CUDA soak snapshot (`thermal-soak`, `gpu-burn`,
 `power-swing`), `heartbeatSeq` from the Go runners' shared helper
-(`fabric-soak`'s client today) — is watched while it runs. If the counter stops
+(such as `fabric-soak`'s client) and `nccl-rocm` — is watched while it runs. If the counter stops
 advancing for `spec.heartbeatTimeoutSeconds` (default 900; `0` turns it off; at
 least 60 otherwise), the attempt is recorded as an **Error** whose message starts
 `HeartbeatLost:`, and the pod is destroyed once that record is durable. Before
@@ -622,9 +623,10 @@ Two samples start from here:
 ## Link and storage soaks
 
 Three Node-scope kinds hold one path of the node under load for the whole
-window, instead of one short measurement. None of them is hardware-verified or
-published, so a test names an image you built from `runners/<kind>` (and its
-`-rocm` sibling) in `spec.runner.image` or `imagesByVendor`.
+window, instead of one short measurement. None of them has a hardware-verified
+default image yet, so a test names an image (an `-unverified` tag or one you
+built from `runners/<kind>` and its `-rocm` sibling) in `spec.runner.image` or
+`imagesByVendor`.
 
 | Kind | Holds | What fails it | Sample |
 |---|---|---|---|

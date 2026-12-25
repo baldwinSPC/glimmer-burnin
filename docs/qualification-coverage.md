@@ -47,10 +47,11 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
    built in CI and unpublished. The five published `-rocm` images (`v0.1.0`)
    were qualified on a Strix Halo APU only ([AMD](vendors/amd.md)). Tracked per platform in #648, #661, #772 and
    #773.
-2. **NVSwitch and the scale-up domain are unobserved.** `p2p-link-soak` holds
-   every peer link of a node and reads NVLink or XGMI error counters, but
-   nothing reads a switch tray, SXid or an NVL72 domain. Tracked in #679, #660
-   and #675.
+2. **NVSwitch and the scale-up domain are only partially observed.** `p2p-link-soak` holds
+   every peer link of a node and reads NVLink or XGMI error counters, and runner
+   source (`p2p-link-soak`, `gpu-burn`, `power-swing`, `thermal-soak`) watches
+   for fatal NVSwitch SXids in the kernel log, but nothing reads a switch tray
+   or an NVL72 domain yet. Tracked in #679, #660 and #675.
 3. **In a cluster the node series needs the node agent.** The operator does
    not sample the node itself. Without `spec.nodeAgent` and the agent
    (`burnin agent`) on the node, its CPU, DRAM, NVMe and NIC have no series
@@ -63,8 +64,10 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 5. **Corrected errors have no ceiling.** Corrected ECC, corrected EDAC and
    machine checks, and the node-level counters are evidence only, because no
    fleet here has measured one ([fault gates](thresholds.md#fault-gates-what-fails-a-node-and-where)).
-   NVMe SMART still needs `CAP_SYS_ADMIN`, which a BurnInTest cannot grant
-   (#539).
+   Without the node agent (`spec.nodeAgent`), NVMe SMART still needs
+   `CAP_SYS_ADMIN`, which a BurnInTest cannot grant; with the node agent,
+   `host-health` reads SMART unprivileged through `/v1/nvme/smart`
+   ([node agent](node-agent.md)).
 6. **Rack power and cooling are read but not yet run under rack load.** Shelf
    power and phase balance, supply input, fans and sensors against their own
    thresholds are read; coolant floors and phase limits are site-set with no
@@ -79,11 +82,11 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 
 | | NVIDIA | AMD |
 |---|---|---|
-| Stress | `gpu-burn`, `thermal-soak`, `power-swing`: FP32 SGEMM N=8192 on CUDA cores, every GPU, full window. `clockprobe`: register FMA chain. `compute-smoke`: NVFP4 tensor-core burst, SM12x; the `compute-smoke-sm10x` image covers B200/B300/GB200/GB300. `gemm-sweep`: fp4/fp8/bf16/tf32/fp64, duration-bounded. `dcgm-diag` r1–r4. Sustained tensor-core load: `hpl-mxp`. | `gpu-burn-rocm` family: fp32 SGEMM, no MFMA. `clockprobe-rocm`: FMA chain. `compute-smoke-rocm`: MFMA (CDNA) or WMMA (gfx11) burst. `gemm-sweep-rocm`: MFMA, with fp64 on VALU. `rvs-diag`: the ROCm Validation Suite. Sustained matrix load: `hpl-mxp` (rocHPL-MxP). |
+| Stress | `gpu-burn`, `thermal-soak`, `power-swing`: FP32 SGEMM N=8192 on CUDA cores, every GPU, full window. `clockprobe`: register FMA chain. `compute-smoke`: NVFP4 tensor-core burst, SM12x; the `compute-smoke-sm10x` image covers B200/B300/GB200/GB300. `gemm-sweep`: fp4/fp8/bf16/tf32/fp64, duration-bounded (`gemm-sweep-sm10x` adds the SM10x FP4/FP8 path in tree). `dcgm-diag` r1–r4. Sustained tensor-core load: `hpl-mxp`. | `gpu-burn-rocm` family: fp32 SGEMM, no MFMA. `clockprobe-rocm`: FMA chain. `compute-smoke-rocm`: MFMA (CDNA) or WMMA (gfx11) burst. `gemm-sweep-rocm`: MFMA, with fp64 on VALU. `rvs-diag`: the ROCm Validation Suite. Sustained matrix load: `hpl-mxp` (rocHPL-MxP). |
 | Telemetry | NVML every 250 ms in the soak (SM/mem clock, GPU and memory temperature, power, T.limit margin, fan, violation time, utilisation, throttle mask), 100 ms in clockprobe. compute-smoke reads none. dcgm-diag runs `dcgmi dmon` every 5 s. | sysfs every 250 ms (`pp_dpm_sclk`, hwmon by label, `power1_average`, `gpu_metrics` throttle). compute-smoke-rocm reads none. |
 | Gates | Runner: miscompare, non-finite, device lost (a kernel hung past the hang watchdog is an Error, not a Fail). thermal-soak also fails on throttle and clock below 60%. clockprobe fails on clock floor, rated memory clock and catalog mismatch. Sample: `miscompares`, `nonfiniteCount`, `sustainedClockPct`, `throttleEvents`, `diagTestsFailed`. | Runner: miscompare, non-finite, kmsg fatal, an amdgpu RAS ue or de rise. thermal-soak-rocm also fails on a per-class temperature ceiling and clock below 40%. Sample (`predicted-mi3*-8`): `miscompares`, `deviceCount`. |
 | Recorded | `tflops`, `achieved_tflops`, throttle classification, `pd_wedge_suspected`. | TFLOPS, throttle counts (never gated). |
-| Gaps | gemm-sweep has no SM10x FP4 path (#651). DCGM levels 3–4 (#659). | No MFMA soak. FP64 MFMA untested. Throttle residency (#663). |
+| Gaps | `gemm-sweep-sm10x` hardware verification (#651). DCGM levels 3–4 (#659). | No MFMA soak. FP64 MFMA untested. Throttle residency (#663). |
 
 ### HBM / VRAM
 
@@ -112,15 +115,15 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Stress | `p2p-link-soak`: every directed peer link for the whole window, every word verified. `memory-bw` peer read/write copy engines. `nccl` at Node scope. | `p2p-link-soak-rocm` over XGMI. `memory-bw-rocm` all-pairs peer matrix. `nccl-rocm` at Node scope. |
 | Telemetry | p2p-link-soak: NVML NVLink replay, recovery, CRC and ECC counters B/A (`p2pLinkErrors`), per-link bandwidth per window. `ncclTransport` is parsed from the NCCL log. | p2p-link-soak-rocm: `xgmi_wafl_err_count` ue/de/ce B/A. `collective_bw.h` recognises an XGMI transport in the RCCL log. |
 | Gates | Runner: a corrupted word or a fatal kernel event (Xid 74); a pair with no peer path is an Error. Sample: `peerRead/WriteBandwidthGBs` (predicted HGX/GB300), `ncclTransportMatches`, `miscompares`. | Runner: a corrupted word. `p2pLinkUncorrectedErrors` is opt-in. Sample: `miscompares`. |
-| Gaps | SXid and switch-side counters (#679, #660). Collectives with every GPU per rank on hardware (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
+| Gaps | Switch-side counters and hardware verification of SXid capture (#679, #660). Collectives with every GPU per rank on hardware (#677). Hardware runs (#941). | Hardware runs (#941, #667). |
 
 ### NVSwitch, switch trays and the scale-up domain
 
 | | NVIDIA (HGX, NVL72) | AMD (Helios) |
 |---|---|---|
 | Stress | Indirect only, through NCCL and peer copies on a node. Across an NVL72 domain only through `config/samples/dra-imex-group.yaml` (DRA claims and an IMEX channel, #675), not yet run on hardware. | None (UALink). |
-| Telemetry | None in-band. Switch-tray firmware and health are not read. | None. |
-| Gaps | Switch tray health through NMX or Redfish, and SXid (#679). NVSwitch and tray firmware inventory (#955). ComputeDomains are referenced, not created by the operator (#675). | Vendor-neutral scale-up link reader (#685). |
+| Telemetry | Kernel-log fatal SXid capture in soak and `p2p-link-soak` source; switch-tray firmware and health are not read in-band. | None. |
+| Gaps | Switch tray health through NMX or Redfish, and SXid hardware verification (#679). NVSwitch and tray firmware inventory (#955). ComputeDomains are referenced, not created by the operator (#675). | Vendor-neutral scale-up link reader (#685). |
 
 ### PCIe: GPU and NIC root ports, switches, retimers
 
@@ -167,10 +170,10 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 | Row | Coverage |
 |---|---|
 | Stress | `disk-io`: O_DIRECT sequential write with fsync and verified read-back, then 4 KiB random reads at QD32. `disk-soak` holds the load for a window. `gpudirect-storage`: NVMe-to-GPU writes and reads through the host's cuFile, every word verified (NVIDIA). |
-| Telemetry | disk-io: SMART log B/A (critical_warning, media_errors, percentage_used, spare, unsafe shutdowns, error log, temperature), unreadable without `CAP_SYS_ADMIN`. Firmware revision and hwmon temperature. `fingerprint-probe`: NVMe firmware and link width. |
+| Telemetry | disk-io: SMART log B/A (critical_warning, media_errors, percentage_used, spare, unsafe shutdowns, error log, temperature), unreadable without `CAP_SYS_ADMIN`. Firmware revision and hwmon temperature. `host-health` reads NVMe SMART unprivileged through `burnin agent` (`/v1/nvme/smart`) when `spec.nodeAgent` is configured. `fingerprint-probe`: NVMe firmware and link width. |
 | Gates | Runner and sample: `ioErrors`, read-back mismatch. gpudirect-storage: `gdsMiscompares`, `gdsHostMiscompares`, `gdsIoErrors`; no direct path is an Error. `nvmeCriticalWarning` and `nvmeMediaErrorsDelta` are opt-in. |
 | Recorded | Every SMART value, bandwidth, latency, the GDS bandwidth floor. |
-| Gaps | SMART in host-health (#539). An AMD GDS path (hipFile, #944). |
+| Gaps | An AMD GDS path (hipFile, #944). |
 
 ### BMC, Redfish sensors, PSUs and fans
 
@@ -227,7 +230,7 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 |---|---|---|
 | RTX PRO 6000 Blackwell (sm_120) | Every CUDA runner, including compute-smoke and gemm-sweep (SM12x). | Bare-metal qualification on one 4-GPU node is committed: the calibrated profile `config/samples/measured-rtx-pro-6000.yaml` and sanitised runs in `testdata/hardware/rtx-pro-6000/`. Still open: the operator half and `dcgm-diag` (#648), verified publishes of the images it ran (#597). No NVLink; Node-scope NCCL over PCIe (#598). |
 | HGX H100/H200 (sm_90) | Soak family, clockprobe, memory-bw, vram-pattern, dcgm-diag, nccl, fabric runners, link soaks. compute-smoke is a Skip; gemm-sweep is partial. | NVLink switch counters (#660, #679). Captures (#772). |
-| HGX B300 (sm_103) | Soak family through the sm_100 family cubins. compute-smoke through the `compute-smoke-sm10x` image. memory-bw, link soaks. dcgm-diag depends on the site's DCGM. | gemm-sweep is an Error without an SM10x FP4 path (#651). NVLink (#660). Captures (#773). |
+| HGX B300 (sm_103) | Soak family through the sm_100 family cubins. compute-smoke through the `compute-smoke-sm10x` image; `gemm-sweep-sm10x` is in tree for SM10x FP4/FP8. memory-bw, link soaks. dcgm-diag depends on the site's DCGM. | `gemm-sweep-sm10x` hardware verification (#651). NVLink (#660). Captures (#773). |
 | GB300 NVL72 (sm_103, Grace) | As B300 per tray. Fabric runners. | Scale-up domain and IMEX (#675). Switch trays (#679). Rack power and CDU (#954). Grace CPU sensors (#951). |
 | MI300X/MI325X (gfx942) | Every `-rocm` runner is built. The published `memory-bw`, `clockprobe`, `gpu-burn` and `thermal-soak` ROCm images carry gfx942 code; none is hardware-verified on gfx942 (#661, #531). | RAS signatures (#665). gpu_metrics (#663). |
 | MI355X (gfx950) | Every `-rocm` runner is built for gfx950; no published image carries gfx950 code, and none is hardware-verified. | Everything above. |

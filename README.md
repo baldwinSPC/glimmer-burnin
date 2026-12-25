@@ -175,9 +175,9 @@ Two of these carry a caveat worth reading before you rely on them:
 
 - **`dcgm-diag` ships no DCGM.** Every DCGM *binary* package carries the NVIDIA
   DCGM License — §2(c) forbids distribution — even though the source is
-  Apache-2.0. The image is our wrapper alone; the site mounts DCGM at
-  `/usr/local/dcgm`. Without that mount the runner reports **Error**, not Fail:
-  the hardware was never judged.
+  Apache-2.0. The image is our wrapper alone; the site supplies DCGM at
+  `/usr/local/dcgm` via a host mount or `spec.runner.prepare`. Without it the
+  runner reports **Error**, not Fail: the hardware was never judged.
 - **`gpu-burn` contains no code from [wilicc/gpu-burn](https://github.com/wilicc/gpu-burn).**
   Its licence is fine (BSD-2); what it *links* is not. Its numeric core is
   cuBLAS, and cuBLAS is a CUDA **toolkit** library, so the Container Toolkit

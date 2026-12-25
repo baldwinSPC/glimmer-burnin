@@ -65,10 +65,10 @@ interface, which adapts any `crypto.Signer`.
 
 **Runner images in the predicate.** `runnerImages` names the code that
 measured. From `burnin run` it is the image reference the CLI handed to the
-container runtime, which is a digest only where that reference was pinned by
-one (the default images are pinned by tag). In-cluster it is the kubelet's
-`imageID` for each runner container, which is the digest that ran. A result
-that ran no container names none.
+container runtime, which is a digest wherever that reference was pinned by one
+(the built-in defaults in `pkg/runnerimages/images.go` are pinned by digest).
+In-cluster it is the kubelet's `imageID` for each runner container, which is
+the digest that ran. A result that ran no container names none.
 
 **Receivers that cannot verify DSSE.** `--sink-hmac-key-file FILE` (32 or more
 bytes, used byte for byte) adds `Burnin-Signature-256: sha256=<hex>`, the
@@ -210,7 +210,10 @@ still decide Pass and Fail, because a baseline can itself be wrong. Only
 **A predicted profile becomes a measured one.** Run a profile whose provenance
 annotation is `predicted` or `generated` thresholdless, five or more times on
 one node, then `burnin calibrate -f PROFILE.yaml --results-dir r1 ...
---results-dir r5 --out calibrated.yaml`. Each floor becomes the 5th percentile
+--results-dir r5 --out calibrated.yaml` — or let `burnin calibrate` drive the
+repeats directly with `--repeat 5 --work-dir DIR` (optionally `--shuffle SEED`
+to permute cell order per repeat and `--settle-seconds N` to cool between
+repeats). Each floor becomes the 5th percentile
 less a margin of the larger of 3 scaled MADs and 2 % of the median, each ceiling
 the 95th percentile plus the same margin; fault counters stay `Equal 0`, and a
 run in which one was nonzero is refused. The output carries
@@ -319,7 +322,9 @@ shrinks.
 | `Envelope.Progress` | the operator's pinned plan and nodes in flight; a local run has no plan to pin, so no denominator |
 | `Envelope.PairMatrix` | a pair matrix is a schedule over many machines; a local run measures at most one link |
 | `Envelope.Delta` | the operator's diff against its previous checkpoint; every CLI checkpoint carries the full metrics |
+| `Envelope.Sequence` | orders the operator's parallel outbox deliveries; the CLI sends synchronously and carries `checkpointSequence` on checkpoints |
 | `TestResult.Artifacts` | the artifact channel rides in a run-owned ConfigMap |
+| `TestResult.ClaimAllocations` | DRA device allocations; a local run has no cluster claims and refuses tests naming `resourceClaims` |
 
 ### Segmented soaks: one execution, unless the run is journalled
 

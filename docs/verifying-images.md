@@ -40,8 +40,8 @@ cosign verify \
   ghcr.io/baldwinspc/glimmer-burnin-compute-smoke:v0.7.0
 ```
 
-The Helm chart is signed the same way by `publish-chart.yml`, by digest, once a
-release has published it (the first release after this was added):
+The Helm chart is signed the same way by `publish-chart.yml`, by digest, for
+every release from `v0.11.0` onward:
 
 ```sh
 cosign verify \
