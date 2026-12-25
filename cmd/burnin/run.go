@@ -598,9 +598,10 @@ func runRunWith(args []string, res *resumeRun) error {
 
 	if sender != nil {
 		if !deciding(rz) {
-			// A server end has no verdict to deliver, and posting one would put
-			// a second document about one link into a consumer's history.
-			fmt.Fprintf(os.Stderr, "burnin: not delivering from the server end — the client sends the link's envelope\n")
+			// A server end or a group rank has no verdict to deliver, and posting
+			// one would put a second document about one measurement into a
+			// consumer's history.
+			fmt.Fprintf(os.Stderr, "burnin: %s\n", notDeliveringNote(rz))
 		} else if env, err := id.Final(report); err != nil {
 			warn("no envelope to deliver: %v", err)
 		} else {
@@ -610,11 +611,10 @@ func runRunWith(args []string, res *resumeRun) error {
 
 	printSummary(report)
 	if !deciding(rz) {
-		// Said every time, because a server-side exit code is the thing most
-		// likely to be mistaken for the link's verdict by whatever script is
+		// Said every time, because a server-side or rank exit code is the thing
+		// most likely to be mistaken for the verdict by whatever script is
 		// reading it.
-		fmt.Printf("\nThis is the SERVER end. The client's result is the link's verdict;\n" +
-			"what is written here is a record of this end, not a second opinion.\n")
+		fmt.Printf("\n%s\n", nonDecidingNote(rz))
 	}
 	if ctx.Err() != nil {
 		return exitWith(exitError, fmt.Errorf("interrupted before every test reached a verdict"))
@@ -857,19 +857,7 @@ func printPlan(p localrun.Plan) {
 	if rz := p.Rendezvous; rz != nil {
 		// Printed before the tests, because it is the thing most worth checking
 		// before walking to the other machine.
-		fmt.Printf("role: %s", rz.Role)
-		if rz.PeerHost != "" {
-			fmt.Printf("   peer: %s", rz.PeerHost)
-		}
-		if rz.PeerNode != "" {
-			fmt.Printf("   peer node: %s", rz.PeerNode)
-		}
-		if deciding(rz) {
-			fmt.Printf("\n(this end decides the link's verdict)")
-		} else {
-			fmt.Printf("\n(the client end decides; this end writes a record)")
-		}
-		fmt.Println()
+		fmt.Println(rendezvousPlanLines(rz))
 	}
 	fmt.Println()
 	for i, t := range p.Tests {

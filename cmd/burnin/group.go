@@ -161,3 +161,58 @@ func describeMissing(missing []int) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// The three things `burnin run` says about an end that does not decide.
+//
+// Pair scope and Group scope differ here, and the Pair wording printed on a
+// Group rank is wrong in a way that matters: it tells the operator "the
+// client's result is the link's verdict" on a run that has no client and no
+// link, and says nothing about `burnin merge`, which is the only thing that
+// renders a collective's verdict. Seen on two GB10 ranks run by hand (#415).
+
+// rendezvousPlanLines is the --dry-run header for a Pair end or a Group rank.
+func rendezvousPlanLines(rz *localrun.Rendezvous) string {
+	var b strings.Builder
+	if rz.Rank != nil {
+		fmt.Fprintf(&b, "rank: %d of %d", *rz.Rank, rz.NRanks)
+		if rz.RootHost != "" {
+			fmt.Fprintf(&b, "   root: %s", rz.RootHost)
+		}
+		if rz.CollectiveID != "" {
+			fmt.Fprintf(&b, "   collective: %s", rz.CollectiveID)
+		}
+		b.WriteString("\n(no rank decides; `burnin merge` over every rank's results renders the collective's verdict)")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "role: %s", rz.Role)
+	if rz.PeerHost != "" {
+		fmt.Fprintf(&b, "   peer: %s", rz.PeerHost)
+	}
+	if rz.PeerNode != "" {
+		fmt.Fprintf(&b, "   peer node: %s", rz.PeerNode)
+	}
+	if deciding(rz) {
+		b.WriteString("\n(this end decides the link's verdict)")
+	} else {
+		b.WriteString("\n(the client end decides; this end writes a record)")
+	}
+	return b.String()
+}
+
+// nonDecidingNote is printed after the summary of an end that does not decide.
+func nonDecidingNote(rz *localrun.Rendezvous) string {
+	if rz != nil && rz.Rank != nil {
+		return fmt.Sprintf("This is rank %d of %d. No rank decides a collective: `burnin merge` over every\n"+
+			"rank's results directory renders its verdict. What is written here is this rank's record.", *rz.Rank, rz.NRanks)
+	}
+	return "This is the SERVER end. The client's result is the link's verdict;\n" +
+		"what is written here is a record of this end, not a second opinion."
+}
+
+// notDeliveringNote says why --sink-url was not used by an end that does not decide.
+func notDeliveringNote(rz *localrun.Rendezvous) string {
+	if rz != nil && rz.Rank != nil {
+		return "not delivering from a group rank — `burnin merge --sink-url` sends the collective's envelope"
+	}
+	return "not delivering from the server end — the client sends the link's envelope"
+}
