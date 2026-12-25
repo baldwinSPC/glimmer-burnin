@@ -218,8 +218,9 @@ func run() int {
 	}
 
 	// The runner bounds itself at the duration it was given. The pod's
-	// activeDeadlineSeconds sits 120s further out, so this timer always fires
-	// first — which is the point: a self-imposed deadline exits through finish()
+	// activeDeadlineSeconds sits the test's spec.deadlineGraceSeconds further
+	// out (120s unless the test sets it), so this timer fires first whenever
+	// that grace is above zero — which is the point: a self-imposed deadline exits through finish()
 	// with every metric gathered so far, whereas the kubelet's deadline is a
 	// SIGKILL that publishes nothing at all.
 	budget := cfg.duration

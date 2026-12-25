@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +33,51 @@ func TestDefaultRunDeadlineIsDerivedFromThePlan(t *testing.T) {
 	run.Spec.DeadlineOverheadSeconds = int32p(0)
 	if got, want := defaultRunDeadline(run, p), time.Duration(2*3*2*(600+120))*time.Second; got != want {
 		t.Errorf("repeats x retries: %v, want %v", got, want)
+	}
+}
+
+// The derived deadline charges each test its OWN spec.deadlineGraceSeconds,
+// not the 120 s default. A deadline sized from the default would end a run
+// whose test declares a long grace as an Error while its pod was still inside
+// the deadline the operator gave it.
+func TestDefaultRunDeadlineChargesEachTestItsOwnGrace(t *testing.T) {
+	long := smokeTest("long")
+	long.Spec.DeadlineGraceSeconds = int32p(1800)
+	zero := smokeTest("zero")
+	zero.Spec.DeadlineGraceSeconds = int32p(0)
+	plain := smokeTest("plain")
+	run := newRun("run1", "acceptance", "n1")
+	run.Spec.DeadlineOverheadSeconds = int32p(0)
+	p := &plan{Targets: []string{"n1"}, Tests: []plannedTest{
+		{Name: "long", Spec: long.Spec}, {Name: "zero", Spec: zero.Spec}, {Name: "plain", Spec: plain.Spec},
+	}}
+
+	want := time.Duration((600+1800)+(600+0)+(600+120)) * time.Second
+	if got := defaultRunDeadline(run, p); got != want {
+		t.Errorf("defaultRunDeadline = %v, want %v (each test's own grace)", got, want)
+	}
+}
+
+// buildPlan refuses a spec.deadlineGraceSeconds outside [0, 3600] even though
+// the CRD does too: a pinned plan may come from an object admitted before the
+// bounds existed, and a pod deadline must never be sized from it.
+func TestBuildPlanRefusesADeadlineGraceOutOfBounds(t *testing.T) {
+	for _, tc := range []struct {
+		grace  int32
+		refuse bool
+	}{{-1, true}, {3601, true}, {0, false}, {3600, false}} {
+		spec := smokeTest("smoke").Spec
+		spec.DeadlineGraceSeconds = int32p(tc.grace)
+		_, err := buildPlan(&burninv1alpha1.BurnInProfile{},
+			[]plannedTest{{Name: "smoke", Spec: spec, Required: true}}, []string{"n1"}, 1, false)
+		switch {
+		case tc.refuse && err == nil:
+			t.Errorf("grace %d: planned, want a refusal", tc.grace)
+		case tc.refuse && !strings.Contains(err.Error(), "deadlineGraceSeconds"):
+			t.Errorf("grace %d: refusal %q does not name spec.deadlineGraceSeconds", tc.grace, err)
+		case !tc.refuse && err != nil:
+			t.Errorf("grace %d: refused a grace inside the bounds: %v", tc.grace, err)
+		}
 	}
 }
 
