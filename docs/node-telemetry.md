@@ -116,6 +116,13 @@ sampled; where neither is established its fields are absent.
 The fabric source's congestion, FEC and other optic fields, and the
 `nvidiamem` PCIe link fields, are series only.
 
+A port whose module EEPROM read fails is asked again at most once a minute
+(#1280): some drivers log a kernel error on every refused read, and at one
+sample a second that fills the kernel ring and pushes real errors out of the
+node agent's records. Between tries the optic fields are unread, with the
+error the kernel returned as the reason. A readable module is read on every
+sample, and every port's counters on every sample.
+
 Every window also publishes `nodeTelemetrySamples` (the heartbeat: how many
 samples fell in the window), `nodeTelemetryUnreadable` (how many reads failed,
 summed over samples; 0 when every source the node has answered every time) and
