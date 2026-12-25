@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -83,5 +84,53 @@ func TestNoGroupRankWritesTheCollectivesEnvelope(t *testing.T) {
 	}
 	if !deciding(nil) {
 		t.Error("a single-machine run decides its own verdict")
+	}
+}
+
+// A Group rank must not be told it is a Pair link's SERVER end, and must be
+// pointed at `burnin merge` (#415: both ranks of a real two-node run printed
+// "This is the SERVER end. The client's result is the link's verdict").
+func TestNonDecidingMessagesNameMergeForAGroupRank(t *testing.T) {
+	for _, rank := range []int32{0, 1} {
+		r := rank
+		rz := &localrun.Rendezvous{Rank: &r, NRanks: 2, RootHost: "192.0.2.1", CollectiveID: "collective-0001"}
+		if deciding(rz) {
+			t.Fatalf("rank %d decides; no group rank may", rank)
+		}
+		for name, msg := range map[string]string{
+			"plan":    rendezvousPlanLines(rz),
+			"summary": nonDecidingNote(rz),
+			"sink":    notDeliveringNote(rz),
+		} {
+			for _, bad := range []string{"SERVER", "server end", "client", "link"} {
+				if strings.Contains(msg, bad) {
+					t.Errorf("rank %d %s message says %q, Pair wording on a Group rank:\n%s", rank, name, bad, msg)
+				}
+			}
+			if !strings.Contains(msg, "burnin merge") {
+				t.Errorf("rank %d %s message does not point at `burnin merge`:\n%s", rank, name, msg)
+			}
+		}
+		if !strings.Contains(rendezvousPlanLines(rz), "rank: "+strconv.Itoa(int(rank))+" of 2") {
+			t.Errorf("rank %d plan header does not name the rank:\n%s", rank, rendezvousPlanLines(rz))
+		}
+	}
+}
+
+// The Pair wording is unchanged: a server end still says the client decides.
+func TestNonDecidingMessagesUnchangedForAPairServer(t *testing.T) {
+	rz := &localrun.Rendezvous{Role: localrun.RoleServer, PeerHost: "192.0.2.2"}
+	if !strings.Contains(nonDecidingNote(rz), "This is the SERVER end") {
+		t.Errorf("server note changed: %s", nonDecidingNote(rz))
+	}
+	if !strings.Contains(notDeliveringNote(rz), "the client sends the link's envelope") {
+		t.Errorf("server sink note changed: %s", notDeliveringNote(rz))
+	}
+	if got := rendezvousPlanLines(rz); !strings.Contains(got, "role: server") || !strings.Contains(got, "(the client end decides; this end writes a record)") {
+		t.Errorf("server plan header changed:\n%s", got)
+	}
+	client := &localrun.Rendezvous{Role: localrun.RoleClient}
+	if got := rendezvousPlanLines(client); !strings.Contains(got, "(this end decides the link's verdict)") {
+		t.Errorf("client plan header changed:\n%s", got)
 	}
 }
