@@ -406,6 +406,10 @@ func (r *BurnInRunReconciler) gateClientOnServer(
 		return advanceHarvested, advanceEffect{dirty: true}, nil
 	}
 
+	if effect, settled := r.cancelUnstarted(run, t, nodes, serverPod); settled {
+		return advancePending, effect, nil // a cancel, and no end started (#1281)
+	}
+
 	if r.podOverdue(serverPod, &t.Spec) {
 		r.completeAttempt(ctx, run, p, t, nodes, attempt, serverPod.Name, serverPod, runner.Result{
 			Verdict: runner.VerdictError,

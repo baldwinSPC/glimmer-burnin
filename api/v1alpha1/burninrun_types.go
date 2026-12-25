@@ -152,7 +152,9 @@ const (
 	// running finish, so their results and metrics are recorded. This is the
 	// default because an in-flight burn-in is expensive evidence: a soak that
 	// is four hours in has already cost the fleet those four hours, and
-	// throwing the result away means paying for them again.
+	// throwing the result away means paying for them again. An execution whose
+	// pods have not started has measured nothing and is not waited for: it is
+	// settled Cancelled at once and its pods are deleted.
 	CancelGraceful CancelPolicy = "Graceful"
 	// CancelImmediate deletes in-flight test pods now. Use it when the reason
 	// for cancelling is the load itself — a facility power or cooling event,

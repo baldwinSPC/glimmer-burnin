@@ -1147,7 +1147,7 @@ was one it would have passed clean.
 | Mechanism | Terminal | What happens to work in flight |
 |---|---|---|
 | `spec.suspend` | **no** — reversible | Nothing new launches; in-flight executions finish and record. The run holds its cordons and reaches no terminal phase. Clearing the flag resumes it with its results intact. |
-| `spec.cancel` + `cancelPolicy: Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. |
+| `spec.cancel` + `cancelPolicy: Graceful` (default) | yes → `Cancelled` | Nothing new launches; in-flight executions are allowed to finish and record. An execution none of whose pods has started has measured nothing, so it is settled `Cancelled` at once and its pods deleted, under either policy. |
 | `spec.cancel` + `cancelPolicy: Immediate` | yes → `Cancelled` | In-flight pods are deleted now. Terminated-but-unharvested pods are still read first — "immediate" is about not waiting, not about refusing to read. |
 | `spec.deadlineSeconds` (unset: a default derived from the plan, shown in `status.effectiveDeadlineSeconds`; `0` opts out) | yes → **`Error`**, with a `Stuck` condition and a Warning Event | Whatever completed keeps its real results; the rest are settled unjudged. |
 
