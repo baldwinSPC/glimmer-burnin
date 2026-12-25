@@ -442,7 +442,11 @@ spec:
 #     field on a perfectly healthy part. host-health emits `n/a` for them — it
 #     asked, and the hardware said there is nothing to count — and these gates
 #     are reported as NOT EVALUATED. The node passes, and the report says which
-#     gates did not run and why.
+#     gates did not run and why. Its GPU is also attached over NVLink-C2C, and
+#     NVML reports a nominal PCIe link of x1 of x16 that is not its host link:
+#     host-health declares pcie_link_width_deficit and pcie_link_gen_deficit
+#     `n/a` there (every GPU at x1 with c2c.mode Enabled), so its own link gate
+#     does not fail a healthy Spark.
 #
 #   - On an ECC-capable GPU (H100 and friends) nothing is relaxed. Real counters
 #     are reported, so a non-zero count still FAILS, and a GPU whose ECC has

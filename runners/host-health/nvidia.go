@@ -67,7 +67,17 @@ const (
 	fLinkGenMax   = "pcie.link.gen.max"
 	fPowerLimit   = "power.limit"
 	fPowerDefault = "power.default_limit"
+	// fC2CMode is whether the GPU is attached to its CPU over NVLink-C2C. It is
+	// NOT in gpuFields: a driver that does not know the name rejects the whole
+	// query, which would push every probe on such a driver onto the per-field
+	// fallback. It is asked for on its own, and only when the answer can change
+	// a figure (see c2cLinkUnjudgeable).
+	fC2CMode = "c2c.mode"
 )
+
+// keyPCIeLinkUnmeasurableReason says why the PCIe link figures were declared
+// n/a on an NVIDIA node.
+const keyPCIeLinkUnmeasurableReason = "pcie_link_unmeasurable_reason"
 
 // perGPUTimeout is added to a single nvidia-smi call's budget for each NVIDIA
 // GPU seen on the PCI bus.
@@ -146,6 +156,7 @@ func probeGPU(cfg config) gpuSample {
 	case err == nil && tbl.rows == 0:
 		return gpuSample{status: "noDevices"}
 	case err == nil:
+		addC2CMode(ctx, cfg, tbl)
 		return gpuSample{status: "ok", tbl: tbl}
 	case errors.Is(err, errCommandNotFound):
 		return gpuSample{status: "absent"}
@@ -202,6 +213,73 @@ func queryGPU(ctx context.Context, cfg config, fields []string) (*gpuTable, erro
 		return nil, firstErr
 	}
 	return merged, nil
+}
+
+// addC2CMode reads c2c.mode into tbl, but only on a node whose every GPU reports
+// an x1 PCIe link: that is the only reading the answer can change, so no other
+// node pays for the extra call. Any failure leaves the column absent, and an
+// absent column leaves the link check exactly as it was.
+func addC2CMode(ctx context.Context, cfg config, tbl *gpuTable) {
+	if !tbl.allLinksX1() {
+		return
+	}
+	one, err := runQueryWithin(ctx, callTimeout(cfg), cfg, []string{fIndex, fC2CMode})
+	if err != nil || one.rows != tbl.rows {
+		return
+	}
+	// Rows are matched by index, never by position alone: a column that does
+	// not line up with the GPU it describes would excuse the wrong device.
+	for i, idx := range one.col[fIndex] {
+		if tbl.col[fIndex] == nil || i >= len(tbl.col[fIndex]) || tbl.col[fIndex][i] != idx {
+			return
+		}
+	}
+	tbl.col[fC2CMode] = one.col[fC2CMode]
+}
+
+// allLinksX1 is whether every GPU on the node read a current PCIe link width of
+// exactly 1.
+func (t *gpuTable) allLinksX1() bool {
+	cur, st := t.perGPU(fLinkWidthCur)
+	if st != counterOK || len(cur) == 0 {
+		return false
+	}
+	for _, w := range cur {
+		if w != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// c2cLinkUnjudgeable is whether the node's PCIe link figures describe no host
+// link at all: every GPU reports c2c.mode Enabled AND an x1 link.
+//
+// That is a DGX Spark (GB10). Its GPU reaches the CPU over NVLink-C2C, not a
+// PCIe slot, yet NVML and sysfs still report a nominal link of x1 of x16, gen 1
+// of 1, and it stays x1 under load. Judged as PCIe, every healthy Spark has a
+// width deficit of 15 and fails this runner's own gate.
+//
+// The rule is deliberately narrow. c2c.mode is also Enabled on GB200 and GH200,
+// and how their NVML reports the link has not been measured, so a C2C part at
+// any width other than x1 is still checked; and a part at x1 that does not say
+// it is C2C-attached is a genuine x1 PCIe link, which is a deficit. Every GPU
+// must match: a node where some GPUs are excused and others are not is judged
+// as the PCIe node it partly is.
+func (t *gpuTable) c2cLinkUnjudgeable() bool {
+	if t == nil || !t.allLinksX1() {
+		return false
+	}
+	modes, ok := t.col[fC2CMode]
+	if !ok || len(modes) != t.rows {
+		return false
+	}
+	for _, m := range modes {
+		if !strings.EqualFold(strings.TrimSpace(m), "Enabled") {
+			return false
+		}
+	}
+	return true
 }
 
 func runQueryWithin(ctx context.Context, per time.Duration, cfg config, fields []string) (*gpuTable, error) {
@@ -720,10 +798,18 @@ func emitDeviceLimits(out *emitter, t0, t1 *gpuTable) {
 		out.setFloat("thermal_margin_c", 0, s1)
 	}
 
-	w, ws := t1.linkDeficit(fLinkWidthCur, fLinkWidthMax)
-	out.setFloat("pcie_link_width_deficit", w, ws)
-	g, gs := t1.linkDeficit(fLinkGenCur, fLinkGenMax)
-	out.setFloat("pcie_link_gen_deficit", g, gs)
+	if t1.c2cLinkUnjudgeable() {
+		out.setFloat(keyPCIeLinkWidthDeficit, 0, counterUnmeasurable)
+		out.setFloat(keyPCIeLinkGenDeficit, 0, counterUnmeasurable)
+		out.set(keyPCIeLinkUnmeasurableReason,
+			"every GPU reports c2c.mode Enabled and an x1 PCIe link: it is attached over NVLink-C2C, "+
+				"and the nominal PCIe link NVML reports is not its host link")
+	} else {
+		w, ws := t1.linkDeficit(fLinkWidthCur, fLinkWidthMax)
+		out.setFloat(keyPCIeLinkWidthDeficit, w, ws)
+		g, gs := t1.linkDeficit(fLinkGenCur, fLinkGenMax)
+		out.setFloat(keyPCIeLinkGenDeficit, g, gs)
+	}
 
 	lim, ls := t1.perGPU(fPowerLimit)
 	def, ds := t1.perGPU(fPowerDefault)
