@@ -1262,6 +1262,26 @@ spec:
                 - Skipped
                 - Cancelled
                 type: string
+              priorCordonMarkers:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                description: |-
+                  PriorCordonMarkers is what each target node carried, when the run found
+                  it, that says somebody wants the node out of service: a NoSchedule or
+                  NoExecute taint as "<key>:<effect>", and a cordon or quarantine
+                  annotation, or the keep-cordoned annotation, as its key. Captured in the
+                  same moment as PriorUnschedulable and never recomputed. Only nodes that
+                  carried a marker appear.
+
+                  A release compares the node against it: a marker the node carries now
+                  and did not carry then was placed by somebody else while the run held
+                  the node, and the release leaves the node cordoned rather than restoring
+                  the schedulability in PriorUnschedulable. A node with no entry in
+                  PriorUnschedulable has no start-time reading at all, and is restored as
+                  before.
+                type: object
               priorUnschedulable:
                 additionalProperties:
                   type: boolean
@@ -3697,6 +3717,26 @@ spec:
                 - Skipped
                 - Cancelled
                 type: string
+              priorCordonMarkers:
+                additionalProperties:
+                  items:
+                    type: string
+                  type: array
+                description: |-
+                  PriorCordonMarkers is what each target node carried, when the run found
+                  it, that says somebody wants the node out of service: a NoSchedule or
+                  NoExecute taint as "<key>:<effect>", and a cordon or quarantine
+                  annotation, or the keep-cordoned annotation, as its key. Captured in the
+                  same moment as PriorUnschedulable and never recomputed. Only nodes that
+                  carried a marker appear.
+
+                  A release compares the node against it: a marker the node carries now
+                  and did not carry then was placed by somebody else while the run held
+                  the node, and the release leaves the node cordoned rather than restoring
+                  the schedulability in PriorUnschedulable. A node with no entry in
+                  PriorUnschedulable has no start-time reading at all, and is restored as
+                  before.
+                type: object
               priorUnschedulable:
                 additionalProperties:
                   type: boolean

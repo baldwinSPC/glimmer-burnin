@@ -294,6 +294,7 @@ var (
 	AnnotationFabricRailsKey        = v1alpha1.AnnotationFabricRailsKey
 	AnnotationFailureHoldKey        = v1alpha1.AnnotationFailureHoldKey
 	AnnotationHeatExpectedKey       = v1alpha1.AnnotationHeatExpectedKey
+	AnnotationKeepCordonedKey       = v1alpha1.AnnotationKeepCordonedKey
 	AnnotationLoadedSinceKey        = v1alpha1.AnnotationLoadedSinceKey
 	AnnotationNodePowerWattsKey     = v1alpha1.AnnotationNodePowerWattsKey
 	AnnotationPowerFeedsKey         = v1alpha1.AnnotationPowerFeedsKey

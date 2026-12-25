@@ -149,3 +149,23 @@ func AnnotationHeatExpectedKey() string { return identity.Key("heat-expected") }
 //
 // Deprecated: use AnnotationHeatExpectedKey(); correct only for the default label domain.
 const AnnotationHeatExpected = "burnin.glimmer.ai/heat-expected"
+
+// AnnotationKeepCordonedKey is written on a NODE by ANY controller or person,
+// not by this operator, to say "this node is out of service on purpose: leave
+// it cordoned". Its value is a free-text reason, which the operator repeats in
+// the Event it records; an empty value counts too. Remove the annotation to
+// withdraw the statement.
+//
+// It exists because a cordon placed on a node a burn-in is already holding is
+// invisible: the node is unschedulable already, so cordoning it again changes
+// nothing in spec.unschedulable, and the run would restore the schedulability
+// it found and put the node back in service when it lets go. A controller that
+// quarantines a node on a fault, and does not repeat the cordon for a fault it
+// has already handled, then loses the node to the scheduler. A node that gains
+// this annotation while a run holds it is left cordoned on release instead;
+// see the controller's foreign-cordon rules (internal/controller/foreigncordon.go).
+//
+// Like every marker, it counts only when it was NOT on the node when the run
+// started. One already there is part of the state the run found, and the run
+// restores that state as it always has.
+func AnnotationKeepCordonedKey() string { return identity.Key("keep-cordoned") }

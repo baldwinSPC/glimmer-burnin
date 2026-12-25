@@ -1364,6 +1364,22 @@ type BurnInRunStatus struct {
 	// reading the node, which is the old behaviour and no worse than it.
 	PriorUnschedulable map[string]bool `json:"priorUnschedulable,omitempty"`
 
+	// PriorCordonMarkers is what each target node carried, when the run found
+	// it, that says somebody wants the node out of service: a NoSchedule or
+	// NoExecute taint as "<key>:<effect>", and a cordon or quarantine
+	// annotation, or the keep-cordoned annotation, as its key. Captured in the
+	// same moment as PriorUnschedulable and never recomputed. Only nodes that
+	// carried a marker appear.
+	//
+	// A release compares the node against it: a marker the node carries now
+	// and did not carry then was placed by somebody else while the run held
+	// the node, and the release leaves the node cordoned rather than restoring
+	// the schedulability in PriorUnschedulable. A node with no entry in
+	// PriorUnschedulable has no start-time reading at all, and is restored as
+	// before.
+	// +optional
+	PriorCordonMarkers map[string][]string `json:"priorCordonMarkers,omitempty"`
+
 	// DrainStartedAt is when an Evict drain (spec.target.drain) first evicted
 	// on each node, keyed by node name. It is what the drain's timeout is
 	// counted from, and it is durable so a manager restart does not restart the

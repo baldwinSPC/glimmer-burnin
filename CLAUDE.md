@@ -1016,11 +1016,17 @@ disagree about the same hardware. One brain, two dispatchers.
   before the first cordon and never overwritten, and it — not the node's
   annotation — decides what the release restores. The node annotation stays as
   the account a human reads off the node and as the fallback for a run that
-  started under an older operator. The deliberate consequence: a cordon placed
-  on a target after the run started is not adopted and is undone at teardown.
-  That is the right way round, since a cordon undone is visible and one command
-  to redo, and a node the fleet silently loses has nothing left in the cluster
-  that knows it was taken.
+  started under an older operator. The deliberate consequence: a bare cordon
+  placed on a target after the run started is not adopted and is undone at
+  teardown. That is the right way round, since a cordon undone is visible and
+  one command to redo, and a node the fleet silently loses has nothing left in
+  the cluster that knows it was taken. A cordon the node ANNOUNCES is kept: a
+  NoSchedule/NoExecute taint, a cordon or quarantine annotation, or
+  `burnin.<domain>/keep-cordoned`, absent from `status.priorCordonMarkers`
+  (captured with `priorUnschedulable`), leaves the node cordoned on release
+  without the run's stamp, with a `NodeKeptCordoned` Event
+  (`internal/controller/foreigncordon.go`). Never name a vendor's own keys
+  there; the generic annotation is the interface.
 - **A pod may only be destroyed once the status justifying its destruction is
   readable from the apiserver.** The rule and its consequence in `terminate` are
   documented at that function. For a terminating run the justifying record is

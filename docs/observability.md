@@ -26,6 +26,7 @@ Emitted on the BurnInRun, source `burnin-operator`:
 | `TestPassed` / `TestSkipped` | Normal | an execution settled |
 | `TestFailed` / `TestError` | Warning | an execution settled badly. A retried attempt that has not settled is silent |
 | `NodeReleased` | Normal | a node was given back, per wave or at teardown |
+| `NodeKeptCordoned` | Warning | a released node was left cordoned because somebody marked it out of service during the run; the message names the marker (see [concepts](concepts.md#a-cordon-the-node-announces-is-kept)) |
 | `RunPassed` / `RunCancelled` | Normal | terminal |
 | `RunFailed` / `RunError` | Warning | terminal; `RunError` means no hardware verdict |
 

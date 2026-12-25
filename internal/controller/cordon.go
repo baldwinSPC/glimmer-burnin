@@ -261,19 +261,30 @@ func dropHeatExpected(ctx context.Context, node *corev1.Node, uid string) bool {
 // contamination the comment in markRunning warns about therefore does not only
 // come from this run's own footprint: it comes from the PREVIOUS run's, through
 // the cache. See issue #84.
-func (r *BurnInRunReconciler) capturePriorSchedulability(ctx context.Context, targets []string) map[string]bool {
+//
+// The same read records the cordon markers each node carried (cordonMarkers), so
+// a release can tell a marker somebody placed during the run from one that was
+// already there; see foreigncordon.go.
+func (r *BurnInRunReconciler) capturePriorSchedulability(ctx context.Context, targets []string) (map[string]bool, map[string][]string) {
 	prior := map[string]bool{}
+	var markers map[string][]string
 	for _, name := range targets {
 		var node corev1.Node
 		if err := r.uncached().Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
 			continue
 		}
 		prior[name] = preBurnInSchedulability(&node)
+		if m := cordonMarkers(&node); len(m) > 0 {
+			if markers == nil {
+				markers = map[string][]string{}
+			}
+			markers[name] = m
+		}
 	}
 	if len(prior) == 0 {
-		return nil
+		return nil, nil
 	}
-	return prior
+	return prior, markers
 }
 
 // preBurnInSchedulability answers "what was this node before ANY burn-in
@@ -333,13 +344,19 @@ func preBurnInSchedulability(node *corev1.Node) bool {
 // version that did not capture one.
 //
 // The deliberate consequence, stated so it is not mistaken for an oversight: a
-// cordon that appears on a target AFTER the run started is not adopted. If an
-// operator cordons a node the burn-in is already holding, the burn-in still
-// restores the node at the end and the cordon has to be re-applied. That trade
-// is the right way round — a cordon undone is visible and one command to redo,
+// bare cordon that appears on a target AFTER the run started is not adopted. If
+// an operator runs `kubectl cordon` on a node the burn-in is already holding,
+// the burn-in still restores the node at the end and the cordon has to be
+// re-applied: a cordon placed on an already-cordoned node is a no-op the
+// operator cannot see, and a cordon undone is visible and one command to redo,
 // while a node the fleet silently loses has nothing left in the cluster that
-// knows it was taken — and it is also the only self-consistent answer, since a
-// cordon placed on an already-cordoned node is a no-op the operator cannot see.
+// knows it was taken.
+//
+// A cordon that the node ANNOUNCES is different, and the release honours it: a
+// NoSchedule/NoExecute taint, a cordon or quarantine annotation, or
+// AnnotationKeepCordonedKey(), that was not there when the run started. That is
+// decided at release (releaseTarget, foreigncordon.go), not here: this function
+// stays the record of what the run found.
 func priorUnschedulable(run *burninv1alpha1.BurnInRun, name string, observed bool) bool {
 	if recorded, ok := run.Status.PriorUnschedulable[name]; ok {
 		return recorded
@@ -626,7 +643,7 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 		// Not ours (any more). Drop the claim rather than the node's state.
 	default:
 		orig := node.DeepCopy()
-		prior := restoredUnschedulable(run, &node)
+		prior, foreign := releaseTarget(run, &node)
 		node.Spec.Unschedulable = prior
 		delete(node.Annotations, burninv1alpha1.AnnotationCordonOwnerKey())
 		delete(node.Annotations, burninv1alpha1.AnnotationLoadedSinceKey())
@@ -636,8 +653,8 @@ func (r *BurnInRunReconciler) releaseNode(ctx context.Context, run *burninv1alph
 		if updErr := patchNode(ctx, r.Client, orig, &node); updErr != nil && !apierrors.IsNotFound(updErr) {
 			return false, updErr
 		}
-		logger.Info("released burn-in cordon", "node", name, "restoredUnschedulable", prior)
-		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", name)
+		logger.Info("released burn-in cordon", "node", name, "restoredUnschedulable", prior, "foreignMarkers", foreign)
+		r.releasedEvent(run, &node, foreign)
 	}
 
 	kept := make([]string, 0, len(run.Status.CordonedNodes))
@@ -738,7 +755,11 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 					continue
 				}
 				orig := node.DeepCopy()
-				applyFailureHold(node, run, priorUnschedulable(run, node.Name, node.Spec.Unschedulable))
+				// A node somebody marked out of service while the run held it
+				// is recorded as found cordoned, so releasing the hold later
+				// does not hand it back either (foreigncordon.go).
+				applyFailureHold(node, run, priorUnschedulable(run, node.Name, node.Spec.Unschedulable) ||
+					len(foreignCordonMarkers(run, node)) > 0)
 				if err := patchNode(ctx, r.Client, orig, node); err != nil && !apierrors.IsNotFound(err) {
 					return changed, err
 				}
@@ -762,7 +783,10 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			continue
 		}
 		orig := node.DeepCopy()
-		prior := restoredUnschedulable(run, node)
+		// A cordon somebody else announced while the run held the node is left
+		// in place (foreigncordon.go). The failure hold below records the same
+		// answer, so releasing the hold does not lift that cordon either.
+		prior, foreign := releaseTarget(run, node)
 
 		// One update carries the restored schedulability, the removal of the
 		// stamp and the removal of the heat declaration. Splitting them would
@@ -794,8 +818,8 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 			}
 			return changed, err
 		}
-		logger.Info("released burn-in cordon", "node", node.Name, "restoredUnschedulable", prior)
-		r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", node.Name)
+		logger.Info("released burn-in cordon", "node", node.Name, "restoredUnschedulable", prior, "foreignMarkers", foreign)
+		r.releasedEvent(run, node, foreign)
 		changed = true
 	}
 
@@ -804,6 +828,15 @@ func (r *BurnInRunReconciler) releaseCordons(ctx context.Context, run *burninv1a
 		changed = true
 	}
 	return changed, nil
+}
+
+// releasedEvent announces a release: NodeReleased, and NodeKeptCordoned as well
+// when foreign markers kept the node out of service.
+func (r *BurnInRunReconciler) releasedEvent(run *burninv1alpha1.BurnInRun, node *corev1.Node, foreign []string) {
+	r.event(run, corev1.EventTypeNormal, EventNodeReleased, "released node %s", node.Name)
+	if len(foreign) > 0 {
+		r.event(run, corev1.EventTypeWarning, EventNodeKeptCordoned, "%s", keepCordonedMessage(node, foreign))
+	}
 }
 
 func sortedNames(set map[string]bool) []string {

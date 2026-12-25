@@ -577,7 +577,7 @@ func (r *BurnInRunReconciler) markRunning(ctx context.Context, run *burninv1alph
 	// overwritten, so re-entering this path after a failed status write — or a
 	// manager restart — cannot change what the run believes it must restore.
 	if run.Status.PriorUnschedulable == nil {
-		run.Status.PriorUnschedulable = r.capturePriorSchedulability(ctx, p.Targets)
+		run.Status.PriorUnschedulable, run.Status.PriorCordonMarkers = r.capturePriorSchedulability(ctx, p.Targets)
 	}
 	// Recovery path again: a crash after pinning the plan loses the in-memory
 	// rack skeleton start built, so rebuild it before anything can run.
