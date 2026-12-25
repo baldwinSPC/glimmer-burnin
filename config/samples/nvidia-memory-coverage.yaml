@@ -113,8 +113,10 @@ spec:
   thresholds:
     # A card that trained x8 in an x16 slot reads 8 while every compute test
     # still passes. Taken against the best width seen during the copies, so a
-    # link that only dozed between tests is not short. n/a where NVML exposes
-    # no link (GB10's C2C).
+    # link that only dozed between tests is not short. Not for a DGX Spark
+    # (GB10): its GPU is on NVLink-C2C, yet NVML still reports a nominal PCIe
+    # link of x1 of x16, so memory-bw reads 15 here on a healthy part. Drop
+    # this gate on a Spark (host-health declares the same figure n/a there).
     - metric: pcieLinkWidthDeficit
       comparison: Equal
       value: "0"

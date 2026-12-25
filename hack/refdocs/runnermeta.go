@@ -478,7 +478,7 @@ var runners = map[string]runnerMeta{
 			"`edac_ue_delta` > 0: a new uncorrected host memory error in the EDAC counters during the window",
 			"`amd_ras_uncorrected_window`, `amd_ras_deferred_window` or `amd_bad_pages_window` > 0: new AMD RAS errors or retired pages during the window",
 			"`amd_bad_pages_over_threshold` > 0: an AMD card has reached its bad-page threshold",
-			"`pcie_link_width_deficit` > 0: a GPU's PCIe link is narrower than its maximum width",
+			"`pcie_link_width_deficit` > 0: a GPU's PCIe link is narrower than its maximum width (`n/a`, not judged, when every GPU reports `c2c.mode` Enabled at x1: a DGX Spark's NVLink-C2C-attached GPU)",
 			"`nvmeCriticalWarning` or `nvmeMediaErrorsDelta` > 0: an NVMe drive raises a critical warning or records a media error",
 			"Fewer accelerators are visible than `BURNIN_EXPECTED_ACCELERATORS` (capped by `BURNIN_RESOURCE_LIMITS`) says the pod should reach",
 		},

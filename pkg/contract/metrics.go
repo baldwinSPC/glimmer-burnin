@@ -3653,6 +3653,12 @@ var registry = map[string]Metric{
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},
+	"pcieLinkUnmeasurableReason": {
+		Name: "pcieLinkUnmeasurableReason", Unit: UnitNone,
+		Description:  "why host-health declared pcieLinkWidthDeficit and pcieLinkGenDeficit n/a on an NVIDIA node: every GPU reports c2c.mode Enabled and an x1 PCIe link, so it is attached over NVLink-C2C (DGX Spark, GB10) and the nominal link NVML reports is not its host link. Free text; never gateable",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
 	"amdRasUnmeasurableReason": {
 		Name: "amdRasUnmeasurableReason", Unit: UnitNone,
 		Description:  "why host-health declared the AMD ECC counter n/a: no amdgpu device exposes ras/, and whether a display-class APU was counted as the accelerator. Free text; never gateable",

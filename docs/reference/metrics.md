@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 925 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 926 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -5554,6 +5554,14 @@ the first PCIe links counted unknown, one per device: PCI address, class and wha
 **Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [fingerprint-probe](runners.md#fingerprint-probe)
+
+### `pcieLinkUnmeasurableReason`
+
+why host-health declared pcieLinkWidthDeficit and pcieLinkGenDeficit n/a on an NVIDIA node: every GPU reports c2c.mode Enabled and an x1 PCIe link, so it is attached over NVLink-C2C (DGX Spark, GB10) and the nominal link NVML reports is not its host link. Free text; never gateable
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [host-health](runners.md#host-health)
 
 ### `pcieLinkWidthDeficit`
 

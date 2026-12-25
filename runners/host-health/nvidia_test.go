@@ -48,6 +48,10 @@ func healthyGPU() map[string]string {
 // subsystem at all and answers [N/A] to the mode, every ECC counter and every
 // row-remap counter — on a perfectly healthy part. Gating on eccErrors here used
 // to fail every node in the fleet.
+//
+// Its GPU is attached over NVLink-C2C, and NVML still reports a nominal PCIe
+// link that never trains above x1 of x16, gen 1 of 1 — at idle and under load.
+// Gating that as PCIe used to fail every Spark on pcie_link_width_deficit=15.
 func sparkGPU() map[string]string {
 	g := healthyGPU()
 	for _, f := range []string{
@@ -57,6 +61,9 @@ func sparkGPU() map[string]string {
 	} {
 		g[f] = "[N/A]"
 	}
+	g[fLinkWidthCur], g[fLinkWidthMax] = "1", "16"
+	g[fLinkGenCur], g[fLinkGenMax] = "1", "1"
+	g[fC2CMode] = "Enabled"
 	return g
 }
 
