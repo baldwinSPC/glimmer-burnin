@@ -70,9 +70,9 @@ reports the GPU count you expect.
 | `clockprobe`, `thermal-soak`, `gpu-burn` | pinned defaults | `sm_120` is in their gencode list on main; read device coverage from the first run's output |
 | `memory-bw` | pinned `glimmer-burnin-memory-bw:v0.8.0` | yes: copy-engine testcases launch no kernel |
 | `host-health`, `memory-stress`, `disk-io`, `tcp-baseline` | pinned defaults | no device code |
-| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)), or publish one with the publish-runner workflow's `nccl_gencode` input |
+| `nccl` | pinned `glimmer-burnin-nccl:v0.9.1` | **no**: the amd64 default is `sm_90` cubin only. Use `nccl:v0.11.1-unverified` (published with `nccl_gencode=catalog`, covering `sm_120`), or build a site image with `NCCL_GENCODE=-gencode=arch=compute_120,code=sm_120` ([runners/nccl/Dockerfile](../../runners/nccl/Dockerfile)) |
 | `dcgm-diag` | pinned wrapper plus site DCGM | see R0 |
-| `fingerprint-probe`, `power-swing`, `vram-pattern`, `cpu-bench`, `memory-retention` | **not published** | build from `runners/<kind>` and name `spec.runner.image`, or have the maintainer publish through the manual publish-runner workflow after this node verifies them |
+| `fingerprint-probe`, `power-swing`, `vram-pattern`, `cpu-bench`, `memory-retention` | **no default pin** | use a published `-unverified` tag where available (`testdata/hardware/rtx-pro-6000/images.lock`) or build from `runners/<kind>` and name `spec.runner.image` |
 
 ## R3. Profile sequence
 
@@ -86,7 +86,7 @@ otherwise (a baseline run carrying a gate is refused at start). Durations are
 | R3.2 smoke | `clockprobe`, `memory-bw`, `compute-smoke` | `config/samples/profile-smoke.yaml` | about 22 min | `compute-smoke` passes on the `sm_120a` path |
 | R3.3 acceptance | `clockprobe`, `compute-smoke`, `memory-bw`, `dcgm-diag`, `memory-stress`, `host-health` | `config/samples/node-acceptance.yaml` | about 44 min | every device folded; `deviceCount` equals the GPUs fitted |
 | R3.4 precision sweep | `gemm-sweep` | `config/samples/variant-sweep.yaml` (`gemm-precision-sweep`) | five cells (fp4, fp8, bf16, tf32, fp64) | every precision the part supports measured; the rest declared `n/a` |
-| R3.5 intra-node collective | `nccl` (site `sm_120` image) | `config/samples/nccl-node-pcie.yaml` | about 2 min | gated run, not a baseline: `ncclTransportMatches` must be 1 in each cell |
+| R3.5 intra-node collective | `nccl` (`nccl:v0.11.1-unverified` or site `sm_120` image) | `config/samples/nccl-node-pcie.yaml` | about 2 min | gated run, not a baseline: `ncclTransportMatches` must be 1 in each cell |
 | R3.6 storage, host | `disk-io`, `cpu-bench`, `memory-retention` | `config/samples/disk-io.yaml`, `cpu-bench.yaml` | about 1 h 10 min | `disk-io` writes only a file it creates on an NVMe mount, and skips when it finds none |
 | R3.7 DCGM levels | `dcgm-diag` at levels 1 to 4 | `node-acceptance.yaml` `dcgm-diagnostics`, `BURNIN_DCGM_LEVEL` | per level; not yet measured on this part | record each level's wall clock for #659 and #370 |
 | R3.8 single-node soak | `thermal-soak`, `gpu-burn` | `config/samples/profile-extended.yaml` tests, then `profile-soak.yaml` | 90 min, then 48 h (segmented) | `telemetry.jsonl` kept for every attempt |

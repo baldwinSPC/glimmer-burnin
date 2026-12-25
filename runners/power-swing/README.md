@@ -353,30 +353,14 @@ which real instruction path ran, so a PTX-JIT fallback cannot fake it.
 
 ## What is not verified
 
-*Since written: the image is now built by CI and both modes have run on one
-part (see the status note at the top); the list below still holds for every
-other part and for the transient-detection premise.*
+The image is built by CI and both modes have run on a 4-GPU RTX PRO 6000
+(`v0.11.2-unverified`, 2026-12-16; see the status note at the top). What remains
+unverified:
 
-**Nothing about this runner has been verified on real hardware, and its CUDA
-source has not even been compiled.** This session had no CUDA toolchain (no
-`nvcc`) and no GPU available. The precedent for how to say this plainly is
-[`../clockprobe`](../clockprobe)'s own #301 change: `go build`/`go vet`/`gofmt`
-and the Go-side unit and contract tests are clean, but `power_swing.cu` and
-its additions to the shared `soak_core.cuh` engine were checked by careful
-manual review against the existing, working `thermal-soak`/`gpu-burn` code
-they were modelled on — never compiled, never run.
-
-Specifically unverified:
-
-- that `power_swing.cu` and the modified `soak_core.cuh` compile at all under
-  `nvcc`;
-- that the duty cycle actually produces the alternating on/off load pattern
-  it is designed to (the launch-gating and idle-relaunch logic in
-  `runActiveDevices`);
-- every `swing_*` metric's value, on any hardware;
+- every other GPU architecture and multi-node rack-synchronised pulse runs;
 - that this kind's whole premise — a VRM or PSU transient is detectable this
-  way at all — holds on any real board. No power-delivery transient has ever
-  been observed by this project; this kind exists to let someone start
+  way at all — holds on a real board under fault. No power-delivery transient
+  has yet been observed by this project; this kind exists to let someone start
   looking.
 
 Before publishing a tag: build the image, run it against real hardware with

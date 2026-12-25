@@ -297,8 +297,9 @@ recommended profile below does.
 
 ## Recommended `BurnInTest`
 
-There is no default runner image for this kind yet (see
-[Publishing](#publishing)), so `spec.runner.image` is required.
+`host-health` has a published default image in `pkg/runnerimages/images.go`, so
+`spec.runner.image` is optional for ordinary runs (for `spec.faultWatch`, name
+an image with watch mode such as `host-health:v0.12.0-unverified`).
 
 ```yaml
 apiVersion: burnin.glimmer.ai/v1alpha1
@@ -772,8 +773,8 @@ silent dependency.
 docker build -t glimmer-burnin-host-health:dev runners/host-health
 ```
 
-Build args: `GO_IMAGE` (default `golang:1.24`), `BASE_IMAGE` (default
-`gcr.io/distroless/cc-debian13`).
+Build args: `GO_IMAGE` (default `golang:1.26.12`, digest-pinned), `BASE_IMAGE`
+(default `gcr.io/distroless/cc-debian13`).
 
 The binary is pure Go with `CGO_ENABLED=0`, cross-compiled from
 `$BUILDPLATFORM`, so **both** `linux/amd64` and `linux/arm64` build natively on
@@ -826,21 +827,18 @@ unpublishable. Everything above is read straight from sysfs, `/dev/kmsg` and
 `nvidia-smi` instead, which is why this runner ships no third-party binary at
 all.
 
-## Not yet verified
+## Still unverified
 
-- **The image has never been built** — there is no container daemon in the
-  environment this was written in. The Go binary compiles, vets, and passes its
-  tests, and the Dockerfile's assertion logic was exercised directly in a shell,
-  but the multi-stage build itself, the base image tags, and the injected
-  `nvidia-smi` inside a distroless rootfs are all unverified.
-- **`nvidia-smi` field names** are from the documented `--query-gpu` set and are
-  not identical across driver generations. The per-field fallback exists exactly
-  because of that (one rejected name costs one metric, not the whole probe), but
-  which fields a given driver accepts has not been checked on hardware. Verify
-  on a real GB10 before publishing.
-- **`/dev/kmsg` in a privileged pod** — the read path (raw fd, `O_NONBLOCK`,
-  `EAGAIN`/`EPIPE` handling) is unit-tested against a regular file, not against
-  a real ring buffer under `dmesg_restrict`.
+- **Watch mode on hardware.** The pinned `v0.7.2` image is built, published,
+  and GB10-verified for ordinary runs, while the run-scoped `faultWatch` mode
+  (`v0.12.0-unverified`) has not yet completed a watched run on hardware.
+- **`nvidia-smi` field names across driver generations.** The per-field
+  fallback exists because `--query-gpu` field support varies across driver
+  generations (one rejected name costs one metric, not the whole probe), and
+  only GB10 and RTX PRO 6000 drivers have been observed so far.
+- **`/dev/kmsg` against real hardware faults.** The read path is unit-tested
+  and exercised in privileged pods, but real Xid and amdgpu fault lines on live
+  hardware are tracked in #418 and #665.
 
 ## Fabric error counters, and the one that lies
 

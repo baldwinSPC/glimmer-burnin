@@ -182,13 +182,11 @@ archaeology rather than on anything about this runner:
 2. With the origin pinned, the hand-picked package set still lacked what
    `amdgcn-link` needs, so device-code linking failed.
 
-**The origin pin still matters in the runtime stage**, which does install from
-apt: a distro-shadowed `hsa-rocr` or `comgr` would install quietly and then
-misbehave against a 6.4.4-compiled binary — subtler than a missing path, and
-the same shape as the container-toolkit version-skew faults this project
-already tracks. If you re-pin `ROCM_VERSION`, keep the pin, and keep both
-`ldd` assertions: one proves the built binary links the HIP runtime, the other
-proves the runtime stage actually resolves it.
+The current Dockerfile builds on `rocm/dev-ubuntu-24.04:7.14.0-full` and copies
+the ROCm runtime libraries directly from the devel stage into the runtime stage
+(no ROCm apt repo or origin pin), keeping both `ldd` assertions: one proves the
+built binary links the HIP runtime, and the other proves the runtime stage
+actually resolves it.
 
 **Why 7.x and not 6.4.4** (#531; now 7.14, one line for every `-rocm` runner, and its offload targets come from the shared `rocm_targets` list): this runner pinned 6.4.4, the first release
 train listing gfx1151, until a hardware pass could measure both. It did. On a

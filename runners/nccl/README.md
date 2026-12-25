@@ -104,7 +104,7 @@ reaches is measured on it, not derived.
 > 3-node collective has run on real NCCL**. The acceptance is a real run on
 > three or more multi-GPU nodes (a full rack for 72 ranks), its bus bandwidth
 > checked by hand against the algorithm bandwidth and the global rank count.
-> See issues #118 and #677.
+> See issue #677.
 
 ## Output contract
 

@@ -53,6 +53,7 @@ separate from the per-run series a Prometheus **sink** exposes (`burnin_run_*`).
 | `burnin_operator_sink_deliveries_total{result}` | counter | `ok`, `build_error` (sink could not be constructed, e.g. missing token Secret), `send_error` (retries exhausted or permanent rejection). A sink object that cannot be fetched is logged but not counted |
 | `burnin_operator_run_scrape_errors_total` | counter | scrapes where the run list failed |
 | `burnin_operator_sink_outbox_depth`, `burnin_operator_sink_outbox_attempts_total`, `burnin_operator_sink_outbox_failures_total`, `burnin_operator_sink_circuit_state` | gauge / counter | the delivery outbox and each sink's circuit breaker, per sink; see [sinks](sinks.md) |
+| `burnin_run_stalled{namespace,run}` | gauge | `1` while a running `BurnInRun` has made no progress past its stall window (paired with the `Stalled` event); cleared when it progresses or finishes |
 
 **Reconcile duration and errors** are not duplicated: controller-runtime already
 exports `controller_runtime_reconcile_time_seconds` and

@@ -152,7 +152,9 @@ the firmware revision and the temperature, before and after the measurement:
 **Unreadable is absent, never zero.** The firmware and temperature come from sysfs
 and hwmon and need no privilege. The SMART log is an NVMe admin command, issued
 with the passthrough ioctl on `/dev/nvmeN`; it needs `CAP_SYS_ADMIN` and the
-device node in the pod, and `RunnerSpec` cannot add a capability today (#302).
+device node in the pod, and `RunnerSpec.capabilities` intentionally permits
+only `SYSLOG`, not `SYS_ADMIN` (for unprivileged NVMe SMART in a cluster, use
+`host-health` with `spec.nodeAgent`).
 Without them the log fields are absent, and a node-level figure is absent unless
 **every** controller supplied it, so one unreadable drive cannot be hidden behind
 its healthy neighbour. A node with no NVMe controller makes no privileged call.
@@ -177,7 +179,7 @@ hides exactly that.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DISK_IO_PATH` | discovered | absolute directory, absolute directory, mounted via `spec.runner.hostPaths`. A comma-separated list measures each in turn, with an equal share of the duration, and reports the worst of them |
+| `DISK_IO_PATH` | discovered | absolute directory mounted via `spec.runner.hostPaths`. A comma-separated list measures each in turn, with an equal share of the duration, and reports the worst of them |
 | `DISK_IO_SIZE_MB` | 1024 | bytes written, before the free-space check |
 | `DISK_IO_FILL_PCT` | — | sustained mode: write this percentage (1-90) of the free space **above the 2 GiB reserve**, per directory, instead of `DISK_IO_SIZE_MB`. Raise `BURNIN_DURATION_SECONDS` to match, or the write stops at the deadline |
 | `DISK_IO_BLOCK_KB` | 1024 | must be a multiple of 4 KiB, the `O_DIRECT` alignment |
@@ -199,8 +201,8 @@ image builds with `GOPROXY=off` so a dependency cannot be fetched at all.
 
 ## Status
 
-**Published at v0.1.0**, verified on a real Samsung MZALC4T0HBL1 NVMe over
-ext4 (#242). The check that matters — does O_DIRECT actually bypass the page
+**Published at v0.1.2** (initially verified at `v0.1.0` on a real Samsung
+MZALC4T0HBL1 NVMe over ext4, #242). The check that matters — does O_DIRECT actually bypass the page
 cache — was proven definitively: two O_DIRECT reads of a file stayed in the
 7.1-8.7 GB/s range, then an immediately-following BUFFERED read of the SAME
 file (page cache genuinely cold, since O_DIRECT never touched it) measured

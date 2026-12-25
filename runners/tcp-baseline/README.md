@@ -197,8 +197,8 @@ No accelerator, no vendor stack, no NVIDIA driver injection —
 
 ## Status
 
-**Published at v0.1.0**, verified through the operator on two real GB10 Sparks
-with separate fabric and management interfaces (#237). With no
+**Published at v0.1.2** (initially verified at `v0.1.0` through the operator on
+two real GB10 Sparks with separate fabric and management interfaces, #237). With no
 `TCP_BASELINE_INTERFACE` override, the client's route lookup correctly picked
 the fabric interface over the management one — `ifaceForAddr` reads a real
 multi-interface routing table, not just a single-NIC laptop. Explicitly naming

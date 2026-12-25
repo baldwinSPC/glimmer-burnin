@@ -1,7 +1,8 @@
 # Day one on new hardware
 
-**Status: written before the hardware arrives. Nothing in these pages has
-been measured on these parts by this project.** They are the procedure for the
+**Status: written before the hardware arrives; only the bare-metal RTX PRO 6000
+Server Edition pass has been measured so far
+([rtx-pro-6000.md](rtx-pro-6000.md)).** These pages are the procedure for the
 first day with each platform: what must be on the node, which images to run,
 which profiles in which order, what to capture and commit, how first runs
 become measured thresholds, and which open needs-hardware ticket each step
@@ -28,21 +29,22 @@ assumes was learnt before it.
 
 Images publish only through the manual
 [publish-runner workflow](../../.github/workflows/publish-runner.yml), and a
-pin in `pkg/runnerimages/images.go` is a hardware-verification claim. So
-nothing below is published or pinned ahead of the hardware: it is built
-locally for the first runs, verified, and published afterwards.
+pin in `pkg/runnerimages/images.go` is a hardware-verification claim. No
+default pin points ahead of hardware verification; where a runner has been
+published as `<version>-unverified`, opt in explicitly by naming that tag in
+`spec.runner.image`, or build locally from `runners/<kind>`.
 
 | Needed for | What | State |
 |---|---|---|
-| every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `fabric-bw`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `memory-retention` | in tree, **not published**: build from `runners/<kind>` and set `spec.runner.image` |
-| every platform | the runner changes on main since the pins: exit codes that match the contract, fault counters gated, NVIDIA ECC/row-remap/PCIe/Xid around `vram-pattern`, `memory-bw`, `clockprobe` and `gemm-sweep`, amdgpu RAS deltas in every `-rocm` runner, `cpu-bench` under load, `clockprobe` erroring on an unreadable rated clock | in tree; the pinned images predate them. Build from `runners/<kind>` to get them |
+| every platform | `fingerprint-probe`, `power-swing`, `fabric-soak`, `fabric-bw`, `hpl-mxp`, `redfish-oob`, `node-cycle`, `vram-pattern`, `cpu-bench`, `cpu-soak`, `disk-soak`, `memory-retention`, `p2p-link-soak`, `pcie-link-soak`, `gpudirect-storage` | in tree, **no default pin**: use a published `-unverified` tag where available (see [verifying-images.md](../verifying-images.md#unverified-images)) or build from `runners/<kind>` and set `spec.runner.image` |
+| every platform | the runner changes on main since the pins: exit codes that match the contract, fault counters gated, NVIDIA ECC/row-remap/PCIe/Xid around `vram-pattern`, `memory-bw`, `clockprobe` and `gemm-sweep`, amdgpu RAS deltas in every `-rocm` runner, `cpu-bench` under load, `clockprobe` erroring on an unreadable rated clock | in tree; the pinned images predate them. Use a published `-unverified` tag where available or build from `runners/<kind>` to get them |
 | RTX PRO 6000, B300, GB300 | `nccl` with device code for the part | pinned `v0.9.1` has `sm_90` (amd64) and `sm_121` (arm64) only. `v0.11.1-unverified` was published with `nccl_gencode=catalog`, which covers every catalog target including `sm_120`, so RTX PRO 6000 needs no site build; `v0.11.3-unverified` was published with `nccl_gencode=sm_103` for B300/GB300; for another part, build with `NCCL_GENCODE` or publish with the workflow's `nccl_gencode` input (the build asserts the device code covers the targets asked for) |
 | B300, GB300 | `compute-smoke` on `sm_10x` | published **unverified** as `compute-smoke-sm10x:v0.11.3-unverified` (default `sm_100f`, both platforms); not a default pin |
 | B300, GB300 | `gemm-sweep` on `sm_10x` | published **unverified** as `gemm-sweep-sm10x:v0.11.3-unverified` (default `sm_100f`, #651, both platforms); not a default pin |
 | MI355X | every `-rocm` runner for `gfx950` | in tree, **not published**: every `-rocm` runner is on ROCm 7.14.0 with `gfx950` in `rocm_targets`; build from `runners/<kind>-rocm` |
 | MI355X | XGMI peer matrix, RCCL budget/soak/RDMA, RVS, rocHPL-MxP | in tree, **not published**: `memory-bw-rocm`, `nccl-rocm`, `rvs-diag`, `hpl-mxp-rocm` |
 | Helios | a `gfx` target, a catalog entry | not built (#685) |
-| every platform | baseline-free gates, `burnin profile generate`, `burnin predict`, `provenance: predicted`, a fault watch that spans the whole run (`spec.faultWatch`) | done: on main |
+| every platform | baseline-free gates, `burnin profile generate`, `burnin predict`, `provenance: predicted`, a fault watch that spans the whole run (`spec.faultWatch`) | done: on main (for `spec.faultWatch`, name `host-health:v0.12.0-unverified` or newer — the pinned `host-health:v0.7.2` predates watch mode and is refused for a required watch) |
 
 ## Shared prerequisites
 

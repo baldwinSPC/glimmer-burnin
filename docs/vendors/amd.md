@@ -44,7 +44,9 @@ request into access to `/dev/kfd` and the host's AMD render nodes under
 permissions of `/dev/kfd` and the render nodes on the target; for group-only
 devices, add the owning GIDs under `spec.runner.supplementalGroups` for the
 non-root runner.
-Bare-metal GPU access covers all visible GPUs of the requested vendor.
+When a test sets an `amd.com/gpu` limit below the board's GPU count,
+`burnin run` isolates the container to the first N AMD render nodes and passes
+`BURNIN_RESOURCE_LIMITS`; without a limit, all visible AMD GPUs are exposed.
 
 For tests that span vendors, each image entry can declare its own resource
 requirements. Start without a bandwidth threshold, then measure a baseline for

@@ -240,6 +240,7 @@ itself, so they apply on day one to any part with nothing measured first:
 | `host-health` | `thermalMarginC >= 5` (degrees below the device's own slowdown threshold) | `RequiredIfMeasurable` |
 | `host-health` | `pcieLinkWidthDeficit == 0` (link width equals the device's reported maximum) | `RequiredIfMeasurable` |
 | `host-health` | `powerLimitRatioPct >= 100` (enforced power limit at least the device default) | `RequiredIfMeasurable` |
+| `fingerprint-probe` | `pcieGpuLinksDegraded == 0`, `pcieGpuLinksUnknown == 0`, `pcieNicLinksDegraded == 0`, `pcieNicLinksUnknown == 0`, `pcieNvmeLinksDegraded == 0`, `pcieNvmeLinksUnknown == 0` | `Required` |
 
 A spread is `(best - worst) / best * 100` across the identical devices of one
 node, so one GPU of eight that is slower than its peers fails whatever the SKU's
@@ -249,8 +250,8 @@ judgement, not a measurement; pin a tighter figure once you have measured your
 fleet. Custom and unknown kinds get none, because this project cannot say what
 their runner prints.
 
-`memory-bw` is omitted: only its ROCm image prints a spread, and an absent
-metric fails closed even under `RequiredIfMeasurable`.
+`memory-bw` is omitted from the spread gates: only its ROCm image prints a
+spread, and an absent metric fails closed even under `RequiredIfMeasurable`.
 
 The three device-limit gates read figures the device reports about itself
 (NVML slowdown threshold and power limits through `nvidia-smi`; amdgpu hwmon
@@ -260,8 +261,7 @@ runner prints the declared-unmeasurable value `n/a`, which
 `RequiredIfMeasurable` skips; where it could not be read the metric is omitted
 and the gate fails closed. Link *generation* is emitted as `pcieLinkGenDeficit`
 but is evidence, not a default gate: PCIe power management retrains an idle link
-to a lower generation, so a gate would fail healthy nodes. `memory-bw` is
-omitted from the spread gates: only its ROCm image prints a spread.
+to a lower generation, so a gate would fail healthy nodes.
 
 `burnin profile generate --platform NAME` renders these, plus the device count
 and GPU resource request from the hardware catalog, into acceptance, extended

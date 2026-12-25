@@ -376,14 +376,13 @@ build context `common=runners/common` (#693).
 
 ### Prerequisites for publishing
 
-Both are outside this directory:
+Both were outside this directory and are **now done**:
 
-1. `gpu-burn` must be added to the `runner` choice list in
-   `.github/workflows/publish-runner.yml`, or the image cannot be built by the
-   workflow at all.
-2. A `defaults` entry in `pkg/runnerimages/images.go`, once a tag exists. (It
-   has one now; before that the kind deliberately had none, so it failed fast at
-   plan time asking for an explicit `spec.runner.image`.)
+1. `gpu-burn` is in the `runner` choice list in
+   `.github/workflows/publish-runner.yml`.
+2. `pkg/runnerimages/images.go` pins a `defaults` entry for `gpu-burn` (before
+   the first publish the kind deliberately had none, so it failed fast at plan
+   time asking for an explicit `spec.runner.image`).
 
 ---
 
