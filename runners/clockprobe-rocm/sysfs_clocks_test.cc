@@ -329,6 +329,32 @@ void testJudgeApu() {
 	check(j.loadNotApplied && !j.powerShared, "unloaded GPU stays loadNotApplied on an APU");
 }
 
+// #534, found on an AI Halo (gfx1151) under CPU contention: the power-shared
+// branch withdrew sustained_clock_pct and min_sm_clock_pct and the runner
+// printed neither, so the "n/a" the README promises never reached the record.
+void testWithdrawnForPowerSharing() {
+	const DeviceKey shared{false, true}, unreported{false, false}, measured{true, false};
+
+	check(WithdrawnForPowerSharing(false, {shared}),
+	      "one APU that withdrew the key for power sharing declares it n/a");
+	check(WithdrawnForPowerSharing(false, {measured, shared}),
+	      "every device without the key withdrew it for power sharing: n/a");
+	check(!WithdrawnForPowerSharing(false, {unreported}),
+	      "a device that simply did not report the key is an omission, never n/a");
+	check(!WithdrawnForPowerSharing(false, {shared, unreported}),
+	      "a mix of power sharing and a missing reading stays an omission");
+	check(!WithdrawnForPowerSharing(false, {}), "no device at all declares nothing");
+	check(!WithdrawnForPowerSharing(false, {measured}),
+	      "a key every device reported is not withdrawn, whatever the fold says");
+	check(!WithdrawnForPowerSharing(true, {shared}), "a folded value is printed as a value, not n/a");
+
+	// The judgement that withdraws the keys and this decision agree on the
+	// measured case: 41% of ladder top, cool, GPU busy, every core busy.
+	const auto j = Judge(41.0, true, 43.8, true, 98.0, 60.0, 40.0, 90.0, true, true, 95.0);
+	check(WithdrawnForPowerSharing(false, {{false, j.powerShared}}),
+	      "the measured power-shared case is declared n/a");
+}
+
 void testComputeUnits() {
 	// Measured on a Strix Halo: HIP says 20, amd-smi says 40 CUs.
 	auto c = ResolveComputeUnits("gfx1151", 20);
@@ -491,6 +517,7 @@ int main() {
 	testJudge();
 	testProcStat();
 	testJudgeApu();
+	testWithdrawnForPowerSharing();
 	testComputeUnits();
 	testCapturedGfx1151();
 	if (failures > 0) {

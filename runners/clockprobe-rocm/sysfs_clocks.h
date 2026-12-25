@@ -514,4 +514,33 @@ inline Judgement Judge(double sustainedPct,
 	return j;
 }
 
+// DeviceKey is one device's answer for a clock key the device fold combines
+// (sustained_clock_pct, min_sm_clock_pct): whether it reported a value, and
+// whether its Judgement was powerShared, which withdraws both keys.
+struct DeviceKey {
+	bool reported = false;
+	bool powerShared = false;
+};
+
+// WithdrawnForPowerSharing decides whether the node prints a fold key the fold
+// has no value for as "n/a". It is n/a only when at least one device did not
+// report the key and EVERY such device withdrew it because the APU's package
+// power was shared: the runner looked, and the clock it read is a statement
+// about the SoC's power arbitration, not the part, so a RequiredIfMeasurable
+// gate on it is not evaluated. Any other absence — a device whose probe failed
+// before it sampled, a device that simply did not report, or a mix of those
+// with power sharing — stays an OMISSION, so a gate on the key fails closed
+// (device_fold.h: absence is not a declaration). A key the fold has a value
+// for is printed as that value and never reaches here.
+inline bool WithdrawnForPowerSharing(bool foldHasValue, const std::vector<DeviceKey> &devices) {
+	if (foldHasValue) return false;
+	bool anyWithdrawn = false;
+	for (const auto &d : devices) {
+		if (d.reported) continue;
+		if (!d.powerShared) return false;
+		anyWithdrawn = true;
+	}
+	return anyWithdrawn;
+}
+
 } // namespace sysfsclocks
