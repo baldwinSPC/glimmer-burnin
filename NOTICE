@@ -36,10 +36,20 @@ Third-party components built into the other runner images, each verified against
 the project allowlist. Every one is built from source in a build stage; see each
 runner's Dockerfile and README for the per-image assertion that enforces this.
 
+  runners/compute-smoke, runners/gemm-sweep
+    - NVIDIA CUTLASS                  BSD-3-Clause, header-only, compiled in;
+      see above.
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
+
   runners/clockprobe
     - clockprobe.cu, nvml_dynamic.h   Apache-2.0, this project's own source.
       NVML is reached by dlopen against the driver's libnvidia-ml.so.1 at
       runtime; no NVIDIA header (including nvml.h) is vendored or redistributed.
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/dcgm-diag
     - NO DCGM IS SHIPPED IN THIS IMAGE. The image contains only our own
@@ -71,6 +81,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       requires a crosstool-NG toolchain at /opt/cross plus eleven staged
       dependencies. Even if it built, the resulting binaries would carry the
       licence above.
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/rvs-diag — UNVERIFIED on hardware and not published; see
   runners/rvs-diag/README.md ("Licensing"). linux/amd64 only.
@@ -114,6 +127,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
     - NVIDIA nvbandwidth v0.10.0      Apache-2.0, built from source, binary shipped
     - p-ranav/argparse                MIT, header-only, compiled into nvbandwidth
     - JsonCpp                         MIT, vendored in nvbandwidth, compiled in
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/xpu-diag — UNVERIFIED, see runners/xpu-diag/README.md and
   docs/dev/spike-intel-xpu-manager.md (#172). Listed here on the same standard
@@ -157,6 +173,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       this and does not impose GPL terms on the resulting image.
     - glibc (distroless base)         LGPL-2.1-or-later, dynamically linked and
       unmodified, which LGPL 2.1 section 6 permits without relicensing.
+    - distroless cc-debian12 base     the GCC 12 runtime (GPL-3.0-or-later
+      WITH GCC-exception-3.1) beside the glibc above, unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/tcp-baseline
     - iperf3 3.19.1                   BSD-3-Clause (Lawrence Berkeley National
@@ -166,6 +185,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       check rather than ship.
     - glibc (distroless base)         LGPL-2.1-or-later, dynamically linked and
       unmodified, which LGPL 2.1 section 6 permits without relicensing.
+    - distroless cc-debian12 base     the GCC 12 runtime (GPL-3.0-or-later
+      WITH GCC-exception-3.1) beside the glibc above, unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/fingerprint-probe
     - no third-party component: a CGO-free Apache-2.0 Go binary over the Go
@@ -187,8 +209,12 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       runners/gpudirectstorage_test.go refuses a build that links or copies it.
 
   runners/host-health
-    - no third-party component: a CGO-free Apache-2.0 Go binary over the Go
-      standard library (BSD-3-Clause).
+    - no third-party component in the binary: a CGO-free Apache-2.0 Go binary
+      over the Go standard library (BSD-3-Clause). The image is not free of
+      third-party components: its base carries the packages below.
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/cpu-bench
     - no third-party component: this project's own Apache-2.0 C++17 over plain
@@ -222,6 +248,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       kernel here is an independently written SGEMM; only the METHOD (repeat a
       large GEMM, compare each result against the first, count differing
       elements) is common, and a method is not a copyrightable work.
+    - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
+      14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
+      packages; see "Image base layers" below.
 
   runners/hpl-mxp-rocm — UNVERIFIED and UNPUBLISHED (#684). Built in CI;
   never run on hardware; no tag. Each licence below was read from the
@@ -394,10 +423,86 @@ Test data copied from a third party:
       2025 NVIDIA CORPORATION. Used as a parser fixture only; it is not built
       into any image.
 
+Image base layers
+
+  Every image this project builds is its own binaries on one of the base
+  images below; the final FROM of each Dockerfile names it. The base's
+  packages ship in the image as well. Where a runner entry above says "no
+  third-party component", it means the runner's own binaries, not its base.
+  hack/invariants/noticebases_test.go fails if a Dockerfile builds on a base
+  with no entry here, or is missing from its base's "Used by" list.
+
+  Every package in these bases is an unmodified distribution package with its
+  own copyright file under /usr/share/doc. Its corresponding source is the
+  source package of the same version in that distribution's archive: Debian's
+  (snapshot.debian.org keeps every version ever published) for the distroless
+  and Debian bases, Ubuntu's for the Ubuntu base. The exact versions are the
+  ones in the image's package database (/var/lib/dpkg/status.d on distroless,
+  /var/lib/dpkg/status on a full distribution) at the base digest the
+  Dockerfile pins, or, where a Dockerfile pins none, in the published image.
+
+  gcr.io/distroless/cc-debian13
+    Used by: Dockerfile (the operator image), runners/clockprobe,
+      runners/compute-smoke, runners/compute-smoke-sm10x, runners/cpu-bench,
+      runners/dcgm-diag, runners/gemm-sweep, runners/gemm-sweep-sm10x,
+      runners/gpu-burn, runners/gpudirect-storage, runners/host-health,
+      runners/memory-bw, runners/p2p-link-soak, runners/pcie-link-soak,
+      runners/power-swing, runners/thermal-soak, runners/vram-pattern,
+      runners/xpu-diag
+    - glibc (libc6)                   LGPL-2.1-or-later, dynamically linked and
+      unmodified, which LGPL 2.1 section 6 permits without relicensing.
+    - GCC 14 runtime (gcc-14-base, libgcc-s1, libgomp1, libstdc++6)
+                                      GPL-3.0-or-later WITH GCC-exception-3.1.
+      The GCC Runtime Library Exception lets these be shipped and linked
+      without imposing GPL terms on the rest of the image.
+    - base-files                      GPL; system data and configuration
+      files, no code that a binary links.
+    The GCC packages were read from the published clockprobe, compute-smoke,
+    dcgm-diag, gemm-sweep, gpu-burn, host-health, memory-bw and thermal-soak
+    images' package databases on 2026-12-23, linux/amd64 and linux/arm64.
+
+  gcr.io/distroless/cc-debian12
+    Used by: runners/memory-stress, runners/tcp-baseline
+    - glibc (libc6)                   LGPL-2.1-or-later, as above.
+    - GCC 12 runtime (gcc-12-base and its runtime libraries)
+                                      GPL-3.0-or-later WITH GCC-exception-3.1,
+      as above.
+    - base-files                      GPL, as above.
+    Read from the published memory-stress and tcp-baseline images on
+    2026-12-23.
+
+  gcr.io/distroless/static-debian12
+    Used by: runners/cpu-soak, runners/disk-io, runners/disk-soak,
+      runners/fingerprint-probe
+    - No C library and no GCC runtime: data and configuration packages only,
+      base-files (GPL) among them. The published disk-io image carries no
+      GCC runtime package (read 2026-12-23).
+
+  gcr.io/distroless/static-debian13
+    Used by: runners/memory-retention, runners/node-cycle, runners/redfish-oob
+    - No C library and no GCC runtime: data and configuration packages only,
+      base-files (GPL) among them.
+
+  debian:trixie-slim
+    Used by: runners/fabric-bw, runners/fabric-soak, runners/ib-write-bw
+    - A full Debian 13 distribution plus the packages each Dockerfile
+      installs. Its package list has not been recorded here yet (#1272).
+
+  ubuntu:24.04
+    Used by: runners/clockprobe-rocm, runners/compute-smoke-rocm,
+      runners/gemm-sweep-rocm, runners/gpu-burn-rocm, runners/gpudirect-rdma,
+      runners/hpl-mxp, runners/hpl-mxp-rocm, runners/memory-bw-rocm,
+      runners/nccl, runners/nccl-rocm, runners/p2p-link-soak-rocm,
+      runners/pcie-link-soak-rocm, runners/power-swing-rocm, runners/rvs-diag,
+      runners/thermal-soak-rocm, runners/vram-pattern-rocm
+    - A full Ubuntu 24.04 distribution plus the packages each Dockerfile
+      installs (runners/rvs-diag records its own; see its entry above). Its
+      package list has not been recorded here yet (#1272).
+
 Runner images are built multi-stage so the NVIDIA CUDA toolchain is used at build
-time only. Published runner images contain this project's Apache-2.0 binaries on a
-distroless base and no NVIDIA-licensed redistributable libraries; the driver
-library (libcuda.so.1) is injected at runtime from the host by the NVIDIA
+time only. Published runner images contain this project's Apache-2.0 binaries on
+one of the bases above and no NVIDIA-licensed redistributable libraries; the
+driver library (libcuda.so.1) is injected at runtime from the host by the NVIDIA
 Container Toolkit.
 
 No component of this project is licensed under a copyleft license (GPL/AGPL/
