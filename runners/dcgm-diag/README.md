@@ -66,7 +66,8 @@ Two rules about the level are deliberate and worth knowing before changing them:
   `Error` — no verdict, and a burn-in slot spent for nothing.
 
 The runner also imposes its own deadline at exactly `BURNIN_DURATION_SECONDS`.
-The pod's deadline sits 120s further out, so the runner's timer always fires
+The pod's deadline sits the test's `spec.deadlineGraceSeconds` further out (120 s
+unless the test sets it), so with any grace above zero the runner's timer fires
 first: it exits through the normal path with every metric it gathered, whereas
 the kubelet's deadline is a `SIGKILL` that publishes nothing.
 

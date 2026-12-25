@@ -37,7 +37,9 @@ created, by `disk-io`'s filesystem check (`fsbacking.go`, byte-identical in
 both runners): tmpfs, ramfs, overlay, any filesystem on an anonymous device
 (NFS, FUSE, …; btrfs, ZFS and bcachefs excepted), and a filesystem over a
 zram or brd RAM disk, and a loop device unless its backing file is on a real
-disk (fail closed: a backing file that cannot be followed is refused). Since Linux 6.6 tmpfs accepts `O_DIRECT`, so the open no
+disk (fail closed: a backing file that cannot be followed is refused, and a
+loop device over a block device is refused naming that device). btrfs and ZFS
+on a loop device are not detected and are soaked. Since Linux 6.6 tmpfs accepts `O_DIRECT`, so the open no
 longer refuses it; without the check a soak there verifies RAM for the whole
 window and reports a healthy disk. See `disk-io`'s README for the table.
 

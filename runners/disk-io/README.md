@@ -85,6 +85,7 @@ measured:
 | any filesystem on an anonymous device (major 0): NFS, FUSE, 9p, CIFS, hugetlbfs, … | no block device behind it on this node |
 | a filesystem over a `zram*` or `ram*` (brd) block device | memory with a block device's name; detected through `/sys/dev/block` when readable |
 | a filesystem on a loop device whose backing file is on any of the above, on another loop device, or cannot be resolved | the loop device is only as much a disk as the file behind it; followed through `/sys/block/loopN/loop/backing_file` |
+| a filesystem on a loop device whose backing is a block device rather than a file (`losetup /dev/loop0 /dev/nvme0n1p3`) | not followed; the refusal names the block device, so measure it by mounting it directly |
 | a target whose filesystem cannot be identified at all | refused rather than measured on trust |
 
 btrfs, ZFS and bcachefs give their mounts anonymous device numbers by design
@@ -94,7 +95,12 @@ A loop device whose backing file is on a real block device is measured. The
 backing path is the kernel's, in the node's mount namespace: when the
 container cannot see it (or it was deleted), the target is refused rather than
 guessed at — mount the node's disk directly through `spec.runner.hostPaths`
-instead. Not followed: a device-mapper or md device stacked on a loop device.
+instead. Not followed:
+
+- a device-mapper or md device stacked on a loop device;
+- btrfs or ZFS on a loop device. Their mounts carry anonymous device numbers
+  (major 0), so the loop device underneath is never seen: the target is
+  measured as btrfs or ZFS, whatever the loop device's backing file sits on.
 
 ## Contract
 

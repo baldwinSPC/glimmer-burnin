@@ -37,7 +37,9 @@ import (
 //   - a filesystem on a loop device is refused unless the loop device's
 //     backing file is itself on a real disk (loopCheck, below). Unlike the
 //     RAM-disk check this fails closed: a loop device whose backing file
-//     cannot be resolved is refused.
+//     cannot be resolved is refused, and so is one whose backing is a block
+//     device rather than a file (losetup /dev/loop0 /dev/nvme0n1p3), which is
+//     not followed and is named as what it is.
 //
 // A filesystem this does not recognise but that sits on a real block device
 // (f2fs, vfat on removable media, …) is measured: refusing it would be a
@@ -90,6 +92,52 @@ type fsIdentity struct {
 	// loop is what sits behind a loop device (resolveLoop); nil when the
 	// device is not a loop device, or when nothing followed it.
 	loop *loopBacking
+	// blockNode is set when the path is itself a block device node, not a
+	// file in a filesystem: the kernel name of that device (nvme0n1p3), or
+	// its major:minor when /sys/dev/block does not name it. A loop device's
+	// backing can be one (losetup /dev/loop0 /dev/nvme0n1p3), and then the
+	// statfs type and device number above are /dev's — devtmpfs, which
+	// reports tmpfs's magic — and say nothing about the device behind it.
+	blockNode string
+}
+
+// statInfo is what the platform probe reads about a path with statfs and
+// stat, before any of it is interpreted.
+type statInfo struct {
+	magic uint32 // statfs f_type
+	dev   uint64 // st_dev: the device the path lives on
+	mode  uint32 // st_mode
+	rdev  uint64 // st_rdev: the device a device node stands for
+}
+
+// File-type bits of st_mode, from include/uapi/linux/stat.h.
+const (
+	modeTypeMask  = 0o170000
+	modeBlockNode = 0o060000
+)
+
+// splitDev decodes a dev_t in the kernel's new_encode_dev layout, as glibc's
+// major() and minor() do.
+func splitDev(dev uint64) (major, minor uint64) {
+	return (dev>>8)&0xfff | (dev>>32)&0xfffff000, dev&0xff | (dev>>12)&0xffffff00
+}
+
+// identifyStat interprets a statInfo. devName names the block device behind a
+// major:minor from /sys/dev/block, or returns "" when it cannot. Pure apart
+// from devName, so every case is testable with injected reads on any platform.
+func identifyStat(si statInfo, devName func(major, minor uint64) string) fsIdentity {
+	id := fsIdentity{magic: si.magic}
+	id.devMajor, id.devMinor = splitDev(si.dev)
+	if id.devMajor != 0 {
+		id.blockDev = devName(id.devMajor, id.devMinor)
+	}
+	if si.mode&modeTypeMask == modeBlockNode {
+		major, minor := splitDev(si.rdev)
+		if id.blockNode = devName(major, minor); id.blockNode == "" {
+			id.blockNode = fmt.Sprintf("%d:%d", major, minor)
+		}
+	}
+	return id
 }
 
 func fsName(magic uint32) string {
@@ -110,6 +158,14 @@ func backingCheck(dir string, id fsIdentity) error {
 		"refused. Point the path at a directory on the node's own drive, mounted through spec.runner.hostPaths"
 	if why := notADisk(id); why != "" {
 		return fmt.Errorf("%s is on %s%s", dir, why, tail)
+	}
+	if lb := id.loop; isLoop(id) && lb != nil && lb.err == nil && lb.id.blockNode != "" {
+		// Not RAM and not a network, so the tail above would misstate it: the
+		// backing's own statfs is /dev's, which is why this is checked first.
+		return fmt.Errorf("%s is on %s over %s, a loop device whose backing is the block device %s (%s), "+
+			"not a file: a loop device stacked on a block device is not followed, so it is refused rather "+
+			"than measured through O_DIRECT on trust. Point the path at a directory on %s itself, mounted "+
+			"through spec.runner.hostPaths", dir, fsName(id.magic), id.blockDev, lb.file, lb.id.blockNode, lb.id.blockNode)
 	}
 	if why := loopCheck(id); why != "" {
 		return fmt.Errorf("%s is on %s%s", dir, why, tail)

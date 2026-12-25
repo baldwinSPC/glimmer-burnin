@@ -164,3 +164,132 @@ func TestALoopTargetBackedByTmpfsIsRefusedBeforeAnyWrite(t *testing.T) {
 		t.Errorf("the refusal created %s (%v)", fileName, err)
 	}
 }
+
+// mkdev encodes major:minor the way the kernel's new_encode_dev does, as stat
+// reports it.
+func mkdev(major, minor uint64) uint64 {
+	return minor&0xff | major&0xfff<<8 | (minor&^0xff)<<12 | (major&^0xfff)<<32
+}
+
+// overBlockDevice is ext4 on loop0, set up with losetup /dev/loop0
+// /dev/nvme0n1p3, identified through the same seams the runner uses: sysfs
+// names loop0's backing, and the backing path is stat'ed. That path is a block
+// device node on /dev, whose statfs is devtmpfs's — tmpfs's magic on major 0.
+func overBlockDevice(t *testing.T, devName func(major, minor uint64) string) fsIdentity {
+	t.Helper()
+	target := identifyStat(statInfo{magic: magicExt4, dev: mkdev(loopMajor, 0), mode: 0o040755}, devName)
+	if !isLoop(target) {
+		t.Fatalf("setup: target %+v is not on a loop device", target)
+	}
+	read := func(p string) ([]byte, error) {
+		if p == "/sys/block/loop0/loop/backing_file" {
+			return []byte("/dev/nvme0n1p3\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	identify := func(p string) (fsIdentity, error) {
+		if p != "/dev/nvme0n1p3" {
+			return fsIdentity{}, os.ErrNotExist
+		}
+		return identifyStat(statInfo{magic: magicTmpfs, dev: mkdev(0, 6), mode: 0o060660, rdev: mkdev(259, 3)}, devName), nil
+	}
+	target.loop = resolveLoop(target, "/sys/block", read, identify)
+	return target
+}
+
+// sysfsNames is /sys/dev/block on a node with loop0 and nvme0n1p3.
+func sysfsNames(major, minor uint64) string {
+	return map[[2]uint64]string{{loopMajor, 0}: "loop0", {259, 3}: "nvme0n1p3"}[[2]uint64{major, minor}]
+}
+
+// A LOOP DEVICE OVER A REAL BLOCK DEVICE IS REFUSED AS WHAT IT IS (#1256).
+//
+// The backing of losetup /dev/loop0 /dev/nvme0n1p3 is a device node, and the
+// filesystem it sits on is /dev's. Read as a file, that said the target "is on
+// tmpfs, which is RAM-backed" — the right outcome (Error, nothing written) for
+// a reason that sends an operator looking for a RAM disk that is not there.
+func TestALoopDeviceOverABlockDeviceNamesTheBlockDevice(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		devName func(major, minor uint64) string
+		names   string
+	}{
+		{"sysfs names it", sysfsNames, "(nvme0n1p3)"},
+		// /sys/dev/block unreadable for the device itself: still a refusal,
+		// naming the device by number.
+		{"sysfs does not name it", func(major, minor uint64) string {
+			if major == loopMajor {
+				return "loop0"
+			}
+			return ""
+		}, "(259:3)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := backingCheck("/scratch", overBlockDevice(t, tc.devName))
+			if err == nil {
+				t.Fatal("measured a loop device stacked on a block device, want a refusal")
+			}
+			msg := err.Error()
+			for _, want := range []string{"/scratch is on ext4 over loop0", "block device /dev/nvme0n1p3",
+				tc.names, "not followed", "O_DIRECT"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("refusal %q does not say %q", msg, want)
+				}
+			}
+			for _, wrong := range []string{"tmpfs", "RAM-backed", "memory"} {
+				if strings.Contains(msg, wrong) {
+					t.Errorf("refusal %q says %q: the backing is a block device, not RAM", msg, wrong)
+				}
+			}
+		})
+	}
+}
+
+// identifyStat marks a device node and only a device node; a regular file or
+// directory on devtmpfs is still tmpfs's magic and refused as such.
+func TestIdentifyStatMarksOnlyBlockDeviceNodes(t *testing.T) {
+	file := identifyStat(statInfo{magic: magicExt4, dev: mkdev(259, 2), mode: 0o100644}, func(uint64, uint64) string { return "nvme0n1p2" })
+	if file.blockNode != "" || file.devMajor != 259 || file.devMinor != 2 || file.blockDev != "nvme0n1p2" {
+		t.Errorf("regular file: %+v, want ext4 on 259:2 (nvme0n1p2) and no block node", file)
+	}
+	big := identifyStat(statInfo{magic: magicXFS, dev: mkdev(4095, 1048575)}, func(uint64, uint64) string { return "" })
+	if big.devMajor != 4095 || big.devMinor != 1048575 {
+		t.Errorf("large dev_t decoded as %d:%d, want 4095:1048575", big.devMajor, big.devMinor)
+	}
+	char := identifyStat(statInfo{magic: magicTmpfs, dev: mkdev(0, 6), mode: 0o020666, rdev: mkdev(1, 3)}, sysfsNames)
+	if char.blockNode != "" {
+		t.Errorf("character device marked as block node %q", char.blockNode)
+	}
+	if notADisk(char) == "" {
+		t.Error("a path on devtmpfs that is not a block device was not refused")
+	}
+}
+
+// The runner-level version: an Error, exit 3, nothing written or measured, and
+// the reason names the block device rather than tmpfs.
+func TestALoopTargetOverABlockDeviceIsRefusedBeforeAnyWrite(t *testing.T) {
+	buffered(t)
+	fakeFree(t)
+	orig := targetFS
+	t.Cleanup(func() { targetFS = orig })
+	id := overBlockDevice(t, sysfsNames)
+	targetFS = func(string) (fsIdentity, error) { return id, nil }
+
+	dir := t.TempDir()
+	var o outcome
+	out := captureStdout(t, func() {
+		o = measureDir(dir, measureConfig(), 3*time.Second)
+		report(health(), health(), []outcome{o})
+	})
+	if o.code != exitError || !strings.Contains(o.msg, "block device /dev/nvme0n1p3 (nvme0n1p3)") ||
+		strings.Contains(o.msg, "tmpfs") {
+		t.Fatalf("code %d (%s), want an Error naming the block device and not tmpfs", o.code, o.msg)
+	}
+	if o.write.bytes != 0 || o.read.bytes != 0 || o.randRan {
+		t.Errorf("the refusal still moved data: %+v", o)
+	}
+	assertNothingMeasured(t, "the loop-over-block-device refusal", out)
+	if _, err := os.Stat(filepath.Join(dir, fileName)); !os.IsNotExist(err) {
+		t.Errorf("the refusal created %s (%v)", fileName, err)
+	}
+}
