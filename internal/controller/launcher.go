@@ -122,6 +122,14 @@ func (l *podLauncher) Observe(ctx context.Context, attempt int32) (engine.Status
 		return l.end("", nil, machineryError(collisionMessage(pod, node)), advanceEffect{dirty: true}), nil
 	}
 
+	if effect, settled := r.cancelUnstarted(run, t, l.nodes(), pod); settled {
+		// A cancel, and the pod never started: nothing to wait for (#1281).
+		// Ahead of the deletion check: a pod that never ran measured nothing,
+		// however it is going.
+		l.effect = effect
+		return engine.Held, nil
+	}
+
 	if interruptedByDeletion(pod) {
 		// Deleted from outside while this attempt was running — issue #617.
 		// Whatever it says next is a runner being stopped, not a measurement.

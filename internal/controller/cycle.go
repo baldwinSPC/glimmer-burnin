@@ -442,6 +442,9 @@ func (r *BurnInRunReconciler) advanceCycleLoop(
 			return advanceRunning, advanceEffect{dirty: cordoned}, nil
 		}
 		if _, terminated, _, _ := podOutcome(pod); !terminated {
+			if effect, settled := r.cancelUnstarted(run, t, nodes, pod); settled {
+				return advancePending, effect, nil // a cancel before the baseline probe started (#1281)
+			}
 			if r.podOverdue(pod, &probe.Spec) {
 				return settle(runner.VerdictError, fmt.Sprintf("the fingerprint probe (%s) never completed within its window (last phase %q)%s — no verdict",
 					role, pod.Status.Phase, pendingDetail(pod)), pod, true)
