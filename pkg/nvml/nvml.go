@@ -34,13 +34,14 @@ type Return int
 
 // The nvmlReturn_t values this package branches on.
 const (
-	Success          Return = 0
-	ErrUninitialized Return = 1
-	ErrNotSupported  Return = 3
-	ErrNotFound      Return = 6
-	ErrFunctionMiss  Return = 13 // NVML_ERROR_FUNCTION_NOT_FOUND
-	ErrGPUIsLost     Return = 15
-	ErrUnknown       Return = 999
+	Success            Return = 0
+	ErrUninitialized   Return = 1
+	ErrInvalidArgument Return = 2
+	ErrNotSupported    Return = 3
+	ErrNotFound        Return = 6
+	ErrFunctionMiss    Return = 13 // NVML_ERROR_FUNCTION_NOT_FOUND
+	ErrGPUIsLost       Return = 15
+	ErrUnknown         Return = 999
 )
 
 // Device is an opaque handle a Lib hands out for one GPU. Its value means
@@ -70,6 +71,11 @@ type Lib interface {
 	DeviceByPCIBusID(busID string) (Device, Return)
 	// Temperature is nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU), °C.
 	Temperature(Device) (uint32, Return)
+	// HotspotTemperature is
+	// nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU_MAX), °C: the hottest
+	// part of the GPU die. NVML added the sensor in v615; an older driver
+	// answers INVALID_ARGUMENT for it.
+	HotspotTemperature(Device) (uint32, Return)
 	// PowerUsage is nvmlDeviceGetPowerUsage, milliwatts.
 	PowerUsage(Device) (uint32, Return)
 	// EccModeCurrent is the current mode from nvmlDeviceGetEccMode: 1 on, 0 off.
@@ -129,8 +135,13 @@ const (
 // only when Ecc is EccEnabled; otherwise they are left Failed with the mode as
 // the reason, and a caller decides from Ecc whether that is n/a.
 type Reading struct {
+	// TemperatureC is the die sensor (NVML_TEMPERATURE_GPU).
 	TemperatureC Value
-	PowerW       Value
+	// HotspotC is the hottest part of the die (NVML_TEMPERATURE_GPU_MAX).
+	// A driver whose NVML predates the sensor leaves it NotSupported, never
+	// a copy of TemperatureC.
+	HotspotC Value
+	PowerW   Value
 
 	Ecc    EccMode
 	EccWhy string // why Ecc is not EccEnabled
@@ -213,6 +224,7 @@ func (r *Reader) readOne(addr string) Reading {
 	var g Reading
 	g.TemperatureC = r.u32(r.lib.Temperature(dev))
 	g.TemperatureC.Why = prefix("nvmlDeviceGetTemperature", g.TemperatureC.Why)
+	g.HotspotC = r.hotspot(r.lib.HotspotTemperature(dev))
 	g.PowerW = r.u32(r.lib.PowerUsage(dev))
 	g.PowerW.Why = prefix("nvmlDeviceGetPowerUsage", g.PowerW.Why)
 	if g.PowerW.State == Read {
@@ -265,7 +277,7 @@ func (r *Reader) readOne(addr string) Reading {
 func allFailed(why string) Reading {
 	f := Value{State: Failed, Why: why}
 	return Reading{
-		TemperatureC: f, PowerW: f, Ecc: EccUnknown, EccWhy: why,
+		TemperatureC: f, HotspotC: f, PowerW: f, Ecc: EccUnknown, EccWhy: why,
 		EccCorrected: f, EccUncorrected: f, RemapPending: f, RemapFailure: f,
 		PCIeGen: f, PCIeGenMax: f, PCIeWidth: f, PCIeWidthMax: f,
 	}
@@ -284,6 +296,24 @@ func (r *Reader) classify(rc Return) Value {
 	default:
 		return Value{State: Failed, Why: r.lib.ErrorString(rc)}
 	}
+}
+
+// hotspotCall names the hotspot read in its reasons.
+const hotspotCall = "nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU_MAX)"
+
+// hotspot judges the NVML_TEMPERATURE_GPU_MAX read. NVML documents
+// INVALID_ARGUMENT for a sensorType it does not know, and the sensor is the
+// only argument that differs from the die read on the same handle, so from
+// this call it means the driver's NVML predates the sensor (v615): n/a, like
+// NOT_SUPPORTED. Every other error is a failed read.
+func (r *Reader) hotspot(v uint32, rc Return) Value {
+	if rc == ErrInvalidArgument {
+		return Value{State: NotSupported, Why: hotspotCall + ": " + r.lib.ErrorString(rc) +
+			": this driver's NVML predates the sensor (added in NVML v615)"}
+	}
+	out := r.u32(v, rc)
+	out.Why = prefix(hotspotCall, out.Why)
+	return out
 }
 
 func (r *Reader) u32(v uint32, rc Return) Value {
@@ -322,6 +352,8 @@ func errorString(rc Return) string {
 	switch rc {
 	case Success:
 		return "success"
+	case ErrInvalidArgument:
+		return "Invalid Argument"
 	case ErrNotSupported:
 		return "Not Supported"
 	case ErrFunctionMiss:

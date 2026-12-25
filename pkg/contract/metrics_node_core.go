@@ -88,7 +88,7 @@ func init() {
 		},
 		Metric{
 			Name: "nodeGpuJunctionTempC", Unit: UnitCelsius,
-			Description:  "the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction' today; NVIDIA's NVML temperature is the die sensor, not a hotspot, and is not folded here." + nodeAggregateNote,
+			Description:  "the hottest accelerator junction (hotspot) temperature during the window, sampled by the node, not by the runner. amdgpu hwmon 'junction'; NVIDIA: NVML_TEMPERATURE_GPU_MAX, the hottest part of the die (NVML v615 and later), read through NVML only and n/a where the driver or part lacks it. NVIDIA's die temperature (NVML_TEMPERATURE_GPU) is never folded here." + nodeAggregateNote,
 			Aggregation:  AggMax,
 			Combination:  CombineMax,
 			ThresholdUse: ThresholdUseAcceptance,
