@@ -102,9 +102,9 @@ threshold is written against.
 | `ecc_sbe_total` | `eccSbeTotal` | Correctable ECC errors during the test |
 | `ecc_dbe_total` | `eccDbeTotal` | Uncorrectable ECC errors during the test |
 | `elapsed_s` | `elapsedS` | Wall-clock seconds the diagnostic ran |
-| `tests_run` / `tests_warned` / `tests_not_run` / `tests_skipped` | `testsRun`, `testsWarned`, … | Subtest tallies. `testsWarned` is registered and gateable: a `Warn` subtest exits **0**, so a node DCGM warned about passes unless a profile gates it. `diag_warn_findings` carries what it said. See #323. |
-| `diag_pulse_test_passed` / `diag_memtest_passed` | `diagPulseTestPassed`, `diagMemtestPassed` | `1` when DCGM's level-4 `pulse_test` / `memtest` plugin passed on every GPU, `0` for any other outcome. **Absent** when the document has no result for that plugin, so a Required gate `Equal 1` fails closed on a run that never attempted it. See [Level-4 plugins by name](#level-4-plugins-by-name) |
-| `diag_pulse_test_result` / `diag_memtest_result` | `diagPulseTestResult`, `diagMemtestResult` | The same plugin's outcome as a word: `pass`, `fail`, `warn`, `skip` or `not_run`. Evidence |
+| `tests_run` / `tests_warned` / `tests_not_run` / `tests_skipped` | `testsRun`, `testsWarned`, … | Subtest tallies. `testsWarned` is registered and gateable: a `Warn` subtest exits **0**, so a node DCGM warned about passes unless a profile gates it. `diag_warn_findings` carries what it said. See #323. A subtest DCGM ran on some GPUs and skipped on others counts in both `tests_run` and `tests_skipped` and is named in `diag_skipped_subtests`, so the run is only partly checked and ends **Error** like any other partial skip (#1268). |
+| `diag_pulse_test_passed` / `diag_memtest_passed` | `diagPulseTestPassed`, `diagMemtestPassed` | `1` when DCGM's level-4 `pulse_test` / `memtest` plugin passed on every GPU, `0` for any other outcome, including a plugin that passed on some GPUs and was skipped on the rest (#1268). **Absent** when the document has no result for that plugin, so a Required gate `Equal 1` fails closed on a run that never attempted it. See [Level-4 plugins by name](#level-4-plugins-by-name) |
+| `diag_pulse_test_result` / `diag_memtest_result` | `diagPulseTestResult`, `diagMemtestResult` | The same plugin's outcome as a word: `pass`, `fail`, `warn`, `skip` or `not_run`. `skip` when DCGM skipped it on any GPU and no GPU did worse than pass. Evidence |
 | `diag_level` / `diag_level_source` | `diagLevel`, `diagLevelSource` | Which level ran, and whether it was asked for, derived, or replaced by named tests. `diag_level` is **absent** on a named-test run: no level was executed, and reporting one a profile could threshold on would describe a suite that was never asked for |
 | `diag_tests` | `diagTests` | The test list passed to `-r`, when tests were named instead of a level. Absent otherwise |
 | `diag_params` | `diagParams` | The exact `-p` string passed to `dcgmi`. Absent when none was |
@@ -231,7 +231,9 @@ In order, because the order *is* the policy:
 
 Per-GPU results are aggregated per subtest by severity, and the ordering there
 is a policy too: one failing GPU fails the test for the node, and a GPU whose
-result never arrived leaves the test **not run** rather than passed.
+result never arrived leaves the test **not run** rather than passed. A GPU DCGM
+skipped is not hidden by another GPU's pass: the subtest is also counted
+skipped, so the node is only partly checked (#1268).
 
 ### Skip conditions (exit 2)
 
@@ -264,7 +266,7 @@ from acceptance.
 | `BURNIN_DCGM_PORT` | `5555` | Port for the host engine this runner starts |
 | `BURNIN_NV_HOSTENGINE_ARGS` | `-n -b 127.0.0.1 -p <port>` | Full argv override. Bound to loopback deliberately: the host engine protocol is unauthenticated and this pod may run with `hostNetwork` |
 | `BURNIN_DCGM_SAMPLE_INTERVAL_SECONDS` | `5` | Field-sampling period |
-| `BURNIN_DCGM_STATS` | `0` | `1` passes `--statspath` and keeps DCGM's per-plugin statistics files as artifacts. Off by default. See [Keeping DCGM's statistics files](#keeping-dcgms-statistics-files) |
+| `BURNIN_DCGM_STATS` | `0` | `1` passes `--statspath` and keeps DCGM's per-plugin statistics files as artifacts. Off by default, and not passed to an external host engine. See [Keeping DCGM's statistics files](#keeping-dcgms-statistics-files) |
 | `BURNIN_DCGM_BIN`, `BURNIN_NV_HOSTENGINE_BIN` | `dcgmi`, `nv-hostengine` | Binary paths |
 
 ### Enabling gated plugins
@@ -395,18 +397,31 @@ opt-in** (maintainer decision, 2026-12-20, #370):
 
 With it set, the runner creates a private scratch directory, passes it as
 `--statspath`, and after the diagnostic re-emits each file DCGM wrote there as a
-fenced artifact named `dcgm-stats-<file>`. A runner's one channel into the
+fenced artifact named `dcgm-stats-<file>`. A file that is JSON is emitted
+compacted, on one line: DCGM pretty-prints about four lines per sample, and the
+operator reads only the last 2000 lines (and at most 1 MiB) of a runner's log,
+so a five-minute run on one GPU used to lose its earliest files (#1268). A runner's one channel into the
 run's results is its stdout, so that is where they go: `burnin run` files them
 under `artifacts/<test>/attempt-<N>/` in the results directory, where
 `SHA256SUMS` covers them like every other file, and the operator keeps them in
 the run's artifact ConfigMap. The scratch directory is removed afterwards.
 
 An index, `dcgm-stats-index.json`, is emitted every time stats were asked for.
-It lists every file DCGM wrote with its size and sha256 and, for a file not
-kept, why: over the 256 KiB per-artifact cap, a name or content the artifact
-channel cannot carry, or not a regular file. When DCGM wrote nothing it says so,
-and points out that with `BURNIN_DCGM_HOSTENGINE_ADDRESS` set DCGM resolves
-`--statspath` on the external host engine's filesystem, not in this container.
+It lists every file DCGM wrote with its size and sha256 (of the file as DCGM
+wrote it; `compacted` marks one whose artifact is the compacted form) and, for a
+file not kept, why: over the 256 KiB per-artifact cap, a name or content the
+artifact channel cannot carry, not a regular file, or past the stats' share of
+the log. The stats artifacts together take at most 1000 lines and 512 KiB, half
+of the operator's window, so the index, the metrics and the verdict after them
+always fit; a file that would go past that is left out and named as omitted,
+and the index never names as kept a file the operator's read would lose. When
+DCGM wrote nothing the index says so.
+
+**Only with a host engine the runner started.** DCGM checks `--statspath` on
+the host engine's side, so with `BURNIN_DCGM_HOSTENGINE_ADDRESS` set a directory
+in this container does not exist there and the diagnostic would end in an
+error with no subtest run. The runner then does not pass `--statspath`, and the
+index has no files and a note saying why (#1268).
 
 Evidence, never a verdict: setting this changes no metric and no exit code. A
 value other than `0` or `1` is refused before anything runs.

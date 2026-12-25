@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -230,5 +231,43 @@ func TestVersionMatrix(t *testing.T) {
 				t.Errorf("total/failed = %d/%d, want %d/%d", c.Total, c.Failed, row.total, row.failed)
 			}
 		})
+	}
+}
+
+// eightGPUDoc is a level-4 document from an 8-GPU node in which pulse_test and
+// memtest each passed on GPU 0 and were skipped on GPUs 1-7, the way DCGM
+// skips a single GPU whose free memory is too low.
+func eightGPUDoc() string {
+	var results []string
+	results = append(results, `{"entity_group":"GPU","entity_id":0,"status":"Pass"}`)
+	for i := 1; i < 8; i++ {
+		results = append(results, fmt.Sprintf(`{"entity_group":"GPU","entity_id":%d,"status":"Skip"}`, i))
+	}
+	r := strings.Join(results, ",")
+	return `{"DCGM Diagnostic":{"test_categories":[
+	  {"category":"Hardware","tests":[
+	    {"name":"pulse_test","results":[` + r + `]},
+	    {"name":"memtest","results":[` + r + `]}
+	  ]}]},
+	 "metadata":{"version":"4.5.2"}}`
+}
+
+// #1268: one Pass and seven Skip is not "passed on every GPU". The per-GPU max
+// ranks Skip below Pass, which reported memtest_passed=1, tests_skipped=0 and
+// exit 0 for a node seven of whose GPUs were never tested.
+func TestNamedPlugins_PassOnOneGPUSkipOnTheRestIsNotPassed(t *testing.T) {
+	rep := namedPluginReport(t, eightGPUDoc())
+	for key, want := range map[string]string{
+		keyPulseTestPassed: "0", keyMemtestPassed: "0",
+		keyPulseTestResult: "skip", keyMemtestResult: "skip",
+		keyTestsSkipped: "2", keyTestsRun: "2",
+	} {
+		if got, ok := rep.vals[key]; !ok || got != want {
+			t.Errorf("%s = %q (present %v), want %q", key, got, ok, want)
+		}
+	}
+	code, msg := runVerdict(t, eightGPUDoc(), 0, nil, "")
+	if code != exitError || !strings.Contains(msg, "SKIPPED") {
+		t.Errorf("verdict = %d %q, want Error naming the skipped subtests: the skipped GPUs were never tested", code, msg)
 	}
 }

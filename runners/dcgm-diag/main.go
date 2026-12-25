@@ -298,8 +298,15 @@ func run() int {
 
 	// Opt-in (#370): off by default, and then nothing below changes the
 	// command line or the output.
+	//
+	// Only for an engine this runner started (#1268): DCGM checks --statspath
+	// on the host engine's side, so a directory in this container means
+	// nothing to an external engine and would fail the diagnostic.
 	var statsErr error
-	if cfg.stats {
+	if cfg.stats && !cfg.startEngine {
+		logf("%s=1 but the host engine is external, so --statspath is not passed", envStats)
+	}
+	if cfg.stats && cfg.startEngine {
 		dir, err := os.MkdirTemp("", "dcgm-stats-")
 		if err != nil {
 			statsErr = err
@@ -371,7 +378,7 @@ func reportDiag(rep *report, res *diagResults) {
 	rep.setInt(keyTestsFailed, int64(c.Failed))
 	rep.setInt(keyTestsWarned, int64(c.Warned))
 	rep.setInt(keyTestsNotRun, int64(c.NotRun))
-	rep.setInt(keyTestsSkipped, int64(c.Skipped))
+	rep.setInt(keyTestsSkipped, int64(c.anySkipped()))
 	reportNamedPlugins(rep, res, c)
 }
 
@@ -512,10 +519,10 @@ func verdict(
 			// hardware this runner exists to qualify. The primary verdict above
 			// (excused, not a Fail) still comes first; this is the second fact,
 			// not a replacement for it.
-			if c.Skipped > 0 {
+			if c.anySkipped() > 0 {
 				reason += fmt.Sprintf(". Also, %d SKIPPED outright (%s) — if DCGM's allowlist gated "+
 					"them off, set BURNIN_DCGM_ALLOW=<plugin>,...",
-					c.Skipped, strings.Join(c.SkippedNames, ","))
+					c.anySkipped(), strings.Join(c.SkippedNames, ","))
 			}
 			detail := strings.Join(append(append([]string{}, c.ConfigFindings...), c.UnreadableFindings...), "; ")
 			reason += fmt.Sprintf(" — %s. Fix the configuration and re-run; this is deliberately not "+
@@ -551,7 +558,9 @@ func verdict(
 	// The all-skipped case never reaches here — Executed==0 returns Skip above,
 	// which is right for a kind that does not apply to this part at all. This is
 	// the PARTIAL case, where some of the node was checked and some was not.
-	if c.Skipped > 0 {
+	// A subtest DCGM ran on one GPU and skipped on the others is partial too
+	// (#1268): the GPUs it skipped were never tested.
+	if c.anySkipped() > 0 {
 		// The remedy comes BEFORE the reasons, because sanitize truncates the
 		// displayed message at 300 bytes and the reasons are already carried
 		// whole by diag_skip_reason. Naming BURNIN_DCGM_ALLOW pushed
@@ -563,7 +572,7 @@ func verdict(
 				"gated them off, set BURNIN_DCGM_ALLOW=<plugin>,... to pass -p "+
 				"<plugin>.is_allowed=true. Otherwise target the profile with a node selector rather "+
 				"than accepting an unverified pass. Reasons: %s",
-			c.Skipped, c.Total, c.Executed, orNone(strings.Join(res.skipReasons, "; "))))
+			c.anySkipped(), c.Total, c.Executed, orNone(strings.Join(res.skipReasons, "; "))))
 	}
 
 	if code != 0 {

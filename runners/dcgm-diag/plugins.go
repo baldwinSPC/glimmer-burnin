@@ -20,7 +20,9 @@ package main
 //   - <plugin>_result, the outcome as a word (pass, fail, warn, skip,
 //     not_run). A LABEL, so it is registered as Evidence.
 //   - <plugin>_passed, 1 when the outcome is pass and 0 for any other outcome
-//     DCGM reported. Gate it Equal 1.
+//     DCGM reported. Gate it Equal 1. The outcome is pass only when the plugin
+//     passed on EVERY GPU: passed on some and skipped on the rest is skip
+//     (#1268), so a gate on it cannot be met by one GPU of eight.
 //
 // BOTH ARE OMITTED when the document has no result for the plugin at all. That
 // is the fail-closed half: a Required gate on diagPulseTestPassed then fails a
@@ -65,7 +67,23 @@ func (r *diagResults) pluginOutcome(reduced string, excused map[string]bool) (st
 	if !found {
 		return "", false
 	}
+	// Passed on some GPUs and skipped on others is not "passed on every GPU"
+	// (#1268): the per-GPU max ranks Skip below Pass, so it is undone here.
+	if worst == statusPass && r.anySkipped(reduced) {
+		worst = statusSkip
+	}
 	return outcomeWord(worst), true
+}
+
+// anySkipped reports whether DCGM skipped any subtest whose name reduces to
+// reduced on at least one GPU.
+func (r *diagResults) anySkipped(reduced string) bool {
+	for name := range r.skippedOn {
+		if reduceKey(name) == reduced {
+			return true
+		}
+	}
+	return false
 }
 
 // outcomeWord is the label printed for a status. "not_run" rather than
