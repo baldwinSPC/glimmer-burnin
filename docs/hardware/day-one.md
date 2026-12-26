@@ -368,7 +368,7 @@ pages: R = RTX PRO 6000, B = B300, G = GB300, M = MI355X, H = Helios.
 | #944 | GPUDirect Storage soak | R3.11 (`gpudirect-storage`) | validates only on a host with GDS installed; without it the run Errors naming why |
 | #948 | fabric error and congestion counters per window | B3.9, B3.11, G3.6, M3.11 | validates: `fabric-soak` files the per-window series; the pinned `ib-write-bw` predates the counters, so build it from source |
 | #949 | one node telemetry sampler for every soak | every `burnin run` step | validates on bare metal; in a cluster the `node*` metrics need the node agent (`spec.nodeAgent`) |
-| #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; the Grace sensors need a `cpu-bench` run on a GB300 tray, which no step has yet |
+| #951 | host CPU under load, Grace sensors | R3.6 | validates the x86 half; `config/samples/predicted-gb300-tray-host.yaml` runs `cpu-bench` on a GB300 tray for the Grace sensors |
 | #952 | NVIDIA ECC and row remap around every runner, full-HBM soak | R3.3, B3.4, G3.3 | validates with the runners built from source; `config/samples/nvidia-memory-coverage.yaml` gates it |
 | #953 | ROCm RAS deltas per block around every runner | M3, M4 | validates: every `-rocm` runner reports per-block RAS deltas and fails on a rising uncorrectable count |
 | #954 | rack out-of-band telemetry under load | G3.1, H2.1 | validates the reads: shelf phase balance, supply input, fans and sensors against their own thresholds, tray cold-plate temperatures, CDU floors; a once-per-rack mode is not built, so a rack manager is read from every tray's pod |

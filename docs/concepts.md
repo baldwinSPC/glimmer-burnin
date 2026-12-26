@@ -189,8 +189,9 @@ the watch alone (#1274).
 One execution. This is where every knob with a facility consequence lives:
 `maxConcurrentNodes`, `force`, `retryOnErrorLimit`, `deadlineSeconds`,
 `suspend`, `cancel`, `baseline`, `ttlSecondsAfterFinished`. Individual tests
-and profiles can also set `deadlineGraceSeconds` to control how much grace time
-is added beyond a test's `durationSeconds` before its pod is deadlined.
+(including inline test specs in a profile) can also set `deadlineGraceSeconds`
+to control how much grace time is added beyond a test's `durationSeconds`
+before its pod is deadlined.
 
 `spec.target` selects the nodes, by `nodeNames` or by `nodeSelector`, and
 carries `tolerations` that are applied to every test pod so it can land on
