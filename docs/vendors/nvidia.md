@@ -161,7 +161,7 @@ runners.
   which is why `host-health` declares `eccUncorrectedLifetime=n/a`.
 - There is no `nvpmodel`-style discrete power mode to look up. The power and
   clock state a number was measured under can only be READ, at the time, which
-  is what [#544] is for.
+  is what [#544] added.
 - Per-rail power, energy counters and the PL1/PL2 caps are visible only through
   a third-party hwmon driver. `nvidia-smi` power is GPU-only. The widely quoted
   240 W is the external supply's rating against a SoC TDP of roughly 140 W.

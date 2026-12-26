@@ -783,7 +783,7 @@ docker build -t glimmer-burnin-host-health:dev runners/host-health
 ```
 
 Build args: `GO_IMAGE` (default `golang:1.26.12`, digest-pinned), `BASE_IMAGE`
-(default `gcr.io/distroless/cc-debian13`).
+(default `gcr.io/distroless/cc-debian13`, digest-pinned).
 
 The binary is pure Go with `CGO_ENABLED=0`, cross-compiled from
 `$BUILDPLATFORM`, so **both** `linux/amd64` and `linux/arm64` build natively on
