@@ -362,9 +362,8 @@ func prepare(cfg config) (prepared, int, string) {
 		return p, exitError, fmt.Sprintf("could not read /proc/net/route (%v), so the management-path guard "+
 			"cannot run; a burn-in must never saturate the interface the cluster is managed through", err)
 	}
-	selfNS, _ := os.Readlink("/proc/self/ns/net")
-	pid1NS, _ := os.Readlink("/proc/1/ns/net")
-	g := classifyRoute(netdev, defaultRouteIface(string(route)), cfg.domain != "", netnsFromLinks(selfNS, pid1NS))
+	ns, _ := hostNetns()
+	g := classifyRoute(netdev, defaultRouteIface(string(route)), cfg.domain != "", ns)
 	switch g.decision {
 	case routeIsManagement:
 		return p, exitSkip, g.reason

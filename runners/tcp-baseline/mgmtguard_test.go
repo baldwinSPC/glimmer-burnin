@@ -195,32 +195,85 @@ func TestAPodNamespaceIsUnjudgedRatherThanASingleNICNode(t *testing.T) {
 
 // The namespace signal itself. Only a POSITIVE reading may unlock the skip.
 func TestNetnsIsOnlyEstablishedPositively(t *testing.T) {
-	const initial = "net:[4026531840]"
-	const pod = "net:[4026532567]"
+	const (
+		legacy = "net:[4026531840]" // the initial netns before Linux 6.17
+		fixed  = "net:[4026531833]" // NET_NS_INIT_INO, Linux 6.17 and later
+		pod    = "net:[4026532567]"
+
+		oldKernel = "6.11.0-1014-nvidia"
+		newKernel = "7.0.0-1025-nvidia"
+	)
 
 	rows := []struct {
-		name, self, pid1 string
-		want             netnsKind
+		name, self, pid1, release string
+		want                      netnsKind
 	}{
-		{"host: initial namespace, PID 1 agrees", initial, initial, netnsHost},
-		{"host: initial namespace, no PID 1 visibility", initial, "", netnsHost},
+		{"host, old kernel: legacy inode, PID 1 agrees", legacy, legacy, oldKernel, netnsHost},
+		{"host, old kernel: legacy inode, no PID 1 visibility", legacy, "", oldKernel, netnsHost},
+
+		// #237: on 7.0 the host namespace reads 4026531833, and a host-network
+		// process was classified Unknown — a single-NIC node reported Error,
+		// with advice to set hostNetwork it already had, instead of Skip.
+		{"host, new kernel: fixed inode, no PID 1 visibility", fixed, "", newKernel, netnsHost},
+		{"host, new kernel: fixed inode, PID 1 agrees", fixed, fixed, newKernel, netnsHost},
+		// The fixed number is below the dynamic range on every kernel, so it
+		// is conclusive even when the release cannot be read.
+		{"fixed inode, unreadable release", fixed, "", "", netnsHost},
+
+		// On 6.17+ the legacy number is merely the first DYNAMIC inode, which
+		// a pod's namespace could be given. It must not vouch there.
+		{"legacy inode on a new kernel proves nothing", legacy, "", newKernel, netnsUnknown},
+		{"legacy inode on exactly 6.17", legacy, "", "6.17.0", netnsUnknown},
+		{"legacy inode, unreadable release", legacy, "", "", netnsUnknown},
+		{"legacy inode, garbage release", legacy, "", "not-a-kernel", netnsUnknown},
 
 		// The reported case: no hostPID, so PID 1 is the container's own init
 		// and the links AGREE while proving nothing. A match must not be read
 		// as evidence of the host namespace.
-		{"pod without hostPID: links agree but prove nothing", pod, pod, netnsUnknown},
+		{"pod without hostPID: links agree but prove nothing", pod, pod, newKernel, netnsUnknown},
 
-		// With hostPID, the mismatch is conclusive.
-		{"pod with hostPID: differs from init", pod, initial, netnsNotHost},
+		// With hostPID, the mismatch is conclusive, under either numbering.
+		{"pod with hostPID: differs from init (old kernel)", pod, legacy, oldKernel, netnsNotHost},
+		{"pod with hostPID: differs from init (new kernel)", pod, fixed, newKernel, netnsNotHost},
 
 		// Nothing readable at all fails closed rather than assuming the host.
-		{"no readable namespace", "", "", netnsUnknown},
-		{"no self link but a pid1 link", "", initial, netnsUnknown},
+		{"no readable namespace", "", "", newKernel, netnsUnknown},
+		{"no self link but a pid1 link", "", fixed, newKernel, netnsUnknown},
 	}
 	for _, r := range rows {
-		if got := netnsFromLinks(r.self, r.pid1); got != r.want {
-			t.Errorf("%s: netnsFromLinks(%q, %q) = %v, want %v", r.name, r.self, r.pid1, got, r.want)
+		if got := netnsFromLinks(r.self, r.pid1, r.release); got != r.want {
+			t.Errorf("%s: netnsFromLinks(%q, %q, %q) = %v, want %v",
+				r.name, r.self, r.pid1, r.release, got, r.want)
 		}
+	}
+}
+
+func TestKernelPredatesFixedNetnsInode(t *testing.T) {
+	for release, want := range map[string]bool{
+		"6.11.0-1014-nvidia":  true,
+		"6.16.9":              true,
+		"5.15.0-91-generic":   true,
+		"6.8.0-1015-nvidia\n": true,
+		"6.17.0":              false,
+		"6.17-rc1":            false,
+		"7.0.0-1025-nvidia":   false,
+		"":                    false,
+		"x.y":                 false,
+		"6":                   false,
+	} {
+		if got := kernelPredatesFixedNetnsInode(release); got != want {
+			t.Errorf("kernelPredatesFixedNetnsInode(%q) = %v, want %v", release, got, want)
+		}
+	}
+}
+
+// End to end through the guard: the hardware case from #237. A host-network
+// process on a 7.0 kernel whose only route to the peer is the management
+// interface must be a declared Skip, not an Error.
+func TestSingleNICNodeOnANewKernelSkips(t *testing.T) {
+	ns := netnsFromLinks("net:[4026531833]", "", "7.0.0-1025-nvidia")
+	if got := classifyRoute("wlan0", "wlan0", false, ns); got.decision != routeIsManagement {
+		t.Fatalf("decision = %v, want routeIsManagement (Skip): %s", got.decision, got.reason)
 	}
 }
 

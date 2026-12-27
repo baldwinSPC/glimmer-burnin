@@ -99,7 +99,8 @@ func TestHandshakeEndToEndOnAFabricLikeAddress(t *testing.T) {
 	done := make(chan guardResult, 1)
 	errCh := make(chan error, 1)
 	go func() {
-		v, err := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		v, stop, err := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		stop()
 		done <- v
 		errCh <- err
 	}()
@@ -125,7 +126,7 @@ func TestHandshakeRelaysARefusalToTheClient(t *testing.T) {
 	// "the author named it" branch, deterministic regardless of what
 	// interfaces this test machine actually has.
 	port := freePort(t)
-	go func() { _, _ = runGuardListener(port, 5*time.Second, "wlan0", "wlan0", netnsHost) }()
+	go func() { _, _, _ = runGuardListener(port, 5*time.Second, "wlan0", "wlan0", netnsHost) }()
 
 	v, err := dialGuard(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 5*time.Second)
 	if err != nil {
@@ -146,7 +147,8 @@ func TestServeGuardIgnoresABareProbeConnection(t *testing.T) {
 	port := freePort(t)
 	resultCh := make(chan guardResult, 1)
 	go func() {
-		v, _ := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		v, stop, _ := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		stop()
 		resultCh <- v
 	}()
 
@@ -177,12 +179,111 @@ func TestServeGuardIgnoresABareProbeConnection(t *testing.T) {
 func TestServeGuardTimesOutRatherThanHangingForever(t *testing.T) {
 	port := freePort(t)
 	start := time.Now()
-	_, err := runGuardListener(port, 500*time.Millisecond, "", "wlan0", netnsHost)
+	_, _, err := runGuardListener(port, 500*time.Millisecond, "", "wlan0", netnsHost)
 	if err == nil {
 		t.Fatal("runGuardListener returned no error after its deadline with no peer ever connecting")
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Errorf("took %s to give up after a 500ms budget", elapsed)
+	}
+}
+
+// #237, found on hardware: a client that is retried against a server which
+// is still up must find the guard again. The guard port used to close after
+// its first client, so the retry was refused at the guard after its whole
+// wait while iperf3 was still listening behind it.
+func TestGuardKeepsAnsweringClientsAfterTheFirst(t *testing.T) {
+	port := freePort(t)
+	type out struct {
+		v    guardResult
+		stop func()
+		err  error
+	}
+	first := make(chan out, 1)
+	go func() {
+		v, stop, err := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		first <- out{v, stop, err}
+	}()
+
+	peers := mustPeers(t, "127.0.0.1")
+	if v, err := dialGuard(peers, "127.0.0.1", port, 5*time.Second); err != nil || !v.ok {
+		t.Fatalf("first client: verdict %+v, err %v", v, err)
+	}
+	r := <-first
+	if r.err != nil || r.v.decision != routeOK {
+		t.Fatalf("server: decision %v, err %v", r.v.decision, r.err)
+	}
+
+	// The server has moved on to running iperf3. Retried clients, and a bare
+	// readinessProbe between them, must all still be answered.
+	for i := 2; i <= 3; i++ {
+		v, err := tryGuardHandshake(peers, "127.0.0.1", port)
+		if err != nil {
+			t.Fatalf("client %d against the same server: %v", i, err)
+		}
+		if !v.ok {
+			t.Fatalf("client %d: verdict %+v, want ok", i, v)
+		}
+		probe, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
+		if err != nil {
+			t.Fatalf("readiness probe after client %d refused: %v", i, err)
+		}
+		probe.Close()
+	}
+
+	// stop is what ends it: the port is closed once the server is done.
+	r.stop()
+	if _, err := tryGuardHandshake(peers, "127.0.0.1", port); err == nil {
+		t.Fatal("the guard still answered after stop")
+	}
+}
+
+// A later client is judged from its OWN connection, not waved through on the
+// first client's verdict. Exercised through keepServingGuard directly, with a
+// management interface that owns loopback, so the later hello is refused.
+func TestLaterClientsAreClassifiedAfresh(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// The explicit override names the management interface: the
+		// deterministic refusal, as in TestHandshakeRelaysARefusalToTheClient.
+		keepServingGuard(ln, "wlan0", "wlan0", netnsHost)
+	}()
+	defer func() { ln.Close(); <-done }()
+
+	v, err := tryGuardHandshake(mustPeers(t, "127.0.0.1"), "127.0.0.1", port)
+	if err != nil {
+		t.Fatalf("later client: %v", err)
+	}
+	if v.ok {
+		t.Fatal("a later client on the management interface was allowed")
+	}
+}
+
+// A refusal still closes the port: the server exits rather than run iperf3,
+// so there is nothing for a retry to reach and nothing to keep open.
+func TestGuardClosesAfterARefusal(t *testing.T) {
+	port := freePort(t)
+	first := make(chan error, 1)
+	go func() {
+		_, stop, err := runGuardListener(port, 5*time.Second, "wlan0", "wlan0", netnsHost)
+		stop()
+		first <- err
+	}()
+	peers := mustPeers(t, "127.0.0.1")
+	if v, err := dialGuard(peers, "127.0.0.1", port, 5*time.Second); err != nil || v.ok {
+		t.Fatalf("first client: verdict %+v, err %v; want a refusal", v, err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tryGuardHandshake(peers, "127.0.0.1", port); err == nil {
+		t.Fatal("the guard port stayed open after a refusal")
 	}
 }
 
@@ -196,7 +297,8 @@ func TestDialGuardRetriesAcrossTheOrderingGap(t *testing.T) {
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		close(ready)
-		_, _ = runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		_, stop, _ := runGuardListener(port, 5*time.Second, "", "wlan0", netnsHost)
+		stop()
 	}()
 
 	start := time.Now()

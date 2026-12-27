@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -78,29 +79,47 @@ const (
 	netnsNotHost
 )
 
-// initialNetnsLink is what /proc/self/ns/net reads as in the host's network
-// namespace. The initial namespace's inode is fixed at boot on every mainstream
-// kernel.
+// The host's network namespace is recognised by the inode /proc/self/ns/net
+// links to, and which inode that is depends on the kernel (#237).
 //
-// This is CONVENTION and not kernel ABI, which is precisely why it is used only
-// as a POSITIVE signal. If a kernel ever numbered the initial namespace
-// differently, netnsFromLinks reports Unknown and the guard errors where it
-// would have skipped: a node reported unjudged and retried, which is
-// survivable. Trusting the constant in the other direction would let a pod
-// namespace pass itself off as a single-NIC node, which is the bug being fixed.
-const initialNetnsLink = "net:[4026531840]"
+//   - Since Linux 6.17 the initial network namespace has a FIXED inode from
+//     procfs's reserved range: NET_NS_INIT_INO = 0xEFFFFFF9 (4026531833),
+//     declared in include/uapi/linux/nsfs.h and aliased as PROC_NET_INIT_INO
+//     in include/linux/proc_ns.h ("netns: use stable inode number for initial
+//     mount ns"). That number sits below PROC_DYNAMIC_FIRST (0xF0000000), so
+//     no other namespace can ever be given it, on any kernel — it is
+//     conclusive on its own.
+//
+//   - Before 6.17 the initial network namespace took a DYNAMIC inode, and on
+//     every mainstream kernel it was the first one handed out:
+//     PROC_DYNAMIC_FIRST itself, 4026531840. That is convention, not ABI, and
+//     on 6.17 and later it is just the first dynamic inode — which a pod's
+//     namespace could be given. So it is trusted only on a kernel whose
+//     release says it predates the fixed number.
+//
+// Both are used only as a POSITIVE signal. A kernel that numbers the initial
+// namespace some other way makes netnsFromLinks report Unknown, and the guard
+// errors where it would have skipped: a node reported unjudged and retried,
+// which is survivable. Trusting a number in the other direction would let a
+// pod namespace pass itself off as a single-NIC node (#285).
+const (
+	fixedInitNetnsLink  = "net:[4026531833]" // NET_NS_INIT_INO, Linux >= 6.17
+	legacyInitNetnsLink = "net:[4026531840]" // PROC_DYNAMIC_FIRST, Linux < 6.17
+)
 
-// netnsFromLinks classifies the namespace from two /proc readlink results.
+// netnsFromLinks classifies the namespace from two /proc readlink results and
+// the running kernel's release (/proc/sys/kernel/osrelease).
 //
-// It takes the resolved links rather than reading them, so the reasoning is
+// It takes the resolved values rather than reading them, so the reasoning is
 // testable on a laptop, in CI and inside a container — none of which can
 // arrange all the cases it has to get right.
 //
 // selfLink is /proc/self/ns/net; pid1Link is /proc/1/ns/net, which is evidence
 // ONLY when the pod shares the host's PID namespace. When it does not, PID 1 is
 // the container's own init: the two links agree while proving nothing, so a
-// match is deliberately not treated as establishing the host namespace.
-func netnsFromLinks(selfLink, pid1Link string) netnsKind {
+// match is deliberately not treated as establishing the host namespace. (It is
+// also unreadable to a non-root process, so it can never be the only signal.)
+func netnsFromLinks(selfLink, pid1Link, kernelRelease string) netnsKind {
 	if selfLink == "" {
 		return netnsUnknown
 	}
@@ -109,10 +128,52 @@ func netnsFromLinks(selfLink, pid1Link string) netnsKind {
 		// conclusive negative available.
 		return netnsNotHost
 	}
-	if selfLink == initialNetnsLink {
+	switch selfLink {
+	case fixedInitNetnsLink:
 		return netnsHost
+	case legacyInitNetnsLink:
+		if kernelPredatesFixedNetnsInode(kernelRelease) {
+			return netnsHost
+		}
 	}
 	return netnsUnknown
+}
+
+// kernelPredatesFixedNetnsInode reports whether a kernel release string
+// ("6.11.0-1014-nvidia", "7.0.0-1025-nvidia") is older than 6.17, the release
+// that fixed the initial network namespace's inode. Anything it cannot parse
+// is answered false: an unknown kernel does not get to vouch for the legacy
+// number, and the guard fails closed.
+func kernelPredatesFixedNetnsInode(release string) bool {
+	parts := strings.SplitN(strings.TrimSpace(release), ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return false
+	}
+	minorDigits := parts[1]
+	for i, r := range minorDigits {
+		if r < '0' || r > '9' {
+			minorDigits = minorDigits[:i]
+			break
+		}
+	}
+	minor, err := strconv.Atoi(minorDigits)
+	if err != nil {
+		return false
+	}
+	return major < 6 || (major == 6 && minor < 17)
+}
+
+// hostNetns reads what netnsFromLinks needs from /proc and classifies it,
+// returning the self link too so callers can record it.
+func hostNetns() (netnsKind, string) {
+	selfNS, _ := os.Readlink("/proc/self/ns/net")
+	pid1NS, _ := os.Readlink("/proc/1/ns/net")
+	release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return netnsFromLinks(selfNS, pid1NS, string(release)), selfNS
 }
 
 // classifyRoute decides whether traffic to peer would cross the management path.
