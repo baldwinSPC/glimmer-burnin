@@ -29,7 +29,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -261,7 +260,7 @@ func runClient(peers *peerAllowlist, peerHost, peerNode string, port, guardPort,
 	// The handshake, before anything iperf3-shaped: the server cannot classify
 	// its own path until a real peer exists to classify it FROM (#482), and
 	// this is that peer's arrival. dialGuard retries across the same ordering
-	// gap waitForListener already tolerates below.
+	// gap iperf3Connecting tolerates below.
 	v, err := dialGuard(peers, peerHost, guardPort, time.Duration(connectWaitSeconds)*time.Second)
 	if err != nil {
 		return fin(exitError, "could not complete the management-path handshake with %s:%d (node %s): %v",
@@ -278,30 +277,16 @@ func runClient(peers *peerAllowlist, peerHost, peerNode string, port, guardPort,
 		return fin(exitError, "server (node %s) declared its path unsafe: %s", peerNode, v.reason)
 	}
 
-	// Wait for the server's listener before measuring anything.
-	//
-	// THIS is the retry, and it has to be here rather than in iperf3's own
-	// flags: --connect-timeout bounds ONE attempt, and a connection to a port
-	// nothing is listening on is refused immediately with an RST, so the
-	// timeout never elapses and iperf3 exits at once. Without this loop a
-	// client that starts before its server dies instantly with "unable to
-	// connect" — the exact failure mode this design exists to avoid, and one
-	// that reads to an operator like a fabric fault.
-	//
-	// Start ordering is not guaranteed on either dispatcher: in a cluster the
-	// operator gates on the server pod being Ready, which without a
-	// readinessProbe only means the container started, and on bare metal the
-	// ordering is whatever a human or a script did.
-	if err := waitForListener(peers, peerHost, port, time.Duration(connectWaitSeconds)*time.Second); err != nil {
-		return fin(exitError, "no listener on %s:%d after %ds (node %s): %v — the server end never came up, "+
-			"which is a statement about this run and not about the link",
-			peerHost, port, connectWaitSeconds, peerNode, err)
-	}
-
 	streams, why := chooseStreams(peers, peerHost)
 	logf("tcp-baseline: %d parallel stream(s) (%s)", streams, why)
 
-	out, err := runIperf(peerHost, port, duration, streams)
+	// The guard's OK is sent BEFORE the server starts iperf3, so the first
+	// attempt can still land before iperf3's listener is bound, and right
+	// after a killed test iperf3 briefly resets its listener as well. Both
+	// show up as a refused connect, which iperf3Connecting retries — see its
+	// doc comment for why that is the wait, and why nothing else touches
+	// iperf3's port first.
+	out, err := iperf3Connecting(peerHost, port, duration, streams, time.Duration(connectWaitSeconds)*time.Second)
 	if len(out) > 0 {
 		// Echoed to stderr so a failure is diagnosable from pod logs without
 		// re-running anything, and never to stdout, where it would be parsed
@@ -362,8 +347,8 @@ func runIperf(peerHost string, port, duration, streams int) (string, error) {
 		"--parallel", strconv.Itoa(streams),
 		"--json",
 		// Bounds the connection attempt itself. The RETRY that lets a client
-		// survive starting first is waitForListener, above — see the note
-		// there for why a flag cannot do that job.
+		// survive starting first is iperf3Connecting — see the note there for
+		// why a flag cannot do that job.
 		"--connect-timeout", strconv.Itoa(connectTimeoutMs),
 	}
 	cmd := exec.Command("iperf3", args...)
@@ -399,36 +384,64 @@ const connectTimeoutMs = 30000
 // fabric faults.
 const connectWaitSeconds = 120
 
-// waitForListener polls until the peer accepts a TCP connection.
+// iperf3Connecting runs the iperf3 client, and runs it again while iperf3
+// reports that its connection was refused, until within has passed.
 //
-// A dial and an immediate close: it proves a listener is bound without sending
-// anything iperf3 would have to interpret. The polling interval is short
-// because the wait is usually near-zero — the server is normally already up,
-// and this loop is here for the case where it is not. A host that is not the
-// scheduled peer is refused at once rather than polled.
-func waitForListener(peers *peerAllowlist, host string, port int, within time.Duration) error {
+// THIS is the wait for the server's listener, and it has to be in the runner
+// rather than in iperf3's own flags: --connect-timeout bounds ONE attempt, and
+// a connection to a port nothing is listening on is refused immediately with
+// an RST, so the timeout never elapses and iperf3 exits at once. Without this
+// loop a client that starts before its server dies instantly with "unable to
+// connect" — the exact failure mode this design exists to avoid, and one that
+// reads to an operator like a fabric fault. Start ordering is not guaranteed
+// on either dispatcher, and the guard's OK goes out before the server starts
+// iperf3.
+//
+// The wait is iperf3's own connect, never a bare probe of iperf3's port. The
+// iperf3 server takes any connection to its port as a test attempt: one that
+// closes without sending a cookie makes it log "unable to receive cookie" and
+// reset its listener. The client's real connect, a few milliseconds behind
+// such a probe, could land in that gap and be refused. That was seen on
+// hardware, a retried client right after a killed test (#237).
+//
+// Only a refusal is retried. A refused connect never reached iperf3's test
+// logic, so retrying it cannot disturb the server. Any other error — the
+// server busy with another test, a timeout, a test that started and broke —
+// is returned at once, for the caller to report.
+func iperf3Connecting(peerHost string, port, duration, streams int, within time.Duration) (string, error) {
 	deadline := time.Now().Add(within)
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-
-	var last error
+	addr := net.JoinHostPort(peerHost, strconv.Itoa(port))
 	for attempt := 1; ; attempt++ {
-		conn, err := peers.dial("tcp", host, port, 5*time.Second)
-		if errors.Is(err, errPeerRefused) {
-			return err
-		}
-		if err == nil {
-			_ = conn.Close()
+		out, err := runIperf(peerHost, port, duration, streams)
+		if !connectRefused(out) {
 			if attempt > 1 {
-				logf("tcp-baseline: listener on %s appeared after %d attempt(s)", addr, attempt)
+				logf("tcp-baseline: iperf3 connected to %s after %d attempt(s)", addr, attempt)
 			}
-			return nil
+			return out, err
 		}
-		last = err
 		if time.Now().After(deadline) {
-			return last
+			// The server end never came up, which is a statement about this
+			// run and not about the link.
+			if err == nil {
+				err = fmt.Errorf("iperf3 exited 0 but reported %q", "connection refused")
+			}
+			return out, fmt.Errorf("iperf3's connect to %s was still refused after %d attempt(s) over %v: %w",
+				addr, attempt, within, err)
 		}
+		logf("tcp-baseline: iperf3's connect to %s was refused (attempt %d); retrying", addr, attempt)
 		time.Sleep(time.Second)
 	}
+}
+
+// connectRefused reports whether iperf3's JSON says its connect was refused.
+// iperf3 puts strerror after its own text ("unable to connect to server ...:
+// Connection refused"), and the wording before it differs between versions.
+func connectRefused(out string) bool {
+	res, err := parseIperf(out)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(res.Error), "connection refused")
 }
 
 // iperfResult is the part of iperf3's JSON this runner reads.

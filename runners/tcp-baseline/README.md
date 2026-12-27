@@ -160,6 +160,14 @@ elapses and iperf3 exits at once. Without the wait, a client that starts first
 dies instantly with "unable to connect" — which reads to an operator like a
 fabric fault, and is exactly what this runner exists to stop people misreading.
 
+The wait is iperf3's own connect, run again while it is refused; the client
+never opens a bare connection to iperf3's port first. The iperf3 server takes
+any connection to its port as a test attempt, and one that closes without
+sending anything makes it reset its listener ("unable to receive cookie"), so
+a probe ahead of the real connect could get that connect refused. Only a
+refusal is retried: a busy server, a timeout or a test that broke partway is
+reported at once, as an Error.
+
 Declare a `readinessProbe` on the server naming `TCP_BASELINE_GUARD_PORT`
 (5202 by default) — **not** `TCP_BASELINE_PORT`. The operator will not create
 the client pod until the server is Ready, but iperf3's own port does not open

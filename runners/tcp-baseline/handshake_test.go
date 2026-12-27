@@ -73,8 +73,7 @@ func TestClassifyHandshakeWithNoLocalAddressFailsClosed(t *testing.T) {
 
 // ── the wire protocol, against real loopback sockets ────────────────────────
 
-// freePort grabs an OS-assigned port and releases it immediately, the same
-// pattern main_test.go already uses for waitForListener's own tests.
+// freePort grabs an OS-assigned port and releases it immediately.
 func freePort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -93,6 +92,26 @@ func freePort(t *testing.T) int {
 // OS-reading half is four lines of glue over already-tested primitives
 // (os.ReadFile, defaultRouteIface, os.Readlink, netnsFromLinks) and is not
 // itself given a direct test, matching guardPath's existing precedent.
+
+// waitForPort waits until something accepts on 127.0.0.1:port. The guard
+// port tolerates a bare connect-and-close (that is what it is tested for
+// below); iperf3's port does not, so the runner itself never does this.
+func waitForPort(t *testing.T, port int, within time.Duration) {
+	t.Helper()
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	deadline := time.Now().Add(within)
+	for {
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("nothing listening on %s after %v: %v", addr, within, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 func TestHandshakeEndToEndOnAFabricLikeAddress(t *testing.T) {
 	port := freePort(t)
@@ -152,11 +171,8 @@ func TestServeGuardIgnoresABareProbeConnection(t *testing.T) {
 		resultCh <- v
 	}()
 
-	// The listener's own goroutine start-up is otherwise a race; wait for it
-	// exactly as a real client would (waitForListener, from main.go).
-	if err := waitForListener(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second); err != nil {
-		t.Fatalf("guard listener never came up: %v", err)
-	}
+	// The listener's own goroutine start-up is otherwise a race.
+	waitForPort(t, port, 2*time.Second)
 
 	// The bare probe: connect, then close without writing anything.
 	probe, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 2*time.Second)
