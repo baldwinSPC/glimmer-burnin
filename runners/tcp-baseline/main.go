@@ -174,9 +174,7 @@ func guardPath(peers *peerAllowlist, peerHost string) (int, bool) {
 	// Which network namespace this is, established positively where it can be.
 	// The routing table above describes whatever namespace we are in, and in a
 	// pod that is the pod's — see netnsKind (#285).
-	selfNS, _ := os.Readlink("/proc/self/ns/net")
-	pid1NS, _ := os.Readlink("/proc/1/ns/net")
-	ns := netnsFromLinks(selfNS, pid1NS)
+	ns, selfNS := hostNetns()
 	if selfNS != "" {
 		metric("tcpNetNamespace", selfNS)
 	}
@@ -213,7 +211,8 @@ func guardPath(peers *peerAllowlist, peerHost string) (int, bool) {
 func runServer(port, guardPort, duration int, peerNode string) int {
 	logf("tcp-baseline: server guard on :%d, peer node %s", guardPort, peerNode)
 
-	verdict, err := serveGuard(guardPort, time.Duration(connectWaitSeconds)*time.Second)
+	verdict, stopGuard, err := serveGuard(guardPort, time.Duration(connectWaitSeconds)*time.Second)
+	defer stopGuard()
 	if err != nil {
 		return fin(exitError, "%v", err)
 	}

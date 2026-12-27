@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,11 +59,15 @@ type guardVerdict struct {
 // refuse. Every non-hello connection — a health probe, or a stray connect —
 // is closed and ignored rather than treated as the peer; only a real hello
 // can end the wait, which is what keeps a probe from being able to consume
-// the one classification this pod will ever make.
-func serveGuard(guardPort int, within time.Duration) (guardResult, error) {
+// the classification that decides whether iperf3 starts at all.
+//
+// After an OK verdict the port stays open and keeps answering hellos until
+// the returned stop function is called, so a retried client finds the guard
+// as well as iperf3 (#237). The caller defers stop.
+func serveGuard(guardPort int, within time.Duration) (guardResult, func(), error) {
 	route, err := os.ReadFile("/proc/net/route")
 	if err != nil {
-		return guardResult{}, fmt.Errorf("could not read /proc/net/route (%v), so the management-path guard "+
+		return guardResult{}, func() {}, fmt.Errorf("could not read /proc/net/route (%v), so the management-path guard "+
 			"cannot run. This image is Linux-only and needs the host network namespace; a burn-in must never "+
 			"saturate the interface the cluster is managed through, so it refuses rather than guesses", err)
 	}
@@ -71,9 +76,7 @@ func serveGuard(guardPort int, within time.Duration) (guardResult, error) {
 	// Established once, up front — see netnsKind (#285). The routing table
 	// above describes whatever namespace we are in, and in a pod that is the
 	// pod's.
-	selfNS, _ := os.Readlink("/proc/self/ns/net")
-	pid1NS, _ := os.Readlink("/proc/1/ns/net")
-	ns := netnsFromLinks(selfNS, pid1NS)
+	ns, selfNS := hostNetns()
 	if selfNS != "" {
 		metric("tcpNetNamespace", selfNS)
 	}
@@ -95,16 +98,48 @@ func serveGuard(guardPort int, within time.Duration) (guardResult, error) {
 // is Linux-only and /proc/net/route does not exist on the machine most of
 // these tests run on, the same reason classifyRoute (mgmtguard.go) takes its
 // inputs rather than reading them.
-func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string, ns netnsKind) (guardResult, error) {
+//
+// It returns the FIRST real client's verdict. When that verdict lets iperf3
+// start, the guard port does not close with it: the listener keeps answering
+// hellos for the server's lifetime (see keepServingGuard), and the returned
+// stop function closes it. On any other outcome the port is already closed
+// and stop is a no-op.
+func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string,
+	ns netnsKind) (guardResult, func(), error) {
+	noop := func() {}
 	//nolint:gosec // the peer pod reaches this over the pod network; there is no single interface to bind
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", guardPort))
 	if err != nil {
-		return guardResult{}, fmt.Errorf("could not bind the guard rendezvous port :%d (%v): the "+
+		return guardResult{}, noop, fmt.Errorf("could not bind the guard rendezvous port :%d (%v): the "+
 			"accept-then-classify handshake needs it to learn which interface the peer actually reaches "+
 			"this node through", guardPort, err)
 	}
-	defer func() { _ = ln.Close() }()
 
+	result, err := awaitFirstHello(ln, guardPort, within, explicit, mgmt, ns)
+	if err != nil || result.decision != routeOK {
+		_ = ln.Close()
+		return result, noop, err
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		keepServingGuard(ln, explicit, mgmt, ns)
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			_ = ln.Close()
+			<-done
+		})
+	}
+	return result, stop, nil
+}
+
+// awaitFirstHello accepts until a real client speaks guardHello or the
+// deadline passes, and answers that client with the verdict.
+func awaitFirstHello(ln net.Listener, guardPort int, within time.Duration, explicit, mgmt string,
+	ns netnsKind) (guardResult, error) {
 	deadline := time.Now().Add(within)
 	for {
 		remaining := time.Until(deadline)
@@ -144,6 +179,68 @@ func runGuardListener(guardPort int, within time.Duration, explicit, mgmt string
 		respondGuard(conn, result)
 		_ = conn.Close()
 		return result, nil
+	}
+}
+
+// keepServingGuard answers every later hello until the listener is closed.
+//
+// A client is retried on its own — a restarted client pod, or an operator
+// retry against a server that is still up — and each retry starts with the
+// handshake. When the guard port closed after its first client, that retry
+// was refused at the guard while iperf3 sat listening behind it, and the
+// client reported Error after its whole wait (#237). Closing it also made the
+// server's readinessProbe, which names this port, fail for the rest of the
+// run.
+//
+// Each later hello is classified afresh from ITS OWN connection, by the same
+// rule as the first, so a retry that arrives over the management interface is
+// still refused even though an earlier client was allowed. Metrics are not
+// re-recorded: the run's record describes the path the first verdict judged.
+func keepServingGuard(ln net.Listener, explicit, mgmt string, ns netnsKind) {
+	if tl, ok := ln.(*net.TCPListener); ok {
+		_ = tl.SetDeadline(time.Time{}) // the first wait's deadline no longer applies
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			logf("tcp-baseline: guard port stopped accepting: %v", err)
+			return
+		}
+		// One connection at a time would let a silent stray connection hold
+		// a real retry behind readHello's deadline.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { _ = conn.Close() }()
+			local, isHello := readHello(conn)
+			if !isHello {
+				return
+			}
+			result := classifyHandshake(local, explicit, hostIfaces(), mgmt, ns)
+			logf("tcp-baseline: guard answered a later client from %s: %s",
+				conn.RemoteAddr(), decisionWord(result.decision))
+			respondGuard(conn, result)
+		}()
+	}
+}
+
+// decisionWord is the wire word respondGuard uses, for logs.
+func decisionWord(d routeDecision) string {
+	switch d {
+	case routeIsManagement:
+		return "SKIP"
+	case routeUnknown:
+		return "ERROR"
+	default:
+		return "OK"
 	}
 }
 

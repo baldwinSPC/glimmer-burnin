@@ -80,6 +80,14 @@ repeatedly: only a connection that actually sends `HELLO` is treated as the
 real peer, so a bare probe connect-and-close is seen, ignored, and the
 listener goes back to waiting.
 
+Once the first client is allowed and iperf3 starts, the guard port stays open
+for the server's lifetime and answers every later `HELLO`, each classified
+afresh from its own connection. A client that is retried on its own — a
+restarted client pod, or a retry against a server that is still up — passes
+the guard again instead of being refused at it, and the readinessProbe on the
+guard port keeps passing. A refusal still closes the port, because the server
+exits without starting iperf3.
+
 ## Contract
 
 ```
@@ -168,6 +176,12 @@ of it.
 enumerates the host's interfaces, and a fabric test wants the host namespace
 anyway. Without it the guard fails closed and the test reports an Error — the
 intended degradation, since it will not measure a path it cannot classify.
+
+The host network namespace is recognised by its inode. Since Linux 6.17 that
+is the fixed `NET_NS_INIT_INO` (`net:[4026531833]`); before it, the initial
+namespace took the first dynamic inode (`net:[4026531840]`), which is trusted
+only when `/proc/sys/kernel/osrelease` predates 6.17. Both readings appear as
+`tcpNetNamespace` in the result.
 
 That was the documented intent and not the behaviour, until #285. From inside a
 pod namespace the guard saw exactly one non-loopback interface which also
