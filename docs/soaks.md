@@ -593,6 +593,19 @@ swing at all, and one that reports ECC counters if you want the ECC gate to mean
 anything. A health test that reports neither still checks that the part works,
 and the soak windows' own `eccErrors` can still be gated as usual.
 
+The health test must be shown the node's GPUs, or the baseline has nothing to
+compare. Where containerd's default runtime is runc and devices come from a
+device plugin or CDI, a `host-health` pod that requests no accelerator sees
+none, and the baseline is an `Error` (`NotAllocated`), or a `Fail`
+(`ExpectedHardwareAbsent`) on a `host-health` image older than that refusal
+(#1233). Either
+give it the node's GPUs (`resources.limits`, as the thermal-cycle samples do,
+set to the node's count) or name the site's accelerator RuntimeClass in
+`spec.runner.runtimeClassName`, which shows the pod every GPU without
+allocating any. Do not point `healthTest` at the `host-fault-counters` test of
+`node-acceptance.yaml` unchanged: it requests none, on purpose, for
+`spec.faultWatch`.
+
 Progress is stored in `status.results[].thermalCycle`: the stage, the cycle, the
 baseline, and one record per cycle (peak, idle, swing, ECC growth; the last 64
 are kept). A manager restart, or the node's own reboot, resumes the loop from
