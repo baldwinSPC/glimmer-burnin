@@ -8,8 +8,8 @@ re-cabled. Each page below is the plan for that chance.
 
 | Platform | Page | Tracked in |
 |---|---|---|
-| NVIDIA GB300 NVL72 (rack) | [gb300-nvl72.md](gb300-nvl72.md) | [#776] |
-| AMD Helios (rack) | [helios.md](helios.md) | [#776] |
+| NVIDIA GB300 NVL72 (rack) | [gb300-nvl72.md](gb300-nvl72.md) | [#776] (plan closed; execution in #675, #679) |
+| AMD Helios (rack) | [helios.md](helios.md) | [#776] (plan closed; execution in #685) |
 | NVIDIA HGX B300 (8-GPU node) | [hgx-b300.md](hgx-b300.md) | [#773] |
 | NVIDIA HGX H100 / H200 (8-GPU node) | [hgx-h100.md](hgx-h100.md) | [#772] |
 | AMD Instinct MI300X / MI325X / MI355X (8-GPU node) | [mi300x-class.md](mi300x-class.md) | [#775] |

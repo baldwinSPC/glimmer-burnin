@@ -23,9 +23,10 @@ Say this first, because it decides what day one can be:
   NodeFingerprint controller reports its model as unknown, there is no
   predicted profile, and `burnin profile generate --platform helios` refuses
   it by design.
-- **No UALoE link reader.** Nothing reads scale-up link state or counters on
-  any fabric (#679); `fabric-bw` (#864) measures the
-  scale-out NICs through libfabric, not the scale-up domain.
+- **No UALoE link reader.** `p2p-link-soak` reads tray-side NVLink 5 / XGMI
+  counters, but nothing reads UALink/UALoE or switch-tray scale-up link state
+  yet (#679, #685); `fabric-bw` (#864) measures the scale-out NICs through
+  libfabric, not the scale-up domain.
 
 Day one on Helios is therefore **capture plus the vendor-neutral kinds**.
 
