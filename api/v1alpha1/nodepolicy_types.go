@@ -133,17 +133,23 @@ type PreflightSpec struct {
 	Skip []PreflightCheck `json:"skip,omitempty"`
 }
 
-// Enabled reports whether a check is to be run under this spec.
-func (p *PreflightSpec) Enabled(c PreflightCheck) bool {
+// Skips reports whether this spec names a check in Skip. A nil spec skips
+// nothing: it asks for no check, which is not the same as refusing one.
+func (p *PreflightSpec) Skips(c PreflightCheck) bool {
 	if p == nil {
 		return false
 	}
 	for _, s := range p.Skip {
 		if s == c {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// Enabled reports whether a check is to be run under this spec.
+func (p *PreflightSpec) Enabled(c PreflightCheck) bool {
+	return p != nil && !p.Skips(c)
 }
 
 // Admission reasons the node policy adds to ConditionRunAdmitted.

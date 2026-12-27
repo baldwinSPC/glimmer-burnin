@@ -229,6 +229,15 @@ type BurnInRunReconciler struct {
 	// Evict is refused at start with Admitted=False, reason
 	// EvictionNotGranted, before it holds anything. The zero value refuses.
 	AllowEviction bool
+	// RefuseMissingTargets runs the NodeExists pre-flight check on every run,
+	// whether or not it sets spec.preflight, unless its spec.preflight.skip
+	// names NodeExists. A run with a target that matches no Node is then
+	// refused before it holds anything (Admitted=False, PreflightFailed),
+	// instead of waiting out its pod's scheduling window to end as an Error.
+	// The manager's --refuse-missing-targets; the chart's
+	// preflight.refuseMissingTargets. The zero value keeps the default: a
+	// missing target is refused only by a run that asks. Issue #1282.
+	RefuseMissingTargets bool
 	// Racks are the operator-wide rack limits from the manager's flags. The
 	// zero value bounds nothing, which is the behaviour before rack limits
 	// existed. See racks.go.

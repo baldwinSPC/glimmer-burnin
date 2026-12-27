@@ -53,6 +53,7 @@ please do not add one.
 | `scale.admissionIndex` | `true` | admits a run from a cache index of which runs hold which nodes, re-reading only those runs from the apiserver; `false` restores the uncached list of every run.|
 | `gc.reapRendezvous` | `true` | deletes a Pair or Group attempt's Service once recorded, and its pods when it passed with its logs read; failing attempts keep their pods until the run's TTL |
 | `nodeAgent.nvidiaDriverInjection` | `true` | sets `NVIDIA_VISIBLE_DEVICES=all` and `NVIDIA_DRIVER_CAPABILITIES=utility` on the node agent (`nodeAgent.enabled`), so the NVIDIA Container Toolkit injects the driver's `libnvidia-ml` and the agent reads NVML in process. `utility` is NVML only and no `nvidia.com/gpu` is requested, so the agent holds no GPU. Off, NVIDIA telemetry falls back to `nvidia-smi`. See [`docs/node-agent.md`](../../../docs/node-agent.md) |
+| `preflight.refuseMissingTargets` | `false` | starts the manager with `--refuse-missing-targets`: every run checks the pre-flight `NodeExists`, with or without `spec.preflight`, unless its `skip` names it, so a target that matches no Node refuses the run at start. Off, only a run that asks is refused; any other waits out its pod's scheduling window and ends as an `Error` |
 | `gc.scheduleRunTTL` | `168h` | TTL for schedule-created runs whose template sets none; `0s` keeps them until the schedule's history limits remove them |
 
 ## CRDs and upgrades

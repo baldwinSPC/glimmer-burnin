@@ -70,6 +70,18 @@ drain:
   # nothing extra.
   allowEviction: false
 
+# Pre-flight (spec.preflight).
+preflight:
+  # refuseMissingTargets starts the manager with --refuse-missing-targets: every
+  # run checks NodeExists, with or without spec.preflight, unless its
+  # spec.preflight.skip names NodeExists. A run with a target that matches no
+  # Node is then refused at start (Admitted=False, reason PreflightFailed)
+  # before it holds anything. Off (the default), only a run that asks for
+  # NodeExists is refused; any other is admitted, its test never schedules on
+  # the missing node, and that attempt ends as an Error when the pod's
+  # scheduling window runs out.
+  refuseMissingTargets: false
+
 # Admission policies for the tenancy model (docs/tenancy.md): which namespaces
 # may target which nodes, who may run privileged runners, and digest-pinned
 # runner images. OFF by default — with it on, a namespace with no
