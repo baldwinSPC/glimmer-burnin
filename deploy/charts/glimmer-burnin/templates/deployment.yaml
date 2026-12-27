@@ -54,6 +54,7 @@ spec:
             - --schedule-run-ttl={{ . }}
             {{- end }}
             - --allow-eviction={{ .Values.drain.allowEviction }}
+            - --refuse-missing-targets={{ .Values.preflight.refuseMissingTargets }}
             {{- with .Values.rbac.watchNamespaces }}
             - --watch-namespaces={{ join "," . }}
             {{- end }}
