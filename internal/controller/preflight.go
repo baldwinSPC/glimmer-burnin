@@ -30,6 +30,13 @@ import (
 // no pod — so a refusal costs nothing to undo, which is the same reason
 // admission sits there.
 
+// A target with no Node is NOT refused by default: it is not cordoned
+// (cordon.go), its test fails to schedule and is recorded as an Error once the
+// pod's scheduling window runs out. A run that wants it refused at once asks for
+// NodeExists in spec.preflight; an operator started with
+// --refuse-missing-targets (RefuseMissingTargets) runs NodeExists on every run
+// whose spec.preflight does not skip it by name. Issue #1282.
+
 // preflightOccupancy is the name the drain policy's occupancy check reports
 // under. It is not a PreflightCheck: it runs whenever drain mode is Refuse,
 // whether or not spec.preflight is set.
@@ -95,8 +102,14 @@ func (r *BurnInRunReconciler) preflight(ctx context.Context, run *burninv1alpha1
 	spec := run.Spec.Preflight
 	refuseOccupied := run.Spec.Target.Drain.EffectiveMode() == burninv1alpha1.DrainRefuse
 	out := &preflightOutcome{failures: map[string][]string{}, notes: map[string][]string{}}
-	for _, c := range burninv1alpha1.AllPreflightChecks {
+	enabled := func(c burninv1alpha1.PreflightCheck) bool {
 		if spec.Enabled(c) {
+			return true
+		}
+		return c == burninv1alpha1.PreflightNodeExists && r.RefuseMissingTargets && !spec.Skips(c)
+	}
+	for _, c := range burninv1alpha1.AllPreflightChecks {
+		if enabled(c) {
 			out.ran = append(out.ran, string(c))
 		}
 	}
@@ -124,7 +137,7 @@ func (r *BurnInRunReconciler) preflight(ctx context.Context, run *burninv1alpha1
 			if !apierrors.IsNotFound(getErr) {
 				return nil, fmt.Errorf("pre-flight: read node %s: %w", name, getErr)
 			}
-			if spec.Enabled(burninv1alpha1.PreflightNodeExists) {
+			if enabled(burninv1alpha1.PreflightNodeExists) {
 				fail(name, burninv1alpha1.PreflightNodeExists, "no Node of that name exists")
 			}
 			// Nothing else can be checked on a node that is not there. Every

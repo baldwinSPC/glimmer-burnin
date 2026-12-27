@@ -354,6 +354,78 @@ func TestAMissingTargetIsNotCountedAsPassed(t *testing.T) {
 	}
 }
 
+// TestRefuseMissingTargetsIsOptIn (#1282 item 3): by default a run that does
+// not ask for NodeExists is not refused for a target with no Node. An operator
+// started with --refuse-missing-targets refuses it, with or without
+// spec.preflight, unless the run skips NodeExists by name.
+func TestRefuseMissingTargetsIsOptIn(t *testing.T) {
+	exists := burninv1alpha1.PreflightConditionType(string(burninv1alpha1.PreflightNodeExists))
+	h := newHarness(t, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a"}})
+	newRun := func(pf *burninv1alpha1.PreflightSpec) *burninv1alpha1.BurnInRun {
+		run := &burninv1alpha1.BurnInRun{}
+		run.Spec.Target.Drain = &burninv1alpha1.DrainSpec{Mode: burninv1alpha1.DrainNone}
+		run.Spec.Preflight = pf
+		return run
+	}
+	targets := []string{"node-a", "node-b"}
+	allButNodeExists := &burninv1alpha1.PreflightSpec{}
+	for _, c := range burninv1alpha1.AllPreflightChecks {
+		if c != burninv1alpha1.PreflightNodeExists {
+			allButNodeExists.Skip = append(allButNodeExists.Skip, c)
+		}
+	}
+
+	for _, tc := range []struct {
+		name   string
+		refuse bool
+		pf     *burninv1alpha1.PreflightSpec
+		want   metav1.ConditionStatus // "" when NodeExists must not run
+	}{
+		{"default, no spec.preflight", false, nil, ""},
+		{"opted in, no spec.preflight", true, nil, metav1.ConditionFalse},
+		{"opted in, the run skips NodeExists", true, &burninv1alpha1.PreflightSpec{
+			Skip: []burninv1alpha1.PreflightCheck{burninv1alpha1.PreflightNodeExists}}, ""},
+		{"opted in, the run skips every other check", true, allButNodeExists, metav1.ConditionFalse},
+		{"default, the run asks for NodeExists", false, &burninv1alpha1.PreflightSpec{}, metav1.ConditionFalse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.r.RefuseMissingTargets = tc.refuse
+			run := newRun(tc.pf)
+			o, err := h.r.preflight(context.Background(), run, &plan{Targets: targets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.r.applyPreflightConditions(run, o, len(targets))
+			c := apimeta.FindStatusCondition(run.Status.Conditions, exists)
+			if tc.want == "" {
+				if c != nil || len(o.failures[string(burninv1alpha1.PreflightNodeExists)]) > 0 {
+					t.Errorf("NodeExists ran (%+v); want it not run", c)
+				}
+				if tc.pf == nil && o.failed() {
+					t.Errorf("the run is refused (%v); want it admitted, as before", o.lines())
+				}
+				return
+			}
+			if len(o.failures[string(burninv1alpha1.PreflightNodeExists)]) == 0 || !o.failed() || c == nil || c.Status != tc.want || !strings.Contains(c.Message, "node-b") ||
+				strings.Contains(c.Message, "node-a") {
+				t.Errorf("%s = %+v, failed=%v; want %s naming node-b alone and the run refused", exists, c, o.failed(), tc.want)
+			}
+		})
+	}
+
+	// Opted in, a run whose targets all exist passes NodeExists and is not refused.
+	h.r.RefuseMissingTargets = true
+	run := newRun(nil)
+	o, err := h.r.preflight(context.Background(), run, &plan{Targets: []string{"node-a"}})
+	if err != nil || o.failed() {
+		t.Fatalf("preflight = %+v, %v; want no failure", o, err)
+	}
+	h.r.applyPreflightConditions(run, o, 1)
+	if c := apimeta.FindStatusCondition(run.Status.Conditions, exists); c == nil || c.Status != metav1.ConditionTrue {
+		t.Errorf("%s = %+v, want True", exists, c)
+	}
+}
+
 // podNodeNameIndex lets the fake client serve the spec.nodeName field selector
 // the drain lists by, which a real apiserver serves natively.
 func podNodeNameIndex(obj client.Object) []string {

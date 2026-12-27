@@ -517,7 +517,12 @@ Still before anything is held, the run checks its targets. Two parts:
   condition says which) and `ImagesResolve` (every test's runner image resolves
   for each node's fingerprinted vendor, by the same ladder the pod builder
   uses). A typo'd node name used to cost the scheduling grace period and end as
-  `Error`; it is now refused at once. Not checked: locked-memory limits (a
+  `Error`; it is now refused at once by a run that asks for `NodeExists`. A run
+that does not is still admitted with the missing target: nothing is cordoned
+there, and that test's attempt ends `Error` when its pod's scheduling window
+runs out. An operator started with `--refuse-missing-targets` (the chart's
+`preflight.refuseMissingTargets: true`) runs `NodeExists` on every run, with or
+without `spec.preflight`, unless the run's `skip` names it. Not checked: locked-memory limits (a
   container-runtime setting the apiserver cannot see) and whether an image
   exists in its registry or carries the node's architecture.
 - **Occupancy**, from `spec.target.drain`, which **defaults to `Refuse`**: a

@@ -192,6 +192,7 @@ func main() {
 	var enableLeaderElection bool
 	var watchNamespaces, labelDomain, hostPathProbeImage string
 	var allowEviction bool
+	var refuseMissingTargets bool
 	var maxConcurrentReconciles int
 	var cacheOwnedOnly, admissionIndex, reapRendezvous bool
 	var scheduleRunTTL time.Duration
@@ -213,6 +214,11 @@ func main() {
 	flag.BoolVar(&allowEviction, "allow-eviction", false,
 		"The operator's role grants create on pods/eviction (the chart's drain.allowEviction). Off, a run "+
 			"with spec.target.drain.mode Evict is refused at start with reason EvictionNotGranted.")
+	flag.BoolVar(&refuseMissingTargets, "refuse-missing-targets", false,
+		"Run the NodeExists pre-flight check on every BurnInRun, with or without spec.preflight, unless "+
+			"its spec.preflight.skip names NodeExists (the chart's preflight.refuseMissingTargets). A run "+
+			"with a target that matches no Node is then refused at start. Off (the default), only a run "+
+			"that asks for NodeExists is refused; any other waits out its pod's scheduling window and ends as an Error.")
 	flag.StringVar(&watchNamespaces, "watch-namespaces", "",
 		"Comma-separated namespaces whose BurnInRuns, BurnInSchedules and their objects this manager "+
 			"reconciles. Empty (the default) watches every namespace. When set, the manager's own "+
@@ -407,6 +413,8 @@ func main() {
 		Recorder:      mgr.GetEventRecorderFor("burninrun-controller"),
 		Evict:         controller.EvictWithoutRetry(clientset.CoreV1().RESTClient()),
 		AllowEviction: allowEviction,
+		// Issue #1282: opt-in, see the flag.
+		RefuseMissingTargets: refuseMissingTargets,
 		// Issues #636 and #645; see the flags above.
 		MaxConcurrentReconciles: maxConcurrentReconciles,
 		AdmissionIndex:          admissionIndex,

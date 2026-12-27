@@ -155,3 +155,17 @@ func TestEvictionIsGrantedOnlyByDrainAllowEviction(t *testing.T) {
 		t.Error("the Deployment does not pass --allow-eviction from drain.allowEviction, so a granted eviction would still be refused")
 	}
 }
+
+// preflight.refuseMissingTargets is off by default and reaches the manager as
+// --refuse-missing-targets (#1282): a value the Deployment never passes would
+// read as opted in while every missing target was still admitted.
+func TestRefuseMissingTargetsIsOffByDefaultAndPassed(t *testing.T) {
+	values := read(t, "deploy/charts/glimmer-burnin/values.yaml")
+	if !strings.Contains(values, "\npreflight:\n") || !strings.Contains(values, "\n  refuseMissingTargets: false\n") {
+		t.Error("values.yaml must default preflight.refuseMissingTargets to false")
+	}
+	if !strings.Contains(read(t, "deploy/charts/glimmer-burnin/templates/deployment.yaml"),
+		"--refuse-missing-targets={{ .Values.preflight.refuseMissingTargets }}") {
+		t.Error("the Deployment does not pass --refuse-missing-targets from preflight.refuseMissingTargets")
+	}
+}
