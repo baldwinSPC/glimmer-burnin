@@ -9,7 +9,7 @@
 # looked. That is exactly how it happened: a dependency bump raised go.mod to
 # 1.26, this line stayed at 1.24, and every subsequent push to main failed on
 # `go mod download` with GOTOOLCHAIN=local refusing to fetch a newer toolchain.
-FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace
@@ -54,7 +54,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # for the other half of the multi-arch build) with the image's own gcc. It is
 # the same pinned golang image as the stage above, whose Debian glibc is no
 # newer than the one the cc-debian13 base below carries.
-FROM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS build-agent
+FROM golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS build-agent
 WORKDIR /workspace
 COPY go.mod go.sum ./
 RUN go mod download
