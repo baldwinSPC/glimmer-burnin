@@ -709,7 +709,7 @@ func gpuField(name string) string {
 	switch strings.ToLower(name) {
 	case "gpu.product", "gpu.model", "gpu.name", "gpu-product", "gpu-model":
 		return "model"
-	case "gpu.count", "gpu-count", "gpu.replicas":
+	case "gpu.count", "gpu-count":
 		return "count"
 	case "gpu.memory", "gpu-memory", "gpu.vram":
 		return "memory"

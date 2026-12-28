@@ -316,6 +316,21 @@ func TestNodeFingerprint_VendorComesFromTheLabelDomain(t *testing.T) {
 	}
 }
 
+// GPU Feature Discovery publishes gpu.replicas, the shares per GPU, beside
+// gpu.count. The passes cover Go's random map order.
+func TestNodeFingerprint_GPUReplicasIsNotTheGPUCount(t *testing.T) {
+	node := nfpNode("n1", map[string]string{
+		"nvidia.com/gpu.product":  "NVIDIA-RTX-PRO-6000-Blackwell-Server-Edition",
+		"nvidia.com/gpu.count":    "4",
+		"nvidia.com/gpu.replicas": "1",
+	})
+	for pass := range 200 {
+		if got := len(gpusFrom(node)); got != 4 {
+			t.Fatalf("pass %d: %d GPUs, want 4 from gpu.count", pass, got)
+		}
+	}
+}
+
 // A count nobody can believe must not be allowed to inflate the status object;
 // the raw label still reaches the digest, so nothing is lost.
 func TestNodeFingerprint_ImplausibleGPUCountDoesNotInflateStatus(t *testing.T) {
