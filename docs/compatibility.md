@@ -154,7 +154,7 @@ whose field-id header is checked at build time. Regenerate with
 | gemm-sweep | 13.0.1 | - | - | - | - |
 | gpu-burn-rocm | - | 7.14.0 | - | - | - |
 | gpu-burn | 13.0.1 | - | - | - | - |
-| gpudirect-rdma | 12.9.1 | - | - | - | 4.4-0.37 |
+| gpudirect-rdma | 12.9.1 | - | - | - | 4.5-0.20 |
 | gpudirect-storage | 13.0.1 | - | - | - | - |
 | hpl-mxp-rocm | - | 7.14.0 | - | - | - |
 | hpl-mxp | 13.0.1 | - | - | - | - |

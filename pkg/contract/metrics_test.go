@@ -429,6 +429,8 @@ func TestRegistryContainsTheNamesConsumersDependOn(t *testing.T) {
 		"railsSoaked":                {UnitNone, ThresholdUseEvidence},
 		"railMinBandwidths":          {UnitNone, ThresholdUseEvidence},
 		"worstRail":                  {UnitNone, ThresholdUseEvidence},
+		"gpudirectPath":              {UnitNone, ThresholdUseEvidence},
+		"gpuNicBandwidths":           {UnitNone, ThresholdUseEvidence},
 		"ioErrors":                   {UnitNone, ThresholdUseAcceptance},
 		"soakFailedIterations":       {UnitNone, ThresholdUseAcceptance},
 		"soakConnectFailures":        {UnitNone, ThresholdUseAcceptance},

@@ -15,52 +15,58 @@ import (
 //
 // GPUDirect RDMA lets an HCA DMA straight into accelerator memory, bypassing a
 // bounce buffer in host RAM. It is not a property of the fabric and not a
-// property of the GPU alone: it requires a PEER-MEMORY PROVIDER registered with
-// the RDMA subsystem, which is a driver-stack fact about the node.
+// property of the GPU alone. There are two ways an HCA can be handed accelerator
+// memory, and this runner looks for both:
+//
+//   - dma-buf: the GPU exports its memory as a dma-buf and the HCA registers it
+//     with ibv_reg_dmabuf_mr (perftest --use_cuda_dmabuf). It needs the NVIDIA
+//     open kernel modules (515 or later) and CUDA 11.7 or later, and the driver
+//     says whether the device can do it: CU_DEVICE_ATTRIBUTE_DMA_BUF_SUPPORTED.
+//     It is PREFERRED: it needs no out-of-band kernel module.
+//   - a peer-memory provider registered with the RDMA subsystem
+//     (nvidia_peermem), which lets ibv_reg_mr pin device memory directly. The
+//     driver says whether the device can be a GPUDirect target at all:
+//     CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_SUPPORTED.
+//
+// Both attributes are read per device by gpudirect-probe (probe/), the one fact
+// this runner cannot read from sysfs. See the GPUDirect RDMA guide
+// (docs.nvidia.com/cuda/gpudirect-rdma) and perftest's README.
 //
 // # Why this is not a controller branch
 //
 // The reconciler used to carry an `allTargetsGB10` vendor check that skipped
 // this test on Sparks. That was the wrong place for it, twice over: it put a
 // vendor's part number in a vendor-neutral controller, and it made the answer a
-// property of the node's LABELS rather than of the node's DRIVERS — so a Spark
-// that somehow did have a provider would still be skipped, and a
-// differently-labelled part without one would still be attempted. The controller
-// branch was deleted so this decision could be made by the only component that
-// can actually look: the runner, on the node, at the moment of the test.
+// property of the node's LABELS rather than of the node's DRIVERS. The
+// controller branch was deleted so this decision could be made by the only
+// component that can actually look: the runner, on the node, at the moment of
+// the test.
 //
-// # What is looked for
+// # Skip, Error, or measure: the three answers and what decides them
 //
-// A peer-memory provider registers under /sys/kernel/mm/memory_peers/<name>,
-// which is a GENERIC kernel interface — nvidia_peermem uses it, and so does any
-// other vendor's provider. The NVIDIA module is additionally looked for by name
-// so the message can say which specific thing is missing. Nothing here asks the
-// GPU what model it is: the model is not the reason, the missing provider is,
-// and a check that keyed off "GB10" would go stale the moment a driver release
-// changed the answer for that part.
+// With a GPU and an RDMA device both present, each GPU lands in one of three
+// places (decide):
 //
-// # Why GB10 lands here, specifically
+//   - a working path exists: dma-buf when the driver attests it, otherwise the
+//     peer-memory provider when the driver attests GPUDirect RDMA and a
+//     provider is registered. The GPU is measured.
+//   - the DRIVER attests the device supports NEITHER path (both attributes 0).
+//     The device is not a GPUDirect target by design, so it is not judged.
+//     When every GPU says so, the run is a Skip. This is GB10 (DGX Spark): CPU
+//     and GPU share one physical LPDDR5x pool over NVLink-C2C, there is no
+//     separate device memory, and NVIDIA documents GPUDirect RDMA as not
+//     supported there. The driver's own answer decides it, not the part number.
+//   - anything else is a node whose GPU CAN be a GPUDirect target and has no
+//     working path to one: GPUDirect RDMA attested with no provider and no
+//     dma-buf, or the driver not answering at all. That is an ERROR (exit 3),
+//     not a Skip. It used to be a Skip, and a dma-buf-only stack, or a
+//     misconfigured one, read as "not applicable" and certified nothing while
+//     looking like an answer (#656).
 //
-// On GB10 (DGX Spark) the CPU and GPU share one physical LPDDR5x pool over
-// NVLink-C2C. There is no separate device memory for an HCA to be pointed at, so
-// there is no peer-memory provider to register and NVIDIA has confirmed the
-// absence is architectural rather than a packaging gap. The generic check above
-// therefore reports it correctly without knowing anything about GB10 — which is
-// the test of whether the check is the right one.
-//
-// # Skip, never Fail
-//
-// Every negative answer here is exit 2. A node that cannot do GPUDirect RDMA has
-// not failed a hardware test; it is not a candidate for one. That asymmetry is
-// deliberate and is also the safe direction for the one case this check can get
-// wrong: a stack that supports GPUDirect only through dma-buf
-// (ibv_reg_dmabuf_mr) registers no peer-memory provider, and would be reported
-// here as inapplicable. The cost of that is a test not run, which is visible;
-// the cost of the opposite mistake would be a healthy link recorded as broken,
-// which is not.
+// No GPU at all, or no RDMA device at all, stays a Skip: nothing here to judge.
 
 // memoryPeersDir is the kernel's generic registration point for peer-memory
-// providers. Its ABSENCE is the strongest single signal that no provider exists.
+// providers. nvidia_peermem uses it, and so would any other vendor's provider.
 var memoryPeersDir = filepath.Join(FabricSysfsRoot(), "kernel", "mm", "memory_peers")
 
 // nvidiaGPUDir is where the NVIDIA driver publishes one directory per GPU it has
@@ -79,8 +85,8 @@ func procRoot() string {
 	return "/proc"
 }
 
-// applicability is the result of looking, in enough detail that the SKIP message
-// can say what was looked at rather than merely what was concluded.
+// applicability is the result of looking, in enough detail that a Skip or an
+// Error can say what was looked at rather than merely what was concluded.
 type applicability struct {
 	GPUPresent bool
 	// GPUs are the driver's own identifiers for what it found, for the log.
@@ -95,31 +101,20 @@ type applicability struct {
 	Evidence []string
 }
 
-// Applicable reports whether GPUDirect RDMA can be exercised on this node at
-// all, and why not when it cannot.
-func (a applicability) Applicable() (bool, string) {
-	if !a.GPUPresent {
-		return false, "no NVIDIA accelerator is visible to this pod " +
-			"(neither /proc/driver/nvidia/gpus nor /dev/nvidia* is populated) — " +
-			"GPUDirect RDMA needs an accelerator to DMA into; the pure-fabric equivalent of this " +
-			"test is the ib-write-bw TestKind, which needs no GPU"
-	}
-	if len(a.Providers) == 0 && !a.PeermemModule {
-		return false, fmt.Sprintf(
-			"this node exposes NO GPUDirect RDMA peer-memory provider: %s does not exist and "+
-				"nvidia_peermem is not loaded, so no HCA on this node can be given a handle to "+
-				"accelerator memory. On NVIDIA GB10 (DGX Spark) this is ARCHITECTURAL and not a "+
-				"packaging gap — the CPU and GPU share one physical memory pool over NVLink-C2C, so "+
-				"there is no separate device memory for a peer-memory provider to publish. "+
-				"Not applicable, not failed: the fabric itself is measured by the ib-write-bw TestKind",
-			memoryPeersDir)
-	}
-	return true, ""
+// noAcceleratorReason is the Skip reason when no NVIDIA accelerator is visible.
+func noAcceleratorReason() string {
+	return "no NVIDIA accelerator is visible to this pod " +
+		"(neither /proc/driver/nvidia/gpus nor /dev/nvidia* is populated) — " +
+		"GPUDirect RDMA needs an accelerator to DMA into; the pure-fabric equivalent of this " +
+		"test is the ib-write-bw TestKind, which needs no GPU"
 }
 
+// hasProvider reports whether a peer-memory provider is available.
+func (a applicability) hasProvider() bool { return len(a.Providers) > 0 || a.PeermemModule }
+
 // inspect looks. It never errors: an unreadable path is a "no" with the reason
-// recorded, because a runner that could not look must still reach a decision and
-// "not applicable" is the safe one.
+// recorded. It decides nothing on its own: decide() weighs it against what the
+// driver says about each device.
 func inspect() applicability {
 	var a applicability
 

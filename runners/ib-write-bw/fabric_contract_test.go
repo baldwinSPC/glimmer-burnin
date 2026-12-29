@@ -357,12 +357,17 @@ func assertNoTwoCopiesAgree(t *testing.T, f fabricFile) {
 // cost this file was written to stop paying.
 // TestPerftestRunnersAssertNoCopyleft holds the build-time assertion that the
 // perftest tree carries no GPL-only dependency. The script lives once, in
-// runners/common (#693); the three perftest-based runners all fetch that tree,
-// so each must take the script and run it. nccl builds NCCL, which is
+// runners/common (#693); the perftest-based runners that fetch the v4.4 tree
+// must each take the script and run it. nccl builds NCCL, which is
 // BSD-3-Clause and asserted separately in its own Dockerfile.
+//
+// gpudirect-rdma is the one exception, by the maintainer's licensing decision
+// (#656): it builds perftest v4.5 for dma-buf, which links libpci, and it may
+// NOT run this script, which exists to refuse libpci. Its narrower guards are
+// held by runners/gpudirect-rdma/licence_test.go.
 func TestPerftestRunnersAssertNoCopyleft(t *testing.T) {
 	const script = "assert-no-copyleft.sh"
-	for _, dir := range []string{ibWriteBWDir, gpudirectDir, fabricSoakDir} {
+	for _, dir := range []string{ibWriteBWDir, fabricSoakDir} {
 		df, err := os.ReadFile(filepath.Join(dir, "Dockerfile"))
 		if err != nil {
 			t.Fatal(err)
@@ -437,4 +442,17 @@ func contains(haystack []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+// The exception is one image wide, not a precedent: gpudirect-rdma must not
+// carry the v4.4 guard it is exempt from, and no other perftest runner may
+// leave it out.
+func TestOnlyGPUDirectTakesTheLibpciException(t *testing.T) {
+	df, err := os.ReadFile(filepath.Join(gpudirectDir, "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(df), "RUN sh /assert-no-copyleft.sh") {
+		t.Errorf("%s/Dockerfile runs assert-no-copyleft.sh, which refuses the libpci its perftest v4.5 needs", gpudirectDir)
+	}
 }

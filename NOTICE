@@ -307,14 +307,34 @@ linux-rdma/perftest
   glimmer-burnin consumes and redistributes perftest under the BSD-2-Clause
   option ONLY. No part of perftest is taken under the GPL option.
   Used by: runners/ib-write-bw, runners/gpudirect-rdma.
-  Version: v4.4-0.37 (5fb4f10a7e7827ed15e53c25810a10be279d6e23)
+  Version: runners/ib-write-bw: v4.4-0.37 (5fb4f10a7e7827ed15e53c25810a10be279d6e23)
+           runners/gpudirect-rdma: v4.5-0.20 (9411e12bad57fb36754e6f77b9ce92a7af1eb22a)
+  Source: https://github.com/linux-rdma/perftest at the commits above.
 
-  Pinned deliberately to the v4.4 series. From v4.5 onward perftest's configure
-  hard-requires pciutils (libpci, GPL-2.0-or-later) on every non-FreeBSD
-  platform with no --without-pciutils escape, which would make the resulting
-  image unpublishable under this project's licence policy. Both runners assert
-  at build time that the fetched source still offers the BSD grant, and copy
-  that licence plus an explicit statement of the choice into /licenses.
+  runners/ib-write-bw is pinned deliberately to the v4.4 series. From v4.5
+  onward perftest's configure hard-requires pciutils (libpci,
+  GPL-2.0-or-later) on every non-FreeBSD platform with no --without-pciutils
+  escape, and that image takes no GPL library.
+
+  runners/gpudirect-rdma builds v4.5, because GPUDirect over dma-buf
+  (--use_cuda_dmabuf) first exists there, and so links libpci, by the
+  maintainer's licensing exception for that image (CLAUDE.md, "Licensing
+  rules"; issue #656), on these terms:
+    - libpci (pciutils)   GPL-2.0-or-later. perftest's ib_write_bw and
+      ib_send_lat link it; there is no option to build v4.5 without it. It is
+      NOT compiled in: the image carries the Ubuntu archive's unmodified
+      libpci3 package (and the pci.ids package it depends on, GPL-2.0-or-later
+      OR BSD-3-Clause), dynamically linked, and records the exact binary and
+      source package versions in /licenses/libpci-SOURCE.txt, with their
+      copyright files and the GPL-2 text beside it in /licenses. The complete
+      corresponding source is in the Ubuntu archive (source package
+      pciutils at the recorded version). This project's own code, the
+      wrapper and gpudirect-probe, does not link it, and the build fails if
+      either starts to, or if perftest stops linking it dynamically.
+
+  Both runners assert at build time that the fetched source still offers the
+  BSD grant, and copy that licence plus an explicit statement of the choice
+  into /licenses.
 
 ofiwg/libfabric and libfabric fabtests
   Copyright (c) Intel Corporation and the libfabric contributors.
@@ -496,7 +516,9 @@ Image base layers
       runners/pcie-link-soak-rocm, runners/power-swing-rocm, runners/rvs-diag,
       runners/thermal-soak-rocm, runners/vram-pattern-rocm
     - A full Ubuntu 24.04 distribution plus the packages each Dockerfile
-      installs (runners/rvs-diag records its own; see its entry above). Its
+      installs (runners/rvs-diag records its own, and runners/gpudirect-rdma
+      its runtime packages in /licenses/RUNTIME-PACKAGES.txt; see their
+      entries above). Its
       package list has not been recorded here yet (#1272).
 
 Runner images are built multi-stage so the NVIDIA CUDA toolchain is used at build

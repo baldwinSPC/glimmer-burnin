@@ -385,7 +385,7 @@ var registry = map[string]Metric{
 	// --- Interconnect and collective bandwidth -----------------------------
 	"bandwidthGbps": {
 		Name: "bandwidthGbps", Unit: UnitGigabitsPerSecond,
-		Description:  "raw RDMA write throughput on a link, as reported by ib_write_bw",
+		Description:  "raw RDMA write throughput on a link, as reported by ib_write_bw. gpudirect-rdma reports the same measurand into device memory, for the weakest of its GPU and NIC pairs",
 		Aggregation:  AggMin,
 		Combination:  CombineMin,
 		ThresholdUse: ThresholdUseAcceptance,
@@ -462,6 +462,21 @@ var registry = map[string]Metric{
 	"railMinBandwidths": {
 		Name: "railMinBandwidths", Unit: UnitNone,
 		Description:  "a LABEL: each rail's worst fabric-soak window as comma-separated <device>/<port>=<Gb/s>, keyed by the client node's rail. Evidence for which rail set minBandwidthGbps; gate on minBandwidthGbps or railBandwidthSpreadPct instead",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	// #656: gpudirect-rdma measures every GPU with a NUMA-local NIC and
+	// reports the weakest pair as bandwidthGbps. These say which path and
+	// which pair.
+	"gpudirectPath": {
+		Name: "gpudirectPath", Unit: UnitNone,
+		Description:  "a LABEL: the GPUDirect RDMA path gpudirect-rdma measured over on the client node — \"dmabuf\" (ibv_reg_dmabuf_mr, preferred), \"peermem\" (a peer-memory provider such as nvidia_peermem), or \"dmabuf+peermem\" when the node's GPUs differ. Evidence: a fleet moving from nvidia_peermem to dma-buf sees it here; gate on bandwidthGbps",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"gpuNicBandwidths": {
+		Name: "gpuNicBandwidths", Unit: UnitNone,
+		Description:  "a LABEL: each gpudirect-rdma round's average RDMA write bandwidth into device memory as comma-separated <gpu pci address>@<device>/<port>=<Gb/s>, keyed by the client node's GPU and NIC. Evidence for which pair set bandwidthGbps; gate on bandwidthGbps instead",
 		Aggregation:  AggLast,
 		ThresholdUse: ThresholdUseEvidence,
 	},

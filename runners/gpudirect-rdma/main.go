@@ -6,10 +6,11 @@
 // Copyright the Glimmer authors.
 //
 // This file is original work licensed under Apache-2.0. It executes ib_write_bw
-// and ib_write_lat from linux-rdma/perftest, built with --enable-cuda and
-// invoked with --use_cuda. perftest is dual-licensed GPL-2.0-only OR
-// BSD-2-Clause and is consumed HERE UNDER THE BSD-2-Clause OPTION ONLY. See
-// README.md.
+// and ib_send_lat from linux-rdma/perftest, built with CUDA and invoked with
+// --use_cuda_bus_id (and --use_cuda_dmabuf where the GPU supports it), and
+// gpudirect-probe, this runner's own driver-API probe. perftest is
+// dual-licensed GPL-2.0-only OR BSD-2-Clause and is consumed HERE UNDER THE
+// BSD-2-Clause OPTION ONLY. See README.md.
 //
 // # What this measures, and how it differs from ib-write-bw
 //
@@ -19,30 +20,34 @@
 // numbers is the thing worth knowing — it is the cost of the bounce, and on a
 // node where GPUDirect is misconfigured rather than absent it is large.
 //
+// It measures EVERY GPU, each paired with a NUMA-local RDMA port (pairs.go),
+// one pair after another, and reports the weakest pair.
+//
 // # This runner owns its own applicability decision
 //
-// GPUDirect RDMA requires a peer-memory provider registered with the RDMA
-// subsystem. Whether one exists is a fact about the node's drivers, and the only
-// component that can look at the node's drivers is the process running on the
-// node. So the decision is made here, in applicability.go, and NOT by a vendor
-// branch in the reconciler. See that file for why the check keys off the
-// provider rather than off the part number.
+// Whether a GPU can be reached by GPUDirect RDMA, and over which path (dma-buf,
+// preferred, or a peer-memory provider such as nvidia_peermem), is a fact about
+// the node's GPU and drivers, and the only component that can look at those is
+// the process running on the node. So the decision is made here, in
+// applicability.go and probe.go, and NOT by a vendor branch in the reconciler.
 //
-// On NVIDIA GB10 (DGX Spark) there is no provider and cannot be one: CPU and GPU
-// share a single memory pool over NVLink-C2C, so this runner exits 2 there. That
-// is the expected outcome on that hardware, and it is a Skip, never a Fail.
+// A GPU and an RDMA device with no working path between them is an ERROR (exit
+// 3): the node can do GPUDirect RDMA and is not set up to. The test is a Skip
+// only when the driver itself attests that no GPU can be a GPUDirect target, as
+// on NVIDIA GB10 (DGX Spark), whose CPU and GPU share one memory pool over
+// NVLink-C2C.
 //
 // Output contract (pkg/runner):
 //
 //	exit 0  GPUDIRECT_RDMA_PASS            device-to-device RDMA was measured
 //	exit 1  GPUDIRECT_RDMA_FAIL: <reason>  it was measured and the link is unusable
-//	exit 2  GPUDIRECT_RDMA_SKIP: <reason>  this node cannot do GPUDirect RDMA
+//	exit 2  GPUDIRECT_RDMA_SKIP: <reason>  this node is not a GPUDirect candidate
 //	exit 3  GPUDIRECT_RDMA_ERROR: <reason> the runner could not measure it
 //
-// Metrics, printed BEFORE the decision:
+// Metrics, printed BEFORE the decision (see README.md for the full table):
 //
-//	bw_average=<Gb/s>   -> bandwidthGbps  (pkg/runner alias table)
-//	t_avg_usec=<usec>   -> latencyUs      (pkg/runner alias table)
+//	bw_average=<Gb/s>   -> bandwidthGbps  (pkg/runner alias table), weakest pair
+//	t_avg_usec=<usec>   -> latencyUs      (pkg/runner alias table), slowest pair
 //
 // bandwidthGbps is deliberately the SAME canonical name ib-write-bw reports.
 // They are the same measurand on the same link, and minting a second name would
@@ -57,6 +62,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +112,7 @@ func run() int {
 	peerNode := strings.TrimSpace(os.Getenv("BURNIN_PEER_NODE"))
 	duration := envInt("BURNIN_DURATION_SECONDS", defaultDurationSeconds)
 
-	logf("perftest %s (--enable-cuda); role=%s peer=%s (node %s) duration=%ds",
+	logf("perftest %s (CUDA, dma-buf); role=%s peer=%s (node %s) duration=%ds",
 		perftestRef, role, peerHost, peerNode, duration)
 
 	// GROUP SCOPE IS NOT A NODE-SCOPE RUN, and mistaking it for one is the worst
@@ -158,16 +164,14 @@ func run() int {
 	// Checked BEFORE the rendezvous, on purpose. A node that cannot do this test
 	// must not hold its peer's node hostage while it waits for a handshake it
 	// will refuse anyway, and the operator settles a pair whose server skipped
-	// before the client existed as a Skip (see internal/controller/pair.go).
+	// or errored before the client existed (see internal/controller/pair.go).
 	app := inspect()
 	for _, e := range app.Evidence {
 		logf("applicability: %s", e)
 	}
-	if ok, why := app.Applicable(); !ok {
-		return fin(exitSkip, "%s", why)
+	if !app.GPUPresent {
+		return fin(exitSkip, "%s", noAcceleratorReason())
 	}
-	logf("applicability: GPUDirect RDMA is available here (providers: %s) — proceeding",
-		strings.Join(app.Providers, ", "))
 
 	ports, err := discoverPorts()
 	if errors.Is(err, errNoRDMA) {
@@ -179,6 +183,36 @@ func run() int {
 	}
 	for _, p := range ports {
 		logf("found %s", p)
+	}
+
+	// The single-device selector is gone: every GPU is measured. A setting that
+	// is no longer read must not look honoured, so it is refused, not ignored.
+	if v := strings.TrimSpace(os.Getenv("BURNIN_CUDA_DEVICE")); v != "" {
+		return fin(exitError, "BURNIN_CUDA_DEVICE=%q is no longer read: this runner measures EVERY GPU, "+
+			"each with a NUMA-local NIC (#656). Remove it from spec.runner.env", v)
+	}
+
+	// From here a GPU and an RDMA device are both present, so a missing peer
+	// path is an Error unless the driver itself says the GPU cannot be a
+	// GPUDirect target. See applicability.go.
+	pr, probeOut, err := runProbe()
+	echo("probe", probeOut)
+	if err != nil {
+		return fin(exitError, "asking the NVIDIA driver which GPUDirect RDMA paths each GPU supports: %v — "+
+			"a GPU and an RDMA device are present, so this is unjudged, not inapplicable", err)
+	}
+	logf("applicability: CUDA driver API %d; %d GPU(s) visible to CUDA", pr.DriverVersion, len(pr.Devices))
+	dec := decide(app, pr, pathEnvValue())
+	for _, u := range dec.Unjudged {
+		logf("applicability: %s cannot be a GPUDirect RDMA target by the driver's own account; not judged", u)
+	}
+	if dec.Exit != 0 {
+		return fin(dec.Exit, "%s", dec.Reason)
+	}
+	loc := map[string]locality{}
+	for _, t := range dec.Measure {
+		loc[t.Dev.Bus] = gpuLocality(t.Dev.Bus)
+		logf("applicability: %s will be measured over %s (NUMA node %d)", t.Dev, t.Path, loc[t.Dev.Bus].NUMA)
 	}
 
 	soft, raised, mlErr := memlock()
@@ -198,12 +232,13 @@ func run() int {
 		messageBytes: envInt("BURNIN_MESSAGE_BYTES", defaultMessageBytes),
 		qps:          envInt("BURNIN_QPS", defaultQPs),
 		latIters:     envInt("BURNIN_LATENCY_ITERATIONS", defaultLatencyIterations),
-		cudaDevice:   envInt("BURNIN_CUDA_DEVICE", 1) - 1,
+		duration:     duration,
+		targets:      dec.Measure,
+		locality:     loc,
+		visible:      len(pr.Devices),
+		unjudged:     len(dec.Unjudged),
 	}
-	cfg.bwSeconds = duration - latencyBudgetSeconds
-	if cfg.bwSeconds < minBandwidthSeconds {
-		cfg.bwSeconds = minBandwidthSeconds
-	}
+	cfg.bwSeconds = bandwidthSeconds(duration, 1)
 	cfg.peerWait = time.Duration(duration+latencyBudgetSeconds) * time.Second
 	if cfg.peerWait < 2*time.Minute {
 		cfg.peerWait = 2 * time.Minute
@@ -215,6 +250,21 @@ func run() int {
 	return runClient(ports, peerHost, cfg)
 }
 
+// bandwidthSeconds splits the run's budget across rounds: each round gets a
+// bandwidth window and the latency slice, and no window is shorter than
+// minBandwidthSeconds. With many GPUs and a short budget that floor makes the
+// run longer than requested, and the log says so.
+func bandwidthSeconds(duration, rounds int) int {
+	if rounds < 1 {
+		rounds = 1
+	}
+	s := (duration - rounds*latencyBudgetSeconds) / rounds
+	if s < minBandwidthSeconds {
+		s = minBandwidthSeconds
+	}
+	return s
+}
+
 type plan struct {
 	// memlock bounds how much this runner may register; see memlock.go.
 	memlock      uint64
@@ -224,11 +274,54 @@ type plan struct {
 	qps          int
 	latIters     int
 	bwSeconds    int
-	cudaDevice   int
+	duration     int
 	peerWait     time.Duration
+	// targets are this end's measurable GPUs, each with its path; locality is
+	// where each sits, for pairing. visible and unjudged are the probe's
+	// device count and the devices the driver declared not to be targets.
+	targets  []gpuTarget
+	locality map[string]locality
+	visible  int
+	unjudged int
 }
 
 func (p plan) latPort() int { return p.perftestPort + 1 }
+
+// pairUp chooses this end's GPU and port pairs once the peer is known (the
+// route to it is one of the inputs). An error is the Fail case: RDMA hardware
+// is present and no port can carry the test.
+func pairUp(ports []rdmaPort, peers *peerAllowlist, peerIP net.IP, cfg plan) ([]gpuPair, error) {
+	route, why, err := selectPort(ports, peers, peerIP)
+	if err != nil {
+		return nil, err
+	}
+	logf("route: %s; %s", route, why)
+	pairs := pairGPUs(cfg.targets, cfg.locality,
+		nicCandidates(ports, route, strings.HasPrefix(why, "selected by route")))
+	if len(pairs) == 0 {
+		return nil, fmt.Errorf("no ACTIVE RDMA port with a usable GID: %s", summarise(ports))
+	}
+	for i, p := range pairs {
+		logf("pair %d: %s (%s); port %s", i, p, p.Why, p.Port)
+	}
+	return pairs, nil
+}
+
+// fabricPortsOfPairs is every distinct port the run exercises, for the fabric
+// counter reader.
+func fabricPortsOfPairs(pairs []gpuPair) []FabricPort {
+	seen := map[string]bool{}
+	var out []FabricPort
+	for _, p := range pairs {
+		k := p.Port.Device + "/" + strconv.Itoa(p.Port.Port)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, FabricPort{Device: p.Port.Device, Port: p.Port.Port, Netdev: p.Port.NetDev})
+	}
+	return out
+}
 
 // ── server ───────────────────────────────────────────────────────────────────
 
@@ -258,14 +351,24 @@ func runServer(ports []rdmaPort, cfg plan) int {
 		return fin(exitError, "the %s endpoint's address cannot be a peer: %v", pairRoleClient, err)
 	}
 
-	port, why, err := selectPort(ports, peers, peerIP)
+	pairs, err := pairUp(ports, peers, peerIP, cfg)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)
 	}
-	logf("using %s; %s", port, why)
 	// This end's half of the link's error counters (#948).
-	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOf(port), FabricSystemEthtool())
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOfPairs(pairs), FabricSystemEthtool())
+
+	// Every GPU on BOTH ends is measured: as many rounds as the larger side has
+	// pairs. A peer that does not say (an older image) has one.
+	peerPairs := ch.peerHello.Pairs
+	if peerPairs < 1 {
+		peerPairs = 1
+	}
+	rounds := max(len(pairs), peerPairs)
+	cfg.bwSeconds = bandwidthSeconds(cfg.duration, rounds)
+	logf("%d round(s): %d pair(s) here, %d on the %s endpoint; %ds of bandwidth per round",
+		rounds, len(pairs), peerPairs, pairRoleClient, cfg.bwSeconds)
 
 	budget := budgetFor(cfg.memlock)
 	if peer := ch.peerHello.Memlock; peer > 0 && budgetFor(peer) < budget {
@@ -289,28 +392,34 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	logf("plan: %d-byte messages across %d queue pairs = %s registered (budget %s)",
 		cfg.messageBytes, cfg.qps, humanBytes(pinnedBytes(cfg.messageBytes, cfg.qps)), humanBytes(budget))
 
-	for _, ph := range []struct {
-		name string
-		msg  message
-		args func() []string
-	}{
-		{phaseBandwidth, message{Kind: kindPhase, Phase: phaseBandwidth, Port: cfg.perftestPort,
-			Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds},
-			func() []string { return bwArgs(port, cfg, "") }},
-		{phaseLatency, message{Kind: kindPhase, Phase: phaseLatency, Port: cfg.latPort(), Iters: cfg.latIters},
-			func() []string { return latArgs(port, cfg, "") }},
-	} {
-		out, waitErr, startErr := startAndAnnounce(ph.name, ph.args(), ph.msg.Port, ch, ph.msg)
-		if startErr != nil {
-			_ = ch.send(message{Kind: kindAbort, Reason: startErr.Error()})
-			return fin(exitError, "%s phase: %v", ph.name, startErr)
-		}
-		echo(ph.name, out)
-		if waitErr != nil {
-			logf("%s phase: the %s-side process exited with %v", ph.name, pairRoleServer, waitErr)
-		}
-		if m, err := ch.recv(60 * time.Second); err == nil && m.Kind == kindAbort {
-			return fin(exitError, "the %s endpoint aborted the %s phase: %s", pairRoleClient, ph.name, m.Reason)
+	for r := 0; r < rounds; r++ {
+		pair := pairs[r%len(pairs)]
+		logf("round %d of %d: %s", r+1, rounds, pair)
+		for _, ph := range []struct {
+			name string
+			msg  message
+			args func() []string
+		}{
+			{phaseBandwidth, message{Kind: kindPhase, Phase: phaseBandwidth, Pair: r, Port: cfg.perftestPort,
+				Bytes: cfg.messageBytes, QPs: cfg.qps, Seconds: cfg.bwSeconds},
+				func() []string { return bwArgs(pair, cfg, "") }},
+			{phaseLatency, message{Kind: kindPhase, Phase: phaseLatency, Pair: r, Port: cfg.latPort(), Iters: cfg.latIters},
+				func() []string { return latArgs(pair, cfg, "") }},
+		} {
+			label := fmt.Sprintf("%s r%d", ph.name, r)
+			out, waitErr, startErr := startAndAnnounce(label, ph.args(), ph.msg.Port, ch, ph.msg)
+			if startErr != nil {
+				_ = ch.send(message{Kind: kindAbort, Reason: startErr.Error()})
+				return fin(exitError, "%s phase, round %d (%s): %v", ph.name, r, pair, startErr)
+			}
+			echo(label, out)
+			if waitErr != nil {
+				logf("%s phase, round %d: the %s-side process exited with %v", ph.name, r, pairRoleServer, waitErr)
+			}
+			if m, err := ch.recv(60 * time.Second); err == nil && m.Kind == kindAbort {
+				return fin(exitError, "the %s endpoint aborted the %s phase of round %d (%s): %s",
+					pairRoleClient, ph.name, r, pair, m.Reason)
+			}
 		}
 	}
 
@@ -318,13 +427,21 @@ func runServer(ports []rdmaPort, cfg plan) int {
 	// The server's counters ride under serverFabricErrorDelta, which the Pair
 	// merge keeps beside the client's own. A reset port is no delta at all.
 	if why := FabricReport(fw.Finish(), true, metric, logf); why != "" {
-		return fin(exitError, "%s (the %s end, over %s)", why, pairRoleServer, port.Device)
+		return fin(exitError, "%s (the %s end, over %s)", why, pairRoleServer, describePorts(pairs))
 	}
 	// NOT a pass on its own: the operator treats a server that exited cleanly
 	// with no client report as an Error, because no traffic crossed the link.
-	return fin(exitPass, "the %s endpoint served both phases from device memory over %s to %s; "+
+	return fin(exitPass, "the %s endpoint served %d round(s) from device memory over %s to %s; "+
 		"the %s endpoint's measurement is the pair's verdict",
-		pairRoleServer, port.Device, peerIP, pairRoleClient)
+		pairRoleServer, rounds, describePorts(pairs), peerIP, pairRoleClient)
+}
+
+func describePorts(pairs []gpuPair) string {
+	var b []string
+	for _, p := range fabricPortsOfPairs(pairs) {
+		b = append(b, p.Device+"/"+strconv.Itoa(p.Port))
+	}
+	return strings.Join(b, ", ")
 }
 
 func startAndAnnounce(name string, args []string, listenPort int, ch *channel, announce message) (string, error, error) {
@@ -395,25 +512,37 @@ func runClient(ports []rdmaPort, peerHost string, cfg plan) int {
 	if err != nil {
 		return fin(exitError, "BURNIN_PEER_HOST: %v", err)
 	}
-	ch, err := dialPeer(peers, peerHost, cfg.healthPort, message{Memlock: cfg.memlock}, cfg.peerWait, logf)
+	ch, err := dialPeer(peers, peerHost, cfg.healthPort,
+		message{Memlock: cfg.memlock, Pairs: len(cfg.targets)}, cfg.peerWait, logf)
 	if err != nil {
 		return fin(exitError, "%v — the link was never exercised", err)
 	}
 	defer func() { _ = ch.Close() }()
 
 	peerIP := ch.peerIP()
-	port, why, err := selectPort(ports, peers, peerIP)
+	pairs, err := pairUp(ports, peers, peerIP, cfg)
 	if err != nil {
 		_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 		return fin(exitFail, "%v — the node has RDMA hardware but no usable link", err)
 	}
-	logf("using %s; %s", port, why)
 	dest := peerIP.String()
-	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOf(port), FabricSystemEthtool())
+	fw := StartFabricWatch(FabricSysfsRoot(), fabricPortsOfPairs(pairs), FabricSystemEthtool())
 
-	var bw bwResult
-	var lat latResult
-	var haveLat bool
+	// One result per round, keyed by the round the server announced.
+	type roundResult struct {
+		pair    gpuPair
+		bw      bwResult
+		haveBW  bool
+		lat     latResult
+		haveLat bool
+	}
+	results := map[int]*roundResult{}
+	at := func(r int) *roundResult {
+		if results[r] == nil {
+			results[r] = &roundResult{pair: pairs[r%len(pairs)]}
+		}
+		return results[r]
+	}
 
 phases:
 	for {
@@ -430,47 +559,55 @@ phases:
 		default:
 			continue
 		}
+		if m.Pair < 0 {
+			_ = ch.send(message{Kind: kindAbort, Reason: fmt.Sprintf("round %d is not a round", m.Pair)})
+			return fin(exitError, "the %s endpoint announced round %d", pairRoleServer, m.Pair)
+		}
+		rr := at(m.Pair)
+		pair := rr.pair
+		label := fmt.Sprintf("%s r%d", m.Phase, m.Pair)
 
 		switch m.Phase {
 		case phaseBandwidth:
 			c := cfg
 			c.perftestPort, c.messageBytes, c.qps, c.bwSeconds = m.Port, m.Bytes, m.QPs, m.Seconds
-			out, err := runPerftest(bwArgs(port, c, dest), time.Duration(m.Seconds+180)*time.Second)
-			echo(phaseBandwidth, out)
+			out, err := runPerftest(bwArgs(pair, c, dest), time.Duration(m.Seconds+180)*time.Second)
+			echo(label, out)
 			if err != nil && !strings.Contains(out, "BW average[") {
 				_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
 				if looksLikeMemlockExhaustion(out) {
-					return fin(exitError, "ib_write_bw --use_cuda could not allocate its RDMA resources against %s over %s: %s. %s",
-						dest, port.Device, oneLine(out),
+					return fin(exitError, "ib_write_bw --use_cuda could not allocate its RDMA resources against %s (round %d, %s): %s. %s",
+						dest, m.Pair, pair, oneLine(out),
 						memlockAdvice(cfg.memlock, pinnedBytes(c.messageBytes, c.qps)))
 				}
-				return fin(exitError, "ib_write_bw --use_cuda failed against %s over %s: %v (output: %s)",
-					dest, port.Device, err, oneLine(out))
+				return fin(exitError, "ib_write_bw --use_cuda failed against %s (round %d, %s): %v (output: %s)",
+					dest, m.Pair, pair, err, oneLine(out))
 			}
-			bw, err = parseBandwidth(out)
+			bw, err := parseBandwidth(out)
 			if err != nil {
 				_ = ch.send(message{Kind: kindAbort, Reason: err.Error()})
-				return fin(exitError, "reading ib_write_bw output: %v", err)
+				return fin(exitError, "reading ib_write_bw output (round %d, %s): %v", m.Pair, pair, err)
 			}
-			_ = ch.send(message{Kind: kindDone, Phase: phaseBandwidth})
+			rr.bw, rr.haveBW = bw, true
+			_ = ch.send(message{Kind: kindDone, Phase: phaseBandwidth, Pair: m.Pair})
 
 		case phaseLatency:
 			c := cfg
 			c.perftestPort, c.latIters = m.Port-1, m.Iters
-			out, err := runPerftest(latArgs(port, c, dest), 5*time.Minute)
-			echo(phaseLatency, out)
+			out, err := runPerftest(latArgs(pair, c, dest), 5*time.Minute)
+			echo(label, out)
 			if err != nil && !strings.Contains(out, "t_avg[usec]") {
-				logf("ib_write_lat --use_cuda did not complete (%v); latencyUs will not be reported", err)
-				_ = ch.send(message{Kind: kindDone, Phase: phaseLatency})
+				logf("ib_send_lat --use_cuda did not complete in round %d (%v); latencyUs will not be reported", m.Pair, err)
+				_ = ch.send(message{Kind: kindDone, Phase: phaseLatency, Pair: m.Pair})
 				continue
 			}
-			lat, err = parseLatency(out)
+			lat, err := parseLatency(out)
 			if err != nil {
-				logf("reading ib_write_lat output: %v; latencyUs will not be reported", err)
+				logf("reading ib_send_lat output in round %d: %v; latencyUs will not be reported", m.Pair, err)
 			} else {
-				haveLat = true
+				rr.lat, rr.haveLat = lat, true
 			}
-			_ = ch.send(message{Kind: kindDone, Phase: phaseLatency})
+			_ = ch.send(message{Kind: kindDone, Phase: phaseLatency, Pair: m.Pair})
 		}
 	}
 
@@ -478,38 +615,123 @@ phases:
 	// fabricErrorDelta gate decides. Went backwards or vanished: no delta
 	// exists, so the link is unjudged.
 	if why := FabricReport(fw.Finish(), false, metric, logf); why != "" {
-		return fin(exitError, "%s (over %s to %s)", why, port.Device, dest)
+		return fin(exitError, "%s (over %s to %s)", why, describePorts(pairs), dest)
+	}
+
+	// Every pair on THIS end must have been measured. A server that ran fewer
+	// rounds than this end has GPUs (an older image, which iterates nothing)
+	// leaves GPUs unmeasured, and a pass over the rest would certify them.
+	rounds := make([]int, 0, len(results))
+	for r := range results {
+		rounds = append(rounds, r)
+	}
+	sort.Ints(rounds)
+	measured := map[int]bool{}
+	for _, r := range rounds {
+		if !results[r].haveBW {
+			return fin(exitError, "round %d (%s) was announced but no bandwidth was measured", r, results[r].pair)
+		}
+		measured[r%len(pairs)] = true
+	}
+	if len(measured) < len(pairs) {
+		var missing []string
+		for i, p := range pairs {
+			if !measured[i] {
+				missing = append(missing, p.GPU.Dev.Bus)
+			}
+		}
+		return fin(exitError, "the %s endpoint ran %d round(s) and this end has %d GPU(s) to measure; "+
+			"%s were never measured — is the %s an older image that measures one GPU?",
+			pairRoleServer, len(rounds), len(pairs), strings.Join(missing, ", "), pairRoleServer)
 	}
 
 	// ── metrics, before the decision ──────────────────────────────────────────
-	metric("bw_average", strconv.FormatFloat(bw.AverageGbps, 'f', 2, 64))
+	// The weakest pair is the link's figure: bandwidthGbps is a floor and
+	// latencyUs a ceiling, and an average over GPUs would let one bad path hide
+	// behind seven good ones.
+	worst := results[rounds[0]]
+	allLat := true
+	var maxLat float64
+	var perPair []string
+	paths := map[string]bool{}
+	for _, r := range rounds {
+		rr := results[r]
+		if rr.bw.AverageGbps < worst.bw.AverageGbps {
+			worst = rr
+		}
+		if rr.haveLat {
+			maxLat = max(maxLat, rr.lat.AvgUs)
+		} else {
+			allLat = false
+		}
+		paths[rr.pair.GPU.Path] = true
+		perPair = append(perPair, fmt.Sprintf("%s@%s/%d=%.2f", rr.pair.GPU.Dev.Bus, rr.pair.Port.Device,
+			rr.pair.Port.Port, rr.bw.AverageGbps))
+	}
+	metric("bw_average", strconv.FormatFloat(worst.bw.AverageGbps, 'f', 2, 64))
 	// bw_peak is not emitted: duration mode does not measure a peak and perftest
 	// prints 0.00 there. Never emit a 0 you did not measure.
-	if haveLat {
-		metric("t_avg_usec", strconv.FormatFloat(lat.AvgUs, 'f', 2, 64))
+	if allLat {
+		metric("t_avg_usec", strconv.FormatFloat(maxLat, 'f', 2, 64))
+	} else {
+		logf("latency was not measured in every round, so latencyUs is not reported: a ceiling over some GPUs is not one over all")
+	}
+	metric("device_count", strconv.Itoa(len(pairs)))
+	metric("devices_visible", strconv.Itoa(cfg.visible))
+	metric("devices_unjudged", strconv.Itoa(cfg.unjudged))
+	metric("gpudirect_path", joinPaths(paths))
+	metric("gpu_nic_bandwidths", strings.Join(perPair, ","))
+
+	for _, r := range rounds {
+		rr := results[r]
+		logf("round %d: %d bytes x %d iterations device-to-device, %s, %.2f Gb/s",
+			r, rr.bw.Bytes, rr.bw.Iterations, rr.pair, rr.bw.AverageGbps)
 	}
 
-	logf("%d bytes x %d iterations device-to-device over %s to %s", bw.Bytes, bw.Iterations, port.Device, dest)
-
-	if bw.AverageGbps <= 0 {
-		return fin(exitFail, "the link completed the test carrying no traffic (bandwidthGbps=%.2f) over %s to %s",
-			bw.AverageGbps, port.Device, dest)
+	if worst.bw.AverageGbps <= 0 {
+		return fin(exitFail, "a GPU and NIC pair completed the test carrying no traffic (bandwidthGbps=%.2f): %s to %s",
+			worst.bw.AverageGbps, worst.pair, dest)
 	}
-	return fin(exitPass, "measured %.2f Gb/s average into device memory over %s to %s with %d QPs at %d-byte messages; "+
-		"acceptance is the profile's thresholds to decide",
-		bw.AverageGbps, port.Device, dest, cfg.qps, bw.Bytes)
+	return fin(exitPass, "measured %d GPU and NIC pair(s) into device memory to %s; the weakest, %s, averaged %.2f Gb/s "+
+		"with %d QPs at %d-byte messages; acceptance is the profile's thresholds to decide",
+		len(pairs), dest, worst.pair, worst.bw.AverageGbps, cfg.qps, worst.bw.Bytes)
+}
+
+func joinPaths(paths map[string]bool) string {
+	var out []string
+	for _, p := range []string{pathDMABuf, pathPeermem} {
+		if paths[p] {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "+")
 }
 
 // ── perftest invocation ──────────────────────────────────────────────────────
 
-// cudaFlag is what makes this runner different from ib-write-bw: it tells
-// perftest to register its buffer in DEVICE memory. perftest numbers CUDA
-// devices from 1 in this flag, which is why cudaDevice is stored zero-based and
-// incremented here rather than the other way round — an off-by-one would
-// silently measure the wrong accelerator on a multi-GPU node.
-func cudaFlag(cfg plan) string { return "--use_cuda=" + strconv.Itoa(cfg.cudaDevice+1) }
+// cudaArgs is what makes this runner different from ib-write-bw: it tells
+// perftest to register its buffer in DEVICE memory, on one GPU named by its PCI
+// address, over one path.
+//
+// The GPU is named by bus ID (--use_cuda_bus_id), not by ordinal. perftest's
+// --use_cuda=<n> is CUDA's 0-based ordinal, in CUDA's FASTEST_FIRST order
+// unless CUDA_DEVICE_ORDER says otherwise, so an ordinal is the wrong GPU on a
+// mixed node and a different one under a different environment. (This runner
+// used to pass ordinal+1, which measured the second GPU on a multi-GPU node and
+// asked for a GPU that did not exist on a one-GPU node.)
+//
+// --use_cuda_dmabuf must FOLLOW the device flag: perftest refuses it when no
+// CUDA device has been named yet.
+func cudaArgs(t gpuTarget) []string {
+	a := []string{"--use_cuda_bus_id=" + t.Dev.Bus}
+	if t.Path == pathDMABuf {
+		a = append(a, "--use_cuda_dmabuf")
+	}
+	return a
+}
 
-func bwArgs(p rdmaPort, cfg plan, dest string) []string {
+func bwArgs(pr gpuPair, cfg plan, dest string) []string {
+	p := pr.Port
 	a := []string{"ib_write_bw",
 		"-d", p.Device,
 		"-i", strconv.Itoa(p.Port),
@@ -522,8 +744,8 @@ func bwArgs(p rdmaPort, cfg plan, dest string) []string {
 		"-s", strconv.Itoa(cfg.messageBytes),
 		"-q", strconv.Itoa(cfg.qps),
 		"-F",
-		cudaFlag(cfg),
 	}
+	a = append(a, cudaArgs(pr.GPU)...)
 	if p.GIDIndex >= 0 {
 		a = append(a, "-x", strconv.Itoa(p.GIDIndex))
 	}
@@ -533,16 +755,24 @@ func bwArgs(p rdmaPort, cfg plan, dest string) []string {
 	return a
 }
 
-func latArgs(p rdmaPort, cfg plan, dest string) []string {
-	a := []string{"ib_write_lat",
+// latArgs runs ib_send_lat, not ib_write_lat. perftest's write-latency test
+// detects each arrival by the CPU polling the last byte of the receive buffer,
+// which in device memory the CPU cannot see; the v4.5 series refuses
+// --use_cuda with ib_write_lat outright ("Perftest supports CUDA latency tests
+// with read/send verbs only"). Send latency is the same half-round-trip
+// ping-pong, completed through the CQ, with the payload landing in device
+// memory.
+func latArgs(pr gpuPair, cfg plan, dest string) []string {
+	p := pr.Port
+	a := []string{"ib_send_lat",
 		"-d", p.Device,
 		"-i", strconv.Itoa(p.Port),
 		"-p", strconv.Itoa(cfg.latPort()),
 		"-n", strconv.Itoa(cfg.latIters),
 		"-s", "2",
 		"-F",
-		cudaFlag(cfg),
 	}
+	a = append(a, cudaArgs(pr.GPU)...)
 	if p.GIDIndex >= 0 {
 		a = append(a, "-x", strconv.Itoa(p.GIDIndex))
 	}
@@ -583,10 +813,4 @@ func oneLine(s string) string {
 		return s[:400] + "…"
 	}
 	return s
-}
-
-// fabricPortsOf is the one port this run exercises, for the fabric counter
-// reader.
-func fabricPortsOf(p rdmaPort) []FabricPort {
-	return []FabricPort{{Device: p.Device, Port: p.Port, Netdev: p.NetDev}}
 }
