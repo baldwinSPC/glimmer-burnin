@@ -51,3 +51,9 @@ signatures.log	amdgpu_fatal	9
 signatures.log	aer_corrected	1
 signatures.log	aer_uncorrected	1
 signatures.log	mlx5_health	1
+gfx1151-boot.log	xid	0
+gfx1151-boot.log	hw	2
+gfx1151-boot.log	fatal	0
+gfx1151-boot.log	amdgpu_fatal	0
+gfx1151-boot.log	xid_fatal	0
+gfx1151-boot.log	mce	1

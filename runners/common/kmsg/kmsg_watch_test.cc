@@ -521,6 +521,31 @@ void testXidCountIsDerivedFromTheTableForBothVendors() {
   check(h.xidCount == 0 && h.Count("fatal") == 0, "a healthy boot counts nothing");
 }
 
+// A real gfx1151 (AI Halo) boot, captured as root and trimmed to the amdgpu
+// bring-up, its runtime "queue evicted" notices and the noise around them, is
+// a NO-MATCH for the amdgpu table: no line is in the amdgpu family, nothing is
+// fatal, and the watch counts no amdgpu-fatal event and no Xid. A row that
+// started claiming a healthy bring-up line would fail a healthy Halo.
+void testARealGfx1151BootIsAnAmdgpuNoMatch() {
+  const std::string content = readFile(std::string(kFixtures) + "gfx1151-boot.log");
+  size_t records = 0, amdgpuLines = 0, amdgpuFamily = 0, fatal = 0;
+  VisitKmsgChunk(content, [&](const Record &r) {
+    ++records;
+    if (r.msg.find("amdgpu") != std::string::npos) ++amdgpuLines;
+    Signature s;
+    if (ClassifyLine(r.msg, &s)) {
+      if (s.family == "amdgpu") ++amdgpuFamily;
+      if (s.severity == kernsig::kFatal) ++fatal;
+    }
+  });
+  check(records == 162, "gfx1151-boot.log holds the 162 captured records");
+  check(amdgpuLines >= 80, "and the amdgpu bring-up is in it");
+  check(amdgpuFamily == 0, "no gfx1151 boot line is in the amdgpu family");
+  check(fatal == 0, "no gfx1151 boot line is fatal");
+  const Tally t = tallyFixture("gfx1151-boot.log", /*amd=*/true);
+  check(t.amdFatal == 0 && t.xidCount == 0 && t.Count("fatal") == 0, "a healthy gfx1151 boot counts no amdgpu-fatal event");
+}
+
 void testEvidenceLinesNameTheClassesAndTheResumePoint() {
   const std::string path = tempPath();
   mustWrite(path, "3,1,10,-;history\n");
@@ -566,6 +591,7 @@ int main() {
   testSharedFixturesMatchTheCrossLanguageCounters();
   testSharedFixturesMatchTheCrossLanguageLabels();
   testXidCountIsDerivedFromTheTableForBothVendors();
+  testARealGfx1151BootIsAnAmdgpuNoMatch();
   testEvidenceLinesNameTheClassesAndTheResumePoint();
 
   if (failures != 0) {

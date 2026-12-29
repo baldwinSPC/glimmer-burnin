@@ -272,6 +272,46 @@ func TestFenceInfoCountsRingsResetDuringTheWindow(t *testing.T) {
 	wantKey(t, quiet, keyAMDGPUFenceRingResets, "0")
 }
 
+// gfx1151Fence lays out a captured amdgpu_fence_info the way debugfs does on
+// the AI Halo (gfx1151) it came from: a directory named by PCI address, and
+// the "0" and "128" minors as symlinks to it.
+func gfx1151Fence(t *testing.T, capture string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "amdgpu-fence-info", capture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dri := filepath.Join(root, "kernel", "debug", "dri")
+	mustWrite(t, filepath.Join(dri, "0000:c2:00.0", "amdgpu_fence_info"), string(b))
+	for _, minor := range []string{"0", "128"} {
+		if err := os.Symlink("0000:c2:00.0", filepath.Join(dri, minor)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// Captured as root on a gfx1151 unit before and after a 30 s host-health
+// window: 17 rings, of which only gfx_0.0.0 carries a "Last reset" line. Both
+// captures parse, the three dri entries count as one device, and the delta is 0.
+func TestFenceInfoParsesARealGfx1151CaptureAcrossAWindow(t *testing.T) {
+	before := probeFenceInfo(gfx1151Fence(t, "gfx1151-before.txt"))
+	after := probeFenceInfo(gfx1151Fence(t, "gfx1151-after.txt"))
+	for name, s := range map[string]fenceSample{"before": before, "after": after} {
+		if !s.ok {
+			t.Fatalf("%s capture did not parse", name)
+		}
+		if len(s.lastReset) != 1 || s.lastReset["0/gfx_0.0.0"] != "0x00000000" {
+			t.Errorf("%s capture: lastReset = %v, want only 0/gfx_0.0.0 = 0x00000000", name, s.lastReset)
+		}
+	}
+	out := newEmitter()
+	emitFenceInfo(out, before, after)
+	wantKey(t, out, keyAMDGPUFenceRingResets, "0")
+	wantKey(t, out, "amdgpu_fence_rings", "1")
+}
+
 func TestFenceInfoIsOmittedWhenItCannotBeRead(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "kernel", "debug", "dri", "0", "amdgpu_fence_info")
