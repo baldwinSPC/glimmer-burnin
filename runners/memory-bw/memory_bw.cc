@@ -765,7 +765,7 @@ int main() {
       std::printf("%s=%.2f\n%s=%.2f\n", c.minKey, sample.min, c.maxKey, sample.max);
       const std::string perDev = formatByDevice(cols, device.count);
       if (!perDev.empty()) {
-        std::printf("%s=%s\n", c.byDeviceKey, perDev.c_str());
+        std::printf("%s=%s\n", c.byDeviceKey, burnin::devices::sanitizeValue(perDev).c_str());
       }
     }
 
