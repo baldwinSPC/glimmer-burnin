@@ -40,19 +40,47 @@ type doc struct {
 // errNoDocument is returned for anything that is not a JSON object.
 var errNoDocument = errors.New("not a JSON object")
 
-func parseDoc(raw []byte) (*doc, error) {
+// parseDoc reads a document whose top-level keys are module names. It is
+// parseDocActions with no action map.
+func parseDoc(raw []byte) (*doc, error) { return parseDocActions(raw, nil) }
+
+// parseDocActions reads a result document as RVS rocm-7.2.4 really writes it,
+// which is NOT the documented shape once a config has more than one action.
+// Captured on a gfx1151 part (testdata/gfx1151/), and read from the writer
+// (rvslib/src/rvsliblogger.cpp):
+//
+//   - JsonStartNodeCreate writes `{"version":"1.0","<module>":{` ONCE, keyed by
+//     the FIRST action's module. Every later action is appended inside that
+//     object as `"<action name>":[...]`, so a gpup+mem run puts the mem
+//     records under "gpup".
+//   - JsonEndNodeCreate (`}` `}`) runs once per action, so an N-action file is
+//     one complete JSON object followed by N-1 surplus `}` pairs.
+//
+// So the first JSON value is decoded and the rest of the file must be only
+// surplus closing braces: anything else after it is not a document. And each
+// action's records are attributed through actions (action name -> module, from
+// the config this run passed with -c); an action not in the map is attributed
+// to the key it sits under, which is right for a one-action file. A record
+// attributed to the wrong module leaves the right one with no records, which
+// is an Error, never a pass.
+func parseDocActions(raw []byte, actions map[string]string) (*doc, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return nil, errors.New("empty")
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
+	if err := dec.Decode(&top); err != nil {
 		// RVS streams the file as it goes and closes the braces at the end, so
 		// a run that was killed leaves invalid JSON. That is not a result.
 		return nil, fmt.Errorf("%w: %v", errNoDocument, err)
 	}
 	if top == nil { // "null" unmarshals into a nil map without an error
 		return nil, errNoDocument
+	}
+	rest := raw[dec.InputOffset():]
+	if len(bytes.Trim(rest, "} \t\r\n")) != 0 {
+		return nil, fmt.Errorf("%w: unexpected content after the document: %.40q", errNoDocument, rest)
 	}
 	d := &doc{modules: map[string][]record{}}
 	for key, val := range top {
@@ -63,12 +91,15 @@ func parseDoc(raw []byte) (*doc, error) {
 			}
 			continue
 		}
-		var actions map[string]json.RawMessage
-		if json.Unmarshal(val, &actions) != nil {
+		var acts map[string]json.RawMessage
+		if json.Unmarshal(val, &acts) != nil {
 			continue // not a module object
 		}
-		mod := strings.ToLower(key)
-		for _, av := range actions {
+		for name, av := range acts {
+			mod := strings.ToLower(key)
+			if m, ok := actions[name]; ok {
+				mod = m
+			}
 			d.modules[mod] = append(d.modules[mod], recordsOf(av)...)
 		}
 	}

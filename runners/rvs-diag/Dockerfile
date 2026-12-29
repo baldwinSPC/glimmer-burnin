@@ -151,6 +151,24 @@ RUN set -eu; \
       done; \
     done < /tmp/modules.txt
 
+# ── the architecture gate: the wrapper's list is upstream's offload list ──────
+# rvs-diag refuses mem on a GPU whose architecture RVS's own kernels are not
+# built for (arch.go; measured: gfx1151 segfaults). That list must be exactly
+# the targets this build compiles, which are upstream's HCC_CXX_FLAGS.
+RUN set -eu; \
+    flags="$(grep -E '^set\(HCC_CXX_FLAGS ' /rvs-src/CMakeLists.txt)"; \
+    [ "$(printf '%s\n' "$flags" | wc -l)" = 1 ] || { \
+      echo "ARCH ASSERTION FAILED: expected one set(HCC_CXX_FLAGS ...) line in CMakeLists.txt" >&2; exit 1; }; \
+    upstream="$(printf '%s\n' "$flags" | grep -o -- '--offload-arch=gfx[0-9a-z]*' | sed 's/^--offload-arch=//' | sort -u)"; \
+    ours="$(/out/rvs-diag --print-offload-archs | sort -u)"; \
+    if [ "$upstream" != "$ours" ]; then \
+      echo "ARCH ASSERTION FAILED: upstream builds for:" >&2; echo "$upstream" >&2; \
+      echo "  but memOffloadArchs in arch.go lists:" >&2; echo "$ours" >&2; \
+      echo "  Update memOffloadArchs (and the README) to upstream's list." >&2; \
+      exit 1; \
+    fi; \
+    echo "offload archs match upstream: $(echo $ours)"
+
 # ── build ─────────────────────────────────────────────────────────────────────
 # RVS_BUILD_TESTS=FALSE also turns off the configure-time googletest download.
 # Doxygen is not installed, so no documentation is generated.  The offload
