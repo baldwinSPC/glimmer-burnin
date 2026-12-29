@@ -49,7 +49,13 @@
 # Note separately that the v4.5 series also fails to compile against stock
 # rdma-core (50.0 on Ubuntu 24.04, 56.1 on Debian trixie): it needs the AES-XTS
 # crypto mkey API from mlx5dv that only MLNX_OFED/DOCA ships. So the pin is held
-# in place by two independent constraints, not one.
+# in place by two independent constraints, not one. (v4.5-0.20, the later tag,
+# does build against Ubuntu 24.04's rdma-core 50.0 on amd64 and arm64: its
+# AES-XTS code sits behind a configure probe. That was found for #656.)
+#
+# ONE IMAGE IS EXEMPT, by a separate maintainer decision: runners/gpudirect-rdma
+# builds perftest v4.5 for dma-buf and links libpci on the terms CLAUDE.md
+# records, so it does not run this script. Every other perftest image does.
 
 set -eu
 

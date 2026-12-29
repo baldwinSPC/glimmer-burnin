@@ -26,7 +26,7 @@ One section per runner directory. Every runner speaks the same contract — an e
 | [gemm-sweep-sm10x](#gemm-sweep-sm10x) | `gemm-sweep-sm10x` | — | The SM10x (B200, B300, GB200, GB300) build of gemm-sweep: the same one-GEMM-per-precision sweep with Sm100 tcgen05 fp4 and fp8 kernels, checking every iteration against a host reference |
 | [gpu-burn](#gpu-burn) | `gpu-burn` | nvidia | Holds a sustained FP32 SGEMM load and bitwise-compares every result with the first, catching parts that silently return wrong answers under load |
 | [gpu-burn-rocm](#gpu-burn-rocm) | `gpu-burn` | amd | AMD port of gpu-burn: sustained SGEMM with bitwise self-comparison plus amdgpu RAS ECC deltas, catching silent data corruption under load, notably on parts without ECC |
-| [gpudirect-rdma](#gpudirect-rdma) | `gpudirect-rdma` | nvidia | Measures RDMA write bandwidth into accelerator memory (`ib_write_bw --use_cuda`) across a node pair, catching GPUDirect RDMA paths that are misconfigured or broken |
+| [gpudirect-rdma](#gpudirect-rdma) | `gpudirect-rdma` | nvidia | Measures RDMA write bandwidth into accelerator memory (`ib_write_bw` with a CUDA buffer, over dma-buf or a peer-memory provider) across a node pair, for every GPU with a NUMA-local NIC, catching GPUDirect RDMA paths that are misconfigured or broken |
 | [gpudirect-storage](#gpudirect-storage) | `gpudirect-storage` | — | Writes and reads a file between GPU memory and NVMe through cuFile with no bounce-buffer fallback, verifying every word on the GPU and by host O_DIRECT, to catch GPUDirect Storage paths that corrupt data or return I/O errors |
 | [host-health](#host-health) | `host-health` | nvidia | Passively reads host and driver fault counters (Xid, ECC, row remap, PCIe replay, NIC link-down, AER, EDAC, NVMe SMART) to catch parts failing before any benchmark notices |
 | [hpl-mxp](#hpl-mxp) | `hpl-mxp` | — | Repeats an in-house HPL-MxP mixed-precision dense solve over every accelerator of every node in the group and applies HPL's scaled-residual check, to catch a collective that computes a wrong answer under sustained load |
@@ -1212,7 +1212,7 @@ The kind's parser renames these keys (`pkg/runner`):
 
 ## gpudirect-rdma
 
-Measures RDMA write bandwidth into accelerator memory (`ib_write_bw --use_cuda`) across a node pair, catching GPUDirect RDMA paths that are misconfigured or broken. [README](../../runners/gpudirect-rdma/README.md)
+Measures RDMA write bandwidth into accelerator memory (`ib_write_bw` with a CUDA buffer, over dma-buf or a peer-memory provider) across a node pair, for every GPU with a NUMA-local NIC, catching GPUDirect RDMA paths that are misconfigured or broken. [README](../../runners/gpudirect-rdma/README.md)
 
 | | |
 |---|---|
@@ -1227,23 +1227,27 @@ Measures RDMA write bandwidth into accelerator memory (`ib_write_bw --use_cuda`)
 **Fail (exit 1)** when:
 
 - RDMA hardware is present but no port is ACTIVE with a usable GID, so there is no usable link
-- The bandwidth test completes carrying no traffic (`bandwidthGbps` &lt;= 0)
+- A GPU and NIC pair completes the test carrying no traffic (`bandwidthGbps` &lt;= 0)
 
 **Skip (exit 2)** when:
 
 - `BURNIN_ROLE` is unset, so the run is not Pair scope
 - No NVIDIA accelerator is visible to the pod
-- No peer-memory provider is registered and `nvidia_peermem` is not loaded, as on GB10
 - No RDMA device exists under `/sys/class/infiniband`
+- The NVIDIA driver reports that no GPU supports dma-buf or GPUDirect RDMA (both device attributes 0), as on GB10
 
 **Error (exit 3)** when:
 
 - `BURNIN_RANK` or `BURNIN_NRANKS` is set: a Group-scope run this runner cannot do
 - `BURNIN_ROLE` is invalid, or `BURNIN_PEER_HOST` is empty or unusable on the client
+- `BURNIN_CUDA_DEVICE` is set (no longer read), or `BURNIN_GPUDIRECT_PATH` is not `auto`, `dmabuf` or `peermem`
+- A GPU and an RDMA device are present but a GPU has no working GPUDirect path: no dma-buf support and no peer-memory provider, or the path `BURNIN_GPUDIRECT_PATH` forces is unavailable
+- `gpudirect-probe` cannot query the driver, or CUDA enumerates no GPU though the driver bound one
 - RDMA device enumeration or the `RLIMIT_MEMLOCK` read fails, or memlock is too small for a minimal test
 - The rendezvous fails: port bind, peer never connects, protocol mismatch or refused peer address
 - The peer aborts or the control channel fails mid-run
-- `ib_write_bw --use_cuda` fails to start, run or allocate resources, or its output cannot be parsed
+- `ib_write_bw` fails to start, run or allocate resources in any round, or its output cannot be parsed
+- The server runs fewer rounds than the client has GPUs, so a GPU was never measured
 - A fabric port counter on either end goes backwards or disappears during the run, so no error delta exists
 
 ### Environment
@@ -1256,6 +1260,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 | `BURNIN_DURATION_SECONDS` | the operator (reserved) |
 | `BURNIN_EXPECTED_ACCELERATORS` | the operator (reserved) |
 | `BURNIN_FABRIC_SYSFS` | `spec.runner.env` |
+| `BURNIN_GPUDIRECT_PATH` | `spec.runner.env` |
 | `BURNIN_HEALTH_PORT` | `spec.runner.env` |
 | `BURNIN_LATENCY_ITERATIONS` | `spec.runner.env` |
 | `BURNIN_MESSAGE_BYTES` | `spec.runner.env` |
@@ -1272,7 +1277,7 @@ Variables its source names. The operator sets the reserved ones; the rest are tu
 
 ### Metrics
 
-Registered names its source can print: [`bandwidthGbps`](metrics.md#bandwidthgbps), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`latencyUs`](metrics.md#latencyus), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
+Registered names its source can print: [`bandwidthGbps`](metrics.md#bandwidthgbps), [`deviceCount`](metrics.md#devicecount), [`devicesUnjudged`](metrics.md#devicesunjudged), [`devicesVisible`](metrics.md#devicesvisible), [`fabricCnpHandledDelta`](metrics.md#fabriccnphandleddelta), [`fabricCnpSentDelta`](metrics.md#fabriccnpsentdelta), [`fabricEcnMarkedDelta`](metrics.md#fabricecnmarkeddelta), [`fabricErrorDelta`](metrics.md#fabricerrordelta), [`fabricErrorDetail`](metrics.md#fabricerrordetail), [`fabricFecCorrectedBitsDelta`](metrics.md#fabricfeccorrectedbitsdelta), [`fabricFecUncorrectableBlocksDelta`](metrics.md#fabricfecuncorrectableblocksdelta), [`fabricOpticAlarms`](metrics.md#fabricopticalarms), [`fabricOpticModulesRead`](metrics.md#fabricopticmodulesread), [`fabricOpticRxPowerMinDbm`](metrics.md#fabricopticrxpowermindbm), [`fabricOpticTempMaxC`](metrics.md#fabricoptictempmaxc), [`fabricOpticTempRiseC`](metrics.md#fabricoptictemprisec), [`fabricOpticTxBiasMaxMa`](metrics.md#fabricoptictxbiasmaxma), [`fabricOpticWarnings`](metrics.md#fabricopticwarnings), [`fabricOutOfSequenceDelta`](metrics.md#fabricoutofsequencedelta), [`fabricPauseFramesDelta`](metrics.md#fabricpauseframesdelta), [`fabricPortsRead`](metrics.md#fabricportsread), [`fabricPreFecBer`](metrics.md#fabricprefecber), [`fabricSymbolErrorRate`](metrics.md#fabricsymbolerrorrate), [`gpuNicBandwidths`](metrics.md#gpunicbandwidths), [`gpudirectPath`](metrics.md#gpudirectpath), [`latencyUs`](metrics.md#latencyus), [`opticAlarms`](metrics.md#opticalarms), [`opticRxPowerMinDbm`](metrics.md#opticrxpowermindbm), [`serverFabricErrorDelta`](metrics.md#serverfabricerrordelta).
 
 The kind's parser renames these keys (`pkg/runner`):
 

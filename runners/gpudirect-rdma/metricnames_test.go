@@ -25,6 +25,11 @@ const clientStdout = `[burnin-gpudirect-rdma] applicability: /sys/kernel/mm/memo
 | bw |  1048576    71244            0.00               88.10  		   0.010500
 bw_average=88.10
 t_avg_usec=2.41
+device_count=2
+devices_visible=2
+devices_unjudged=0
+gpudirect_path=dmabuf
+gpu_nic_bandwidths=0000:18:00.0@mlx5_0/1=88.10,0000:2a:00.0@mlx5_1/1=91.02
 [burnin-gpudirect-rdma] 1048576 bytes x 71244 iterations device-to-device over roceP2p1s0f1 to 10.252.26.239
 GPUDIRECT_RDMA_PASS: measured 88.10 Gb/s average into device memory over roceP2p1s0f1 to 10.252.26.239 with 4 QPs at 1048576-byte messages; acceptance is the profile's thresholds to decide
 `
@@ -35,8 +40,13 @@ func TestEmittedKeysReachTheirCanonicalNames(t *testing.T) {
 		t.Fatalf("verdict = %v, want Pass", res.Verdict)
 	}
 	for name, want := range map[string]string{
-		"bandwidthGbps": "88.10",
-		"latencyUs":     "2.41",
+		"bandwidthGbps":    "88.10",
+		"latencyUs":        "2.41",
+		"deviceCount":      "2",
+		"devicesVisible":   "2",
+		"devicesUnjudged":  "0",
+		"gpudirectPath":    "dmabuf",
+		"gpuNicBandwidths": "0000:18:00.0@mlx5_0/1=88.10,0000:2a:00.0@mlx5_1/1=91.02",
 	} {
 		got, ok := res.Metrics[name]
 		if !ok {
@@ -52,6 +62,18 @@ func TestEmittedKeysReachTheirCanonicalNames(t *testing.T) {
 	}
 	if err := contract.ValidateMetrics(res.Metrics); err != nil {
 		t.Errorf("ValidateMetrics: %v", err)
+	}
+	// The two labels this runner introduced (#656) are registered evidence,
+	// not gates.
+	for _, name := range []string{"gpudirectPath", "gpuNicBandwidths"} {
+		m, ok := contract.Lookup(name)
+		if !ok {
+			t.Errorf("%s is not registered", name)
+			continue
+		}
+		if m.ThresholdUse != contract.ThresholdUseEvidence {
+			t.Errorf("%s ThresholdUse = %v, want evidence", name, m.ThresholdUse)
+		}
 	}
 }
 
@@ -69,10 +91,14 @@ func TestBandwidthSharesTheCanonicalNameWithIbWriteBw(t *testing.T) {
 }
 
 // The whole point of this runner on GB10. Exit 2 must arrive as Skip, because a
-// node that cannot do GPUDirect RDMA has not failed anything.
+// node whose driver says it cannot do GPUDirect RDMA has not failed anything.
 func TestSkipOnGB10IsSkipNotFail(t *testing.T) {
-	_, why := applicability{GPUPresent: true}.Applicable()
-	stdout := "GPUDIRECT_RDMA_SKIP: " + why + "\n"
+	d := decide(applicability{GPUPresent: true},
+		probeResult{Devices: []probeDevice{{Bus: "000f:01:00.0", DMABuf: 0, GDR: 0}}}, "")
+	if d.Exit != exitSkip {
+		t.Fatalf("exit = %d, want %d", d.Exit, exitSkip)
+	}
+	stdout := "GPUDIRECT_RDMA_SKIP: " + d.Reason + "\n"
 	res := runner.Parse(kind, stdout, exitSkip)
 	if res.Verdict != runner.VerdictSkip {
 		t.Fatalf("verdict = %v, want Skip — a Fail here would permanently indict a healthy link", res.Verdict)
@@ -91,15 +117,32 @@ func TestSkipOnGB10IsSkipNotFail(t *testing.T) {
 	}
 }
 
-func TestCudaFlagIsOneBased(t *testing.T) {
-	// perftest numbers CUDA devices from 1. cudaDevice is stored zero-based, so
-	// device 0 must become --use_cuda=1; an off-by-one would measure the wrong
-	// accelerator on a multi-GPU node and never say so.
-	if got := cudaFlag(plan{cudaDevice: 0}); got != "--use_cuda=1" {
-		t.Errorf("cudaFlag(0) = %q, want --use_cuda=1", got)
+// A GPU and an RDMA device with no working path is an Error (#656): the
+// operator must read it as unjudged, never as Skip.
+func TestNoWorkingPathIsAnError(t *testing.T) {
+	d := decide(applicability{GPUPresent: true},
+		probeResult{Devices: []probeDevice{{Bus: "0000:18:00.0", DMABuf: 0, GDR: 1}}}, "")
+	if d.Exit != exitError {
+		t.Fatalf("exit = %d, want %d", d.Exit, exitError)
 	}
-	if got := cudaFlag(plan{cudaDevice: 3}); got != "--use_cuda=4" {
-		t.Errorf("cudaFlag(3) = %q, want --use_cuda=4", got)
+	res := runner.Parse(kind, "GPUDIRECT_RDMA_ERROR: "+d.Reason+"\n", d.Exit)
+	if res.Verdict != runner.VerdictError {
+		t.Fatalf("verdict = %v, want Error", res.Verdict)
+	}
+}
+
+// The GPU is named by PCI address, never by CUDA ordinal: perftest's
+// --use_cuda=<n> is CUDA's 0-based ordinal (cuDeviceGet(n)) in CUDA's own
+// order. This runner used to pass ordinal+1, which named the wrong GPU on a
+// multi-GPU node and a missing one on a single-GPU node.
+func TestCudaArgsNameTheGPUByBusAndThePath(t *testing.T) {
+	dm := gpuTarget{Dev: probeDevice{Bus: "0000:18:00.0"}, Path: pathDMABuf}
+	if got := strings.Join(cudaArgs(dm), " "); got != "--use_cuda_bus_id=0000:18:00.0 --use_cuda_dmabuf" {
+		t.Errorf("dma-buf args = %q", got)
+	}
+	pm := gpuTarget{Dev: probeDevice{Bus: "0000:2a:00.0"}, Path: pathPeermem}
+	if got := strings.Join(cudaArgs(pm), " "); got != "--use_cuda_bus_id=0000:2a:00.0" {
+		t.Errorf("peermem args = %q", got)
 	}
 }
 
@@ -107,15 +150,23 @@ func TestCudaFlagIsOneBased(t *testing.T) {
 // would turn this into a duplicate host-memory test reporting under a name that
 // claims device memory.
 func TestPerftestArgsAlwaysUseCuda(t *testing.T) {
-	p := rdmaPort{Device: "roceP2p1s0f1", Port: 1, LinkLayer: linkLayerEthernet, GIDIndex: 3}
+	p := gpuPair{
+		GPU:  gpuTarget{Dev: probeDevice{Bus: "0000:18:00.0"}, Path: pathDMABuf},
+		Port: rdmaPort{Device: "roceP2p1s0f1", Port: 1, LinkLayer: linkLayerEthernet, GIDIndex: 3},
+	}
 	cfg := plan{perftestPort: 18525, messageBytes: 1 << 20, qps: 4, bwSeconds: 40, latIters: 5000}
 	for _, args := range [][]string{bwArgs(p, cfg, "10.0.0.1"), latArgs(p, cfg, "10.0.0.1")} {
 		joined := strings.Join(args, " ")
-		if !strings.Contains(joined, "--use_cuda=") {
-			t.Errorf("missing --use_cuda in %q", joined)
+		if !strings.Contains(joined, "--use_cuda_bus_id=0000:18:00.0 --use_cuda_dmabuf") {
+			t.Errorf("missing the CUDA device and dma-buf flags, in order, in %q", joined)
 		}
 	}
 	if !strings.Contains(strings.Join(bwArgs(p, cfg, ""), " "), "--report_gbits") {
 		t.Error("bwArgs must always pass --report_gbits")
+	}
+	// perftest v4.5 refuses ib_write_lat with CUDA; send latency is the
+	// device-memory ping-pong it supports.
+	if got := latArgs(p, cfg, "")[0]; got != "ib_send_lat" {
+		t.Errorf("latency tool = %q, want ib_send_lat", got)
 	}
 }

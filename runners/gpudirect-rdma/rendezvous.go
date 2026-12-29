@@ -75,6 +75,13 @@ type message struct {
 	// the end that reports the result — can say the plan was shrunk. Absent means
 	// the requested plan ran unchanged.
 	Reduced []string `json:"reduced,omitempty"`
+	// Pairs is the number of GPU and NIC pairs the sender will measure, in the
+	// client's hello; Pair is the round a phase belongs to. Only gpudirect-rdma
+	// iterates pairs (#656). Both are omitted at zero, so a runner that does not
+	// iterate speaks exactly the messages it always did, and a peer that omits
+	// them is read as one pair, round 0.
+	Pairs int `json:"pairs,omitempty"`
+	Pair  int `json:"pair,omitempty"`
 }
 
 const (

@@ -159,11 +159,11 @@ the node ([node agent](node-agent.md#test-windows-node-metrics-in-a-cluster)).
 
 | Row | Coverage |
 |---|---|
-| Stress | `ib-write-bw` (60 s, Pair). `gpudirect-rdma` (Pair, `--use_cuda`). `fabric-soak`: repeated `ib_write_bw`, 3600 s in 20 s windows, rotating rails and directions. `fabric-bw`: libfabric bandwidth over any provider. `nccl`: Pair or Group AllReduce over IB/RoCE, a size sweep lasting seconds. `tcp-baseline`: iperf3 on non-management interfaces. |
+| Stress | `ib-write-bw` (60 s, Pair). `gpudirect-rdma` (Pair, every GPU with a NUMA-local NIC, dma-buf preferred over `nvidia_peermem`). `fabric-soak`: repeated `ib_write_bw`, 3600 s in 20 s windows, rotating rails and directions. `fabric-bw`: libfabric bandwidth over any provider. `nccl`: Pair or Group AllReduce over IB/RoCE, a size sweep lasting seconds. `tcp-baseline`: iperf3 on non-management interfaces. |
 | Telemetry | Every fabric runner (`ib-write-bw`, `gpudirect-rdma`, `nccl`, `fabric-bw`, `fabric-soak`) reads the shared fabric counters B/A: RDMA port and `hw_counters`, ethtool statistics (per-priority pause, FEC, PHY errors) and module DOM. fabric-soak also reads them per window and files a bandwidth `telemetry.jsonl`. `host-health` (idle): netdev errors, NIC hwmon temperature, devlink health, 14 IB PMA counters. `fingerprint-probe` (one-shot): port state and rate, FEC/BER, optic DOM alarms (needs `CAP_NET_ADMIN`), LLDP cabling, NIC firmware. |
 | Gates | Runner: fabric-soak `soakFailedIterations`; a counter that went backwards or vanished is an Error. Sample: `fabricErrorDelta` (`fabric-soak`, `pair-network-acceptance`), `linkErrorEvents`, `serverLinkErrorEvents`, `bandwidthGbps`, `busBandwidthGBs`, `p99LatencyUs`, `fecUncorrectableBlocksDelta` and `opticAlarms` (fingerprint-probe). Runner: host-health `nicLinkDownEvents`. `ibPortsNotActive`, `ibPortRateMinGbps` and `preFecBer` are commented out. |
 | Recorded | Congestion, FEC and DOM figures, every gpudirect-rdma and tcp-baseline metric, fabric-soak min, spread and imbalance. |
-| Gaps | Default ceilings for congestion, FEC/BER and DOM (#948). NCCL with RoCE and multi-node on AMD (#345). dma-buf GPUDirect (#656). Helios NIC and Ultra Ethernet (#685). |
+| Gaps | Default ceilings for congestion, FEC/BER and DOM (#948). NCCL with RoCE and multi-node on AMD (#345). dma-buf GPUDirect is implemented and not yet verified on hardware (#656). Helios NIC and Ultra Ethernet (#685). |
 
 ### Storage and NVMe
 

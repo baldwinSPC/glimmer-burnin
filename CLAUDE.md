@@ -123,9 +123,29 @@ would otherwise forbid; it is accepted on these terms, and only these:
 This is a decision about RVS, not a precedent. Any other copyleft library in a
 runner image is a new decision for the maintainer, and `hack/licenses-allowed.txt`
 is unchanged by it: that list governs the Go module graph, which this does not
-touch. In particular it does **not** lift the perftest pin (`ib-write-bw` and
-`gpudirect-rdma` stay below v4.5, whose configure hard-requires the same
-libpci): that would be the same kind of decision, taken separately.
+touch. In particular it did **not** lift the perftest pin, whose v4.5 configure
+hard-requires the same libpci: that was the same kind of decision, taken
+separately, and it was taken for one image only.
+
+**The second, separate decision (2026-12-28, #656):** `runners/gpudirect-rdma`
+builds perftest **v4.5** (pinned, `v4.5-0.20`), because GPUDirect over dma-buf
+(`--use_cuda_dmabuf`) first exists in that series, and so its `ib_write_bw` and
+`ib_send_lat` link **libpci (GPL-2.0-or-later)**. It is accepted on the same
+terms as RVS's, and only these:
+
+- the distro's unmodified `libpci3` (with the `pci.ids` package it depends on),
+  **dynamically linked**, never compiled or vendored in; the image records the
+  exact binary and source package versions (`/licenses/libpci-SOURCE.txt`),
+  carries their copyright files and the GPL-2 text in `/licenses`, and names
+  the Ubuntu archive as the corresponding source;
+- our own code never links it (the wrapper runs perftest as a separate
+  process, and the build refuses a `gpudirect-probe` that links libpci);
+- the build asserts the licence facts `NOTICE` states and fails if one changes
+  (`runners/gpudirect-rdma/licence_test.go` holds the Dockerfile to them).
+
+`runners/ib-write-bw` (and every other perftest image) stays on `v4.4-0.37`
+behind `runners/common/assert-no-copyleft.sh`. Moving any of them to v4.5 is a
+new decision, not this one.
 
 ---
 

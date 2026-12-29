@@ -556,6 +556,45 @@ var conformanceMatrix = map[string]conformance{
 				want:          runner.VerdictSkip,
 				marker:        `^GPUDIRECT_RDMA_SKIP: `,
 			},
+			{
+				// #656: a GPU the driver says can be a GPUDirect target, an RDMA
+				// device, and no working path (no dma-buf, no provider). That is
+				// a node set up wrong, so it is unjudged, never "not applicable".
+				id: caseNoDevice, name: "GPU and RDMA device present, no working peer path",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10", "BURNIN_PROC_ROOT": "{dir}/proc", "BURNIN_FABRIC_SYSFS": "{dir}/sys"},
+				setup: func(t *testing.T, c *caseDirs) {
+					fakeRDMASysfs(t, c)
+					fakeGPUDirectGPU(t, c, "dmabuf=0 gdr=1")
+				},
+				want:   runner.VerdictError,
+				marker: `^GPUDIRECT_RDMA_ERROR: a GPU and an RDMA device are present but 1 GPU\(s\) have no working GPUDirect RDMA path`,
+			},
+			{
+				// GB10: the driver attests the GPU is no GPUDirect target.
+				id: caseNoDevice, name: "the driver attests no GPU can be a GPUDirect target",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10", "BURNIN_PROC_ROOT": "{dir}/proc", "BURNIN_FABRIC_SYSFS": "{dir}/sys"},
+				setup: func(t *testing.T, c *caseDirs) {
+					fakeRDMASysfs(t, c)
+					fakeGPUDirectGPU(t, c, "dmabuf=0 gdr=0")
+				},
+				want:   runner.VerdictSkip,
+				marker: `^GPUDIRECT_RDMA_SKIP: the NVIDIA driver attests`,
+			},
+			{
+				// The probe cannot reach the driver: unjudged.
+				id: caseNoDevice, name: "GPU and RDMA device present, the driver cannot be queried",
+				env: map[string]string{"BURNIN_ROLE": "client", "BURNIN_PEER_HOST": "127.0.0.1",
+					"BURNIN_DURATION_SECONDS": "10", "BURNIN_PROC_ROOT": "{dir}/proc", "BURNIN_FABRIC_SYSFS": "{dir}/sys"},
+				setup: func(t *testing.T, c *caseDirs) {
+					fakeRDMASysfs(t, c)
+					c.file(t, "proc/driver/nvidia/gpus/0000:18:00.0/information", "Model: \t\t NVIDIA H100 80GB HBM3\n")
+					c.script(t, "gpudirect-probe", `/bin/echo "error=cuInit failed: CUDA_ERROR_NO_DEVICE (100)"; exit 3`)
+				},
+				want:   runner.VerdictError,
+				marker: `^GPUDIRECT_RDMA_ERROR: asking the NVIDIA driver`,
+			},
 		},
 		delegated: map[caseID][]string{
 			caseTruncatedOutput: {"ib-write-bw/perftest_test.go:TestParseBandwidthWithNoTable"},

@@ -191,11 +191,22 @@ func init() {
 }
 
 // fakeGPUDirectNode stages what gpudirect-rdma's applicability check reads: a
-// GPU the NVIDIA driver bound (under BURNIN_PROC_ROOT) and a registered
-// peer-memory provider (under BURNIN_FABRIC_SYSFS).
+// GPU the NVIDIA driver bound (under BURNIN_PROC_ROOT), a registered
+// peer-memory provider (under BURNIN_FABRIC_SYSFS), and gpudirect-probe
+// reporting a GPU the driver says supports both paths.
 func fakeGPUDirectNode(t *testing.T, c *caseDirs) {
-	c.file(t, "proc/driver/nvidia/gpus/0000:18:00.0/information", "Model: \t\t NVIDIA H100 80GB HBM3\n")
+	fakeGPUDirectGPU(t, c, "dmabuf=1 gdr=1")
 	c.mkdir(t, "sys/kernel/mm/memory_peers/nv_mem")
+}
+
+// fakeGPUDirectGPU stages one bound GPU and a probe that describes it with
+// attrs ("dmabuf=<n> gdr=<n>"). With no provider staged beside it, this is a
+// node whose only possible path is the one the driver attests.
+func fakeGPUDirectGPU(t *testing.T, c *caseDirs, attrs string) {
+	c.file(t, "proc/driver/nvidia/gpus/0000:18:00.0/information", "Model: \t\t NVIDIA H100 80GB HBM3\n")
+	c.script(t, "gpudirect-probe", `/bin/echo "driver_api_version=12090"
+/bin/echo "devices=1"
+/bin/echo "device index=0 bus=0000:18:00.0 `+attrs+`"`)
 }
 
 // fiInfoVerbs is fi_info finding an RDM endpoint over verbs on mlx5_0, which
