@@ -274,6 +274,7 @@ std::vector<double> scanColumns(const std::string &text) {
   }
   if (i == lines.size()) return out;
   const std::vector<std::string> header = splitTokens(lines[i]);
+  if (header.empty()) return out;
   for (size_t c = 0; c < header.size(); ++c) {
     for (char ch : header[c]) {
       if (std::isdigit(static_cast<unsigned char>(ch)) == 0) return {};
@@ -281,19 +282,42 @@ std::vector<double> scanColumns(const std::string &text) {
     if (std::strtol(header[c].c_str(), nullptr, 10) != static_cast<long>(c)) return {};
   }
   out.assign(header.size(), -1.0);
+  bool seenRow = false;
   for (++i; i < lines.size(); ++i) {
     const std::vector<std::string> tokens = splitTokens(lines[i]);
-    if (tokens.empty() || tokens[0] == "SUM" || tokens[0] == "COEFFICIENT_OF_VARIATION" ||
-        lines[i].find("(GB/s)") != std::string::npos) {
+    if (tokens.empty()) {
+      if (seenRow) break;
+      continue;
+    }
+    if (tokens[0] == "SUM" || tokens[0] == "COEFFICIENT_OF_VARIATION" || tokens[0] == "&&&&" ||
+        tokens[0] == "Running" || lines[i].find("(GB/s)") != std::string::npos) {
       break;
     }
-    if (tokens.size() <= out.size()) continue; // no label: not a data row
+    seenRow = true;
+    if (tokens.size() <= out.size()) continue;  // no label: not a data row
     const size_t first = tokens.size() - out.size();
     for (size_t c = 0; c < out.size(); ++c) {
       double v = 0.0;
       if (!decimalToken(tokens[first + c], v) || v <= 0.0) continue;
       if (out[c] < 0.0 || v < out[c]) out[c] = v;
     }
+  }
+  return out;
+}
+
+// formatByDevice formats per-GPU column minima as "<idx>:<gb/s>,..." in CUDA
+// device order, matching reference_device_digests's index:value convention.
+// Unmeasured columns (< 0 or non-finite) are omitted rather than invented;
+// a table wider than maxDevices is refused rather than emitting phantom indices.
+std::string formatByDevice(const std::vector<double> &cols, int maxDevices) {
+  if (cols.empty()) return "";
+  if (maxDevices > 0 && static_cast<int>(cols.size()) > maxDevices) return "";
+  std::string out;
+  for (size_t c = 0; c < cols.size(); ++c) {
+    if (!std::isfinite(cols[c]) || cols[c] <= 0.0) continue;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%s%zu:%.2f", out.empty() ? "" : ",", c, cols[c]);
+    out += buf;
   }
   return out;
 }
@@ -513,10 +537,45 @@ Probe probeCuda(Device &device, std::string &detail) {
 // #161. A degraded NVLink lane, an xGMI link that trained narrow, a switch port
 // that fell back to a lower width: none of them move a device-local copy, and
 // all of them halve a training job that assumed the fabric.
+// buildPerDeviceReports assembles per-GPU DeviceReport rows for per-device.json,
+// carrying only measurements nvbandwidth actually emitted for each GPU across
+// the five copy axes (never inventing values for unmeasured columns).
+std::vector<devices::DeviceReport> buildPerDeviceReports(
+    const Device &device,
+    const std::vector<double> &h2d,
+    const std::vector<double> &d2h,
+    const std::vector<double> &d2d,
+    const std::vector<double> &peerRead,
+    const std::vector<double> &peerWrite) {
+  std::vector<devices::DeviceReport> reports;
+  auto addIfMeasured = [&](devices::DeviceReport &rep, const char *key,
+                           const std::vector<double> &cols, size_t idx) {
+    if (device.count > 0 && static_cast<int>(cols.size()) > device.count) return;
+    if (idx >= cols.size()) return;
+    if (!std::isfinite(cols[idx]) || cols[idx] <= 0.0) return;
+    rep.values[key] = cols[idx];
+  };
+  for (int i = 0; i < device.count; ++i) {
+    const size_t u = static_cast<size_t>(i);
+    devices::DeviceReport rep;
+    rep.index = i;
+    rep.busId = u < device.busIds.size() ? device.busIds[u] : "";
+    rep.name = device.name;
+    addIfMeasured(rep, "hostToDeviceBandwidthGBs", h2d, u);
+    addIfMeasured(rep, "deviceToHostBandwidthGBs", d2h, u);
+    addIfMeasured(rep, "deviceToDeviceBandwidthGBs", d2d, u);
+    addIfMeasured(rep, "peerReadBandwidthGBs", peerRead, u);
+    addIfMeasured(rep, "peerWriteBandwidthGBs", peerWrite, u);
+    if (!rep.values.empty()) reports.push_back(std::move(rep));
+  }
+  return reports;
+}
+
 struct Case {
   const char *testcase;
-  const char *minKey;  // the acceptance metric — see README on why it is the min
-  const char *maxKey;  // evidence, so a one-bad-link node is visible as a spread
+  const char *minKey;       // the acceptance metric — see README on why it is the min
+  const char *maxKey;       // evidence, so a one-bad-link node is visible as a spread
+  const char *byDeviceKey;  // evidence: per-GPU "<idx>:<gb/s>,..." values (or n/a when unmeasurable)
   // peer marks a case that measures a link BETWEEN accelerators and therefore
   // needs at least two. On a single-GPU node it is not merely absent: it is
   // declared unmeasurable — see the n/a emission below.
@@ -524,9 +583,12 @@ struct Case {
 };
 
 const Case kCases[] = {
-    {"host_to_device_memcpy_ce", "h2d_bandwidth_gbs", "hostToDeviceBandwidthMaxGBs", false},
-    {"device_to_host_memcpy_ce", "d2h_bandwidth_gbs", "deviceToHostBandwidthMaxGBs", false},
-    {"device_local_copy", "d2d_bandwidth_gbs", "deviceToDeviceBandwidthMaxGBs", false},
+    {"host_to_device_memcpy_ce", "h2d_bandwidth_gbs", "hostToDeviceBandwidthMaxGBs",
+     "hostToDeviceBandwidthGBsByDevice", false},
+    {"device_to_host_memcpy_ce", "d2h_bandwidth_gbs", "deviceToHostBandwidthMaxGBs",
+     "deviceToHostBandwidthGBsByDevice", false},
+    {"device_local_copy", "d2d_bandwidth_gbs", "deviceToDeviceBandwidthMaxGBs",
+     "deviceToDeviceBandwidthGBsByDevice", false},
     // The all-pairs peer matrix, read and write. Copy-engine variants for the
     // same reason as the three above: the figure must not depend on which SM
     // architecture this image was compiled for.
@@ -535,8 +597,10 @@ const Case kCases[] = {
     // convention and for a sharper reason here — a fabric is as good as its
     // worst link, and a mean over an all-pairs matrix hides exactly the single
     // degraded lane the case exists to find.
-    {"device_to_device_memcpy_read_ce", "peer_read_bandwidth_gbs", "peerReadBandwidthMaxGBs", true},
-    {"device_to_device_memcpy_write_ce", "peer_write_bandwidth_gbs", "peerWriteBandwidthMaxGBs", true},
+    {"device_to_device_memcpy_read_ce", "peer_read_bandwidth_gbs", "peerReadBandwidthMaxGBs",
+     "peerReadBandwidthGBsByDevice", true},
+    {"device_to_device_memcpy_write_ce", "peer_write_bandwidth_gbs", "peerWriteBandwidthMaxGBs",
+     "peerWriteBandwidthGBsByDevice", true},
 };
 
 // reportsCorruption identifies the one condition under which nvbandwidth's
@@ -634,7 +698,7 @@ int main() {
   }
   memhealth::Window health(nvml.get(), device.busIds);
   const std::function<void()> readLink = [&health] { health.observeLink(); };
-  std::vector<double> h2dByDevice, d2hByDevice;
+  std::vector<double> h2dByDevice, d2hByDevice, d2dByDevice, peerReadByDevice, peerWriteByDevice;
 
   for (const Case &c : kCases) {
     // A PEER CASE ON A SINGLE-GPU NODE IS UNMEASURABLE, AND SAYS SO.
@@ -652,7 +716,7 @@ int main() {
     // declaration the runner is entitled to make because it positively
     // established the device count — the same rule host-health follows for ECC.
     if (c.peer && device.count < 2) {
-      std::printf("%s=n/a\n%s=n/a\n", c.minKey, c.maxKey);
+      std::printf("%s=n/a\n%s=n/a\n%s=n/a\n", c.minKey, c.maxKey, c.byDeviceKey);
       continue;
     }
 
@@ -667,8 +731,12 @@ int main() {
     const bool hostLink = !c.peer && std::strcmp(c.testcase, "device_local_copy") != 0;
     const Child child = runNvbandwidth(args, hasDeadline, deadline, hostLink ? readLink : nullptr);
     echoChild(c.testcase, child.output);
-    if (std::strcmp(c.testcase, "host_to_device_memcpy_ce") == 0) h2dByDevice = scanColumns(child.output);
-    if (std::strcmp(c.testcase, "device_to_host_memcpy_ce") == 0) d2hByDevice = scanColumns(child.output);
+    const std::vector<double> cols = scanColumns(child.output);
+    if (std::strcmp(c.testcase, "host_to_device_memcpy_ce") == 0) h2dByDevice = cols;
+    if (std::strcmp(c.testcase, "device_to_host_memcpy_ce") == 0) d2hByDevice = cols;
+    if (std::strcmp(c.testcase, "device_local_copy") == 0) d2dByDevice = cols;
+    if (std::strcmp(c.testcase, "device_to_device_memcpy_read_ce") == 0) peerReadByDevice = cols;
+    if (std::strcmp(c.testcase, "device_to_device_memcpy_write_ce") == 0) peerWriteByDevice = cols;
 
     if (child.spawnFailed) {
       if (errorReason.empty())
@@ -686,6 +754,10 @@ int main() {
     // to leave behind whatever it did manage to measure.
     if (sample.count > 0) {
       std::printf("%s=%.2f\n%s=%.2f\n", c.minKey, sample.min, c.maxKey, sample.max);
+      const std::string perDev = formatByDevice(cols, device.count);
+      if (!perDev.empty()) {
+        std::printf("%s=%s\n", c.byDeviceKey, perDev.c_str());
+      }
     }
 
     if (child.timedOut) {
@@ -711,7 +783,7 @@ int main() {
         // between them (no NVLink, no P2P over the switch). That is a fact about
         // the topology, so it is declared unmeasurable rather than waiving the
         // whole test — the device-local figures are still good.
-        std::printf("%s=n/a\n%s=n/a\n", c.minKey, c.maxKey);
+        std::printf("%s=n/a\n%s=n/a\n%s=n/a\n", c.minKey, c.maxKey, c.byDeviceKey);
         continue;
       }
       if (skipReason.empty())
@@ -786,6 +858,11 @@ int main() {
                 burnin::devices::sanitizeValue(u < health.devices().size() ? health.link(u).text().c_str()
                                                                            : "PCIe link unread")
                     .c_str());
+  }
+  const std::vector<devices::DeviceReport> perDeviceReports = buildPerDeviceReports(
+      device, h2dByDevice, d2hByDevice, d2dByDevice, peerReadByDevice, peerWriteByDevice);
+  if (perDeviceReports.size() > 1) {
+    std::fputs(devices::renderPerDeviceArtifact(perDeviceReports).c_str(), stdout);
   }
   // An uncorrected ECC error or a fatal Xid on a device under test during the
   // copies is a measured fact about the hardware: a Fail, ranked with a

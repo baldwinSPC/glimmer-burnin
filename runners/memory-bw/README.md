@@ -59,6 +59,15 @@ The corresponding maxima are emitted as evidence —
 a multi-GPU node the spread between the two is what distinguishes "this whole
 node is slow" from "one device on this node is slow".
 
+Per-GPU values for all five axes are also emitted as evidence alongside the
+aggregates — `hostToDeviceBandwidthGBsByDevice`,
+`deviceToHostBandwidthGBsByDevice`, `deviceToDeviceBandwidthGBsByDevice`,
+`peerReadBandwidthGBsByDevice`, and `peerWriteBandwidthGBsByDevice` — in
+`<index>:<gb/s>,…` device order (or `n/a` for peer axes on a single-GPU /
+waived-peer node; omitted when `nvbandwidth` produced no per-GPU column table,
+never inferred from node-level aggregates). On multi-GPU runs with measured
+columns, the same per-GPU table is also fenced as `per-device.json`.
+
 Also emitted, as context rather than as gates: `nvbandwidth_ref`, `gpu_name`,
 `devices_visible` (registered as `devicesVisible`: how many devices the runtime
 showed the pod — it was `gpu_count` before v0.7 — see

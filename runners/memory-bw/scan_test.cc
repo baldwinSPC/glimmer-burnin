@@ -289,6 +289,99 @@ int main() {
   expect("columns: a header that is not 0..N-1 is refused",
          scanColumns("x (GB/s)\n   0   2\n 0  1.00  2.00\n").empty(), "");
 
+  // Per-GPU extraction across all five nvbandwidth axes (#7222).
+  {
+    const std::vector<double> d2dRow = scanColumns(
+        "Running device_local_copy.\n"
+        "memcpy local GPU(row) -> GPU(column) bandwidth (GB/s)\n"
+        "           0         1         2         3\n"
+        " 0   3510.20   3498.50   3505.10   3501.00\n"
+        "\n"
+        "SUM device_local_copy 14014.80\n");
+    expect("d2d single-row per-GPU formatting",
+           formatByDevice(d2dRow, 4) == "0:3510.20,1:3498.50,2:3505.10,3:3501.00",
+           formatByDevice(d2dRow, 4));
+
+    const std::vector<double> d2dDiag = scanColumns(
+        "memcpy local GPU(row) bandwidth (GB/s)\n"
+        "          0         1\n"
+        "0    612.40       N/A\n"
+        "1       N/A    598.72\n"
+        "\n");
+    expect("d2d diagonal per-GPU formatting",
+           formatByDevice(d2dDiag, 2) == "0:612.40,1:598.72",
+           formatByDevice(d2dDiag, 2));
+  }
+  {
+    auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix.txt");
+    const std::string readByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_read_ce"]), 4);
+    const std::string writeByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_write_ce"]), 4);
+    expect("captured peer matrix: read per-GPU values",
+           readByDev == "0:53.57,1:53.67,2:53.67,3:53.55", readByDev);
+    expect("captured peer matrix: write per-GPU values",
+           writeByDev == "0:53.63,1:53.43,2:53.67,3:53.47", writeByDev);
+    expect("captured peer matrix: read and write per-GPU axes stay distinct",
+           readByDev != writeByDev, readByDev + " vs " + writeByDev);
+  }
+  {
+    auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt");
+    const std::string readByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_read_ce"]), 4);
+    const std::string writeByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_write_ce"]), 4);
+    expect("gpu3-x8 peer matrix: read per-GPU values",
+           readByDev == "0:26.94,1:27.03,2:26.97,3:26.78", readByDev);
+    expect("gpu3-x8 peer matrix: write per-GPU values",
+           writeByDev == "0:26.86,1:26.72,2:26.85,3:26.74", writeByDev);
+  }
+  {
+    // Unmeasured columns are omitted, never invented; excess columns beyond
+    // visible devices are refused; empty input produces empty output.
+    const std::vector<double> partial = {54.20, -1.0, 26.02};
+    expect("formatByDevice: skips unmeasured columns",
+           formatByDevice(partial, 3) == "0:54.20,2:26.02",
+           formatByDevice(partial, 3));
+    expect("formatByDevice: refuses more columns than visible devices",
+           formatByDevice(partial, 2).empty(),
+           formatByDevice(partial, 2));
+    expect("formatByDevice: all-unmeasured produces empty string",
+           formatByDevice({-1.0, -1.0}, 2).empty(), "");
+    expect("formatByDevice: empty input produces empty string",
+           formatByDevice({}, 4).empty(), "");
+  }
+  {
+    // buildPerDeviceReports populates only measured axes per GPU and keeps all
+    // five axes distinct.
+    Device dev;
+    dev.count = 2;
+    dev.name = "NVIDIA GB300";
+    dev.busIds = {"0000:01:00.0", "0000:02:00.0"};
+    const std::vector<devices::DeviceReport> reports = buildPerDeviceReports(
+        dev,
+        {55.10, 55.20},    // h2d
+        {54.80, -1.0},     // d2h (GPU 1 unmeasured -> omitted, not 0)
+        {3510.20, 3498.50},// d2d
+        {276.10, 275.80},  // peerRead
+        {274.90, 274.50}); // peerWrite
+    expect("per-device reports: two devices built", reports.size() == 2, std::to_string(reports.size()));
+    if (reports.size() == 2) {
+      expect("per-device reports: GPU 0 carries all 5 axes",
+             reports[0].values.size() == 5 &&
+                 std::fabs(reports[0].values.at("hostToDeviceBandwidthGBs") - 55.10) < 1e-9 &&
+                 std::fabs(reports[0].values.at("deviceToHostBandwidthGBs") - 54.80) < 1e-9 &&
+                 std::fabs(reports[0].values.at("deviceToDeviceBandwidthGBs") - 3510.20) < 1e-9 &&
+                 std::fabs(reports[0].values.at("peerReadBandwidthGBs") - 276.10) < 1e-9 &&
+                 std::fabs(reports[0].values.at("peerWriteBandwidthGBs") - 274.90) < 1e-9,
+             "");
+      expect("per-device reports: GPU 1 omits unmeasured d2h instead of faking it",
+             reports[1].values.size() == 4 &&
+                 reports[1].values.count("deviceToHostBandwidthGBs") == 0,
+             "");
+    }
+    const std::vector<devices::DeviceReport> emptyReports =
+        buildPerDeviceReports(dev, {}, {}, {}, {}, {});
+    expect("per-device reports: empty when nvbandwidth produced no per-GPU data",
+           emptyReports.empty(), std::to_string(emptyReports.size()));
+  }
+
   std::printf("%s\n", failures == 0 ? "ALL OK" : "FAILURES");
   return failures == 0 ? 0 : 1;
 }
