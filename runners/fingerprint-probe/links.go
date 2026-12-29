@@ -177,13 +177,16 @@ type linkVerdict struct {
 	curGT, expGT float64
 	why          string // for linkUnknown and linkNone: what could not be read, or why there is no link
 	own          pcieLink
+	// offPCIe: linkNone because the port above has no trained link while the
+	// device still answers, so the device is reached some other way.
+	offPCIe bool
 	// speedKnown and speedBelow: current speed against the expected speed,
 	// whether or not the class judges speed.
 	speedKnown, speedBelow bool
 }
 
 // assessLink judges one device's link. It never returns linkOK or linkDegraded
-// on a figure it did not read, and returns linkNone only for the three cases
+// on a figure it did not read, and returns linkNone only for the four cases
 // the kernel itself establishes:
 //
 //   - a virtual function (physfn present): it has no link of its own and
@@ -195,7 +198,16 @@ type linkVerdict struct {
 //     processing accelerator, NIC or NVMe controller without them is unknown
 //     instead: those are PCI Express parts;
 //   - a function on a root bus, with no upstream port, whose own capability
-//     reads zero: an integrated endpoint, whose link registers are reserved.
+//     reads zero: an integrated endpoint, whose link registers are reserved;
+//   - a function whose upstream port reports no trained link (0 lanes and no
+//     speed) while the function's own four link figures still read: config
+//     requests cannot cross a link that is not up, so the function is not
+//     reached over that PCIe link at all. GB10's GPU is the case measured
+//     (2026-12-28, both DGX Sparks): 000f:01:00.0 reads x1 of x16 at 2.5 GT/s
+//     behind root port 000f:00:00.0, which reads 0 lanes and "Unknown" speed,
+//     because the GPU is attached to the CPU by NVLink-C2C. Judged as a PCIe
+//     link it is "x1 of x16" on every healthy GB10. A function that cannot be
+//     read behind such a port is still unknown.
 func assessLink(dir string, mayBeConventional, widthOnly bool) linkVerdict {
 	if _, err := os.Lstat(filepath.Join(dir, "physfn")); err == nil {
 		return linkVerdict{state: linkNone, why: "virtual function"}
@@ -234,6 +246,11 @@ func assessLink(dir string, mayBeConventional, widthOnly bool) linkVerdict {
 	}
 	if !bridged && raw[1] != "" && raw[3] != "" && !okMW && !okMS {
 		v.state, v.why = linkNone, "integrated endpoint: no link capability"
+		return v
+	}
+	if bridged && l.widthOK && l.speedOK && portHasNoLink(up) {
+		v.state, v.offPCIe = linkNone, true
+		v.why = "the port above (" + filepath.Base(up) + ") has no trained link, yet the device answers: not reached over PCIe"
 		return v
 	}
 	var widthMissing, speedMissing []string
@@ -278,6 +295,19 @@ func assessLink(dir string, mayBeConventional, widthOnly bool) linkVerdict {
 		v.state = linkOK
 	}
 	return v
+}
+
+// portHasNoLink reports whether the port at dir shows no negotiated link: its
+// current width reads exactly 0 and its current speed is not a speed. Both must
+// be read; a missing or unreadable file is not evidence of anything.
+func portHasNoLink(dir string) bool {
+	w, errW := os.ReadFile(filepath.Join(dir, "current_link_width"))  // #nosec G304 -- a fixed name under the sysfs root
+	sp, errS := os.ReadFile(filepath.Join(dir, "current_link_speed")) // #nosec G304 -- a fixed name under the sysfs root
+	if errW != nil || errS != nil {
+		return false
+	}
+	_, speedOK := parseLinkSpeed(string(sp))
+	return strings.TrimSpace(string(w)) == "0" && !speedOK
 }
 
 // speedText is "cur/expected GT/s", or "speed unreadable".
@@ -345,6 +375,10 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 			d := fmt.Sprintf("%s %s x%d/x%d %s", e.Name(), c.label, v.curW, v.expW, v.speedText())
 			detail = append(detail, d)
 			logf("fingerprint-probe: PCIe link degraded: %s (current/expected)", d)
+		case linkNone:
+			if v.offPCIe {
+				logf("fingerprint-probe: PCIe link not judged: %s %s, %s", e.Name(), c.label, v.why)
+			}
 		case linkUnknown:
 			t.unknown++
 			d := fmt.Sprintf("%s %s %s", e.Name(), c.label, v.why)
@@ -364,8 +398,10 @@ func pcieLinks(sysfs string, cfg linkConfig) []kv {
 		}
 		l := readPCIeLink(dir)
 
-		// The upstream port: the bridge this device hangs off.
-		if up, ok, _ := upstreamPort(dir); ok {
+		// The upstream port: the bridge this device hangs off. Not for a
+		// device the port has no link to (offPCIe): that port carries none of
+		// its traffic, so its width says nothing about the device.
+		if up, ok, _ := upstreamPort(dir); ok && !v.offPCIe {
 			bl := readPCIeLink(up)
 			switch {
 			case !bl.widthOK:
