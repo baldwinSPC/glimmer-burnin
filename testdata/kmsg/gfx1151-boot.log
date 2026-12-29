@@ -1,0 +1,162 @@
+6,1000,4804461,-;amdgpu: Virtual CRAT table created for CPU
+6,1001,4804465,-;amdgpu: Topology: Add CPU node
+6,1002,4804507,-;amdgpu 0000:c2:00.0: enabling device (0006 -> 0007)
+6,1003,4804551,-;amdgpu 0000:c2:00.0: amdgpu: initializing kernel modesetting (IP DISCOVERY 0x1002:0x1586 0x1022:0x1099 0xC1).
+6,1004,4804593,-;amdgpu 0000:c2:00.0: amdgpu: register mmio base: 0xB0400000
+6,1005,4804635,-;amdgpu 0000:c2:00.0: amdgpu: register mmio size: 1048576
+6,1006,4804676,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 0 <common_v1_0_0> (soc21_common)
+6,1007,4804718,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 1 <gmc_v11_0_0> (gmc_v11_0)
+6,1008,4804762,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 2 <ih_v6_0_0> (ih_v6_1)
+6,1009,4804804,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 3 <psp_v13_0_0> (psp)
+6,1010,4804846,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 4 <smu_v14_0_0> (smu)
+6,1011,4804888,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 5 <dce_v1_0_0> (dm)
+6,1012,4804930,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 6 <gfx_v11_0_0> (gfx_v11_0)
+6,1013,4804971,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 7 <sdma_v6_0_0> (sdma_v6_0)
+6,1014,4805013,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 8 <vcn_v4_0_5> (vcn_v4_0_5)
+6,1015,4805054,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 9 <jpeg_v4_0_5> (jpeg_v4_0_5)
+6,1016,4805095,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 10 <mes_v11_0_0> (mes_v11_0)
+6,1017,4805137,-;amdgpu 0000:c2:00.0: amdgpu: detected ip block number 11 <vpe_v6_1_0> (vpe_v6_1)
+6,1018,4805178,-;amdgpu 0000:c2:00.0: amdgpu: Fetched VBIOS from VFCT
+6,1019,4805181,-;amdgpu: ATOM BIOS: 113-STRXLGEN-001
+6,1020,4805223,-;amdgpu 0000:c2:00.0: amdgpu: VPE: collaborate mode true
+6,1021,4805227,-;Console: switching to colour dummy device 80x25
+6,1022,4805268,-;amdgpu 0000:c2:00.0: amdgpu: Trusted Memory Zone (TMZ) feature disabled as experimental (default)
+6,1023,4805309,-;amdgpu 0000:c2:00.0: amdgpu: vm size is 262144 GB, 4 levels, block size is 9-bit, fragment size is 9-bit
+6,1024,4805350,-;amdgpu 0000:c2:00.0: amdgpu: VRAM: 512M 0x0000008000000000 - 0x000000801FFFFFFF (512M used)
+6,1025,4805392,-;amdgpu 0000:c2:00.0: amdgpu: GART: 512M 0x00007FFF00000000 - 0x00007FFF1FFFFFFF
+6,1026,4805395,-;[drm] Detected VRAM RAM=512M, BAR=512M
+6,1027,4805399,-;[drm] RAM width 256bits LPDDR5
+6,1028,4805441,-;amdgpu 0000:c2:00.0: amdgpu: amdgpu: 512M of VRAM memory ready
+6,1029,4805483,-;amdgpu 0000:c2:00.0: amdgpu: amdgpu: 96454M of GTT memory ready.
+6,1030,4805487,-;[drm] GART: num cpu pages 131072, num gpu pages 131072
+6,1031,4805490,-;[drm] PCIE GART of 512M enabled (table at 0x0000008000300000).
+6,1032,4805531,-;amdgpu 0000:c2:00.0: amdgpu: [drm] USB controller 0000:c2:00.4 D0 power state depends on 0000:c2:00.0
+6,1033,4805573,-;amdgpu 0000:c2:00.0: amdgpu: [drm] Loading DMUB firmware via PSP: version=0x09004700
+6,1034,4805614,-;amdgpu 0000:c2:00.0: amdgpu: [VCN instance 0] Found VCN firmware Version ENC: 1.24 DEC: 9 VEP: 0 Revision: 34
+6,1035,4805655,-;amdgpu 0000:c2:00.0: amdgpu: [VCN instance 1] Found VCN firmware Version ENC: 1.24 DEC: 9 VEP: 0 Revision: 34
+6,1036,4805697,-;amdgpu 0000:c2:00.0: amdgpu: reserve 0x8c00000 from 0x8010000000 for PSP TMR
+6,1037,4805737,-;amdgpu 0000:c2:00.0: amdgpu: RAS: optional ras ta ucode is not available
+6,1038,4805779,-;amdgpu 0000:c2:00.0: amdgpu: RAP: optional rap ta ucode is not available
+6,1039,4805820,-;amdgpu 0000:c2:00.0: amdgpu: SECUREDISPLAY: optional securedisplay ta ucode is not available
+6,1040,4805861,-;amdgpu 0000:c2:00.0: amdgpu: SMU is initialized successfully!
+6,1041,4805903,-;amdgpu 0000:c2:00.0: amdgpu: [drm] Display Core v3.2.351 initialized on DCN 3.5.1
+6,1042,4805944,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-HDMI FRL PCON supported
+6,1043,4805986,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DMUB hardware initialized: version=0x09004700
+6,1044,4806027,-;amdgpu 0000:c2:00.0: amdgpu: [drm] HDMI-A-1: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1045,4806069,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-1: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1046,4806110,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-2: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1047,4806152,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-3: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1048,4806193,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-4: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1049,4806236,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-5: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1050,4806277,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-6: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1051,4806320,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DP-7: PSR support 0, DC PSR ver -1, sink PSR ver 0 DPCD caps 0x0 su_y_granularity 0
+6,1052,4806348,-;kfd kfd: amdgpu: Allocated 3969056 bytes on gart
+6,1053,4806373,-;kfd kfd: amdgpu: Total number of KFD nodes to be created: 1
+6,1054,4806377,-;amdgpu: Virtual CRAT table created for GPU
+6,1055,4806380,-;amdgpu: Topology: Add dGPU node [0x1586:0x1002]
+6,1056,4806403,-;kfd kfd: amdgpu: added device 1002:1586
+6,1057,4806445,-;amdgpu 0000:c2:00.0: amdgpu: SE 2, SH per SE 2, CU per SH 10, active_cu_number 40
+6,1058,4806487,-;amdgpu 0000:c2:00.0: amdgpu: ring gfx_0.0.0 uses VM inv eng 0 on hub 0
+6,1059,4806528,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.0.0 uses VM inv eng 1 on hub 0
+6,1060,4806569,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.1.0 uses VM inv eng 4 on hub 0
+6,1061,4806610,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.2.0 uses VM inv eng 6 on hub 0
+6,1062,4806652,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.3.0 uses VM inv eng 7 on hub 0
+6,1063,4806693,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.0.1 uses VM inv eng 8 on hub 0
+6,1064,4806734,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.1.1 uses VM inv eng 9 on hub 0
+6,1065,4806776,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.2.1 uses VM inv eng 10 on hub 0
+6,1066,4806817,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.3.1 uses VM inv eng 11 on hub 0
+6,1067,4806859,-;amdgpu 0000:c2:00.0: amdgpu: ring sdma0 uses VM inv eng 12 on hub 0
+6,1068,4806901,-;amdgpu 0000:c2:00.0: amdgpu: ring vcn_unified_0 uses VM inv eng 0 on hub 8
+6,1069,4806942,-;amdgpu 0000:c2:00.0: amdgpu: ring vcn_unified_1 uses VM inv eng 1 on hub 8
+6,1070,4806983,-;amdgpu 0000:c2:00.0: amdgpu: ring jpeg_dec_0 uses VM inv eng 4 on hub 8
+6,1071,4807024,-;amdgpu 0000:c2:00.0: amdgpu: ring jpeg_dec_1 uses VM inv eng 6 on hub 8
+6,1072,4807065,-;amdgpu 0000:c2:00.0: amdgpu: ring mes_kiq_3.1.0 uses VM inv eng 13 on hub 0
+6,1073,4807106,-;amdgpu 0000:c2:00.0: amdgpu: ring vpe uses VM inv eng 7 on hub 8
+6,1074,4807148,-;amdgpu 0000:c2:00.0: amdgpu: Runtime PM not available
+6,1075,4807189,-;amdgpu 0000:c2:00.0: [drm] Registered 4 planes with drm panic
+6,1076,4807193,-;[drm] Initialized amdgpu 3.64.0 for 0000:c2:00.0 on minor 0
+6,1077,4807233,-;amdgpu 0000:c2:00.0: [drm] Cannot find any crtc or sizes
+6,1078,4807237,-;[drm] pre_validate_dsc:1667 MST_DSC dsc precompute is not needed
+6,1079,4807240,-;raid6: avx512x4 gen() 101048 MB/s
+6,1080,4807243,-;raid6: avx512x2 gen() 104802 MB/s
+6,1081,4807246,-;raid6: avx512x1 gen() 103512 MB/s
+6,1082,4807249,-;raid6: avx2x4   gen() 82073 MB/s
+6,1083,4807252,-;raid6: avx2x2   gen() 91513 MB/s
+6,1084,4807255,-;raid6: avx2x1   gen() 81264 MB/s
+6,1085,4807258,-;raid6: using algorithm avx512x2 gen() 104802 MB/s
+6,1086,4807262,-;raid6: .... xor() 63991 MB/s, rmw enabled
+6,1087,4807269,-;raid6: using avx512x2 recovery algorithm
+6,1088,4807272,-;xor: automatically using best checksumming function   avx
+6,1089,4807276,-;Btrfs loaded, zoned=yes, fsverity=yes
+6,1090,4807528,-;pstore: Using crash dump compression: deflate
+6,1091,4807565,-;pstore: Registered efi_pstore as persistent store backend
+6,1092,4807582,-;loop: module loaded
+6,1093,4807605,-;device-mapper: uevent: version 1.0.3
+6,1094,4816008,-;lp: driver loaded but no devices found
+6,1095,4824019,-;ppdev: user-space parallel port driver
+6,1096,4832032,-;i2c_dev: i2c /dev entries driver
+6,1097,4868040,-;ACPI: AC: AC Adapter [ACAD] (on-line)
+6,1098,4876011,-;ccp 0000:c2:00.2: enabling device (0000 -> 0002)
+5,1099,4880007,-;ccp 0000:c2:00.2: tee enabled
+5,1100,4880128,-;ccp 0000:c2:00.2: psp enabled
+6,1101,4880189,-;input: PC Speaker as /devices/platform/pcspkr/input/input3
+6,1102,4884006,-;RAPL PMU: API unit is 2^-32 Joules, 2 fixed counters, 163840 ms ovfl timer
+6,1103,4884016,-;RAPL PMU: hw unit of domain package 2^-16 Joules
+6,1104,4884032,-;RAPL PMU: hw unit of domain core 2^-16 Joules
+6,1105,4896011,-;amdxdna 0000:c3:00.1: [drm] Load firmware amdnpu/17f0_11/npu_7.sbin
+6,1106,4896169,-;amdxdna 0000:c3:00.1: enabling device (0000 -> 0002)
+6,1107,5016160,-;amd-pmf AMDI0105:00: registered PMF device successfully
+6,1108,5020016,-;[drm] Initialized amdxdna_accel_driver 0.6.0 for 0000:c3:00.1 on minor 0
+6,1109,5048011,-;snd_hda_intel 0000:c2:00.1: enabling device (0000 -> 0002)
+6,1110,5048314,-;snd_hda_intel 0000:c2:00.1: Handle vga_switcheroo audio client
+6,1111,5056013,-;kvm_amd: TSC scaling supported
+6,1112,5056026,-;kvm_amd: Nested Virtualization enabled
+6,1113,5056031,-;kvm_amd: Nested Paging enabled
+6,1114,5056036,-;kvm_amd: LBR virtualization supported
+6,1115,5056041,-;kvm_amd: AVIC enabled
+6,1116,5056046,-;kvm_amd: x2AVIC enabled
+6,1117,5056050,-;kvm_amd: Virtual VMLOAD VMSAVE supported
+6,1118,5056054,-;kvm_amd: Virtual GIF supported
+6,1119,5056060,-;kvm_amd: Virtual NMI enabled
+6,1120,5100007,-;snd_hda_intel 0000:c2:00.1: bound 0000:c2:00.0 (ops amdgpu_dm_audio_component_bind_ops [amdgpu])
+6,1121,5104006,-;usbcore: registered new interface driver btusb
+6,1122,5104020,-;input: HD-Audio Generic HDMI/DP,pcm=3 as /devices/pci0000:00/0000:00:08.1/0000:c2:00.1/sound/card0/input4
+6,1123,5104026,-;input: HD-Audio Generic HDMI/DP,pcm=7 as /devices/pci0000:00/0000:00:08.1/0000:c2:00.1/sound/card0/input5
+6,1124,5104031,-;input: HD-Audio Generic HDMI/DP,pcm=8 as /devices/pci0000:00/0000:00:08.1/0000:c2:00.1/sound/card0/input6
+6,1125,5104035,-;input: HD-Audio Generic HDMI/DP,pcm=9 as /devices/pci0000:00/0000:00:08.1/0000:c2:00.1/sound/card0/input7
+6,1126,5108008,-;Bluetooth: hci0: HW/SW Version: 0x00000000, Build Time: 20260414153243
+6,1127,5108023,-;MCE: In-kernel MCE decoding enabled.
+6,1128,5148041,-;mt7925e 0000:c0:00.0: ASIC revision: 79250000
+6,1129,5232029,-;mt7925e 0000:c0:00.0: HW/SW Version: 0x8a108a10, Build Time: 20260414153001a
+6,1130,5268008,-;intel_rapl_common: Found RAPL domain package
+6,1131,5268023,-;intel_rapl_common: Found RAPL domain core
+6,1132,5268028,-;amd_atl: AMD Address Translation Library initialized
+6,1133,5572022,-;mt7925e 0000:c0:00.0: WM Firmware Version: ____000000, Build Time: 20260414153105
+6,1134,5924006,-;Bluetooth: BNEP (Ethernet Emulation) ver 1.3
+6,1135,5924028,-;Bluetooth: BNEP filters: protocol multicast
+6,1136,5924035,-;Bluetooth: BNEP socket layer initialized
+6,1137,5968011,-;NET: Registered PF_QIPCRTR protocol family
+6,1138,6912028,-;Bluetooth: MGMT ver 1.23
+6,1139,6924017,-;NET: Registered PF_ALG protocol family
+6,1140,6964019,-;Bluetooth: RFCOMM TTY layer initialized
+6,1141,6964124,-;Bluetooth: RFCOMM socket layer initialized
+6,1142,6964139,-;Bluetooth: RFCOMM ver 1.11
+3,1143,14104033,-;amdxdna 0000:c3:00.1: [drm] *ERROR* aie2_get_info: Not supported request parameter 4
+6,1144,5011953932024,-;eth0: renamed from tmp8d2b2
+6,1145,5012247420012,-;eth0: renamed from tmp49299
+6,1146,5012646228010,-;eth0: renamed from tmp9ce66
+4,1147,5012778356028,-;amdgpu: Freeing queue vital buffer 0x7fc5c8400000, queue evicted
+4,1148,5012778356122,-;amdgpu: Freeing queue vital buffer 0x7fc5c9a00000, queue evicted
+6,1149,5012781428019,-;eth0: renamed from tmpb609c
+4,1150,5012981492057,-;amdgpu: Freeing queue vital buffer 0x7fd72ac00000, queue evicted
+4,1151,5012981492326,-;amdgpu: Freeing queue vital buffer 0x7fd731600000, queue evicted
+6,1152,5012982656018,-;eth0: renamed from tmp0b0cc
+4,1153,5013043800041,-;amdgpu: Freeing queue vital buffer 0x7f29fea00000, queue evicted
+4,1154,5013043800373,-;amdgpu: Freeing queue vital buffer 0x7f2a04e00000, queue evicted
+6,1155,5013082236018,-;eth0: renamed from tmpd1fe2
+4,1156,5013322720048,-;amdgpu: Freeing queue vital buffer 0x7feb79800000, queue evicted
+4,1157,5013322720311,-;amdgpu: Freeing queue vital buffer 0x7feb7ac00000, queue evicted
+6,1158,5013323436009,-;eth0: renamed from tmp7fd78
+4,1159,5013415052033,-;amdgpu: Freeing queue vital buffer 0x7f8694c00000, queue evicted
+4,1160,5013415052297,-;amdgpu: Freeing queue vital buffer 0x7f8696400000, queue evicted
+6,1161,5014317136012,-;eth0: renamed from tmpdac40

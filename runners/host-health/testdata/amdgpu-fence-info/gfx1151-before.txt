@@ -1,0 +1,58 @@
+--- ring 0 (gfx_0.0.0) ---
+Last signaled fence          0x00000004
+Last emitted                 0x00000004
+Last signaled trailing fence 0x00000000
+Last emitted                 0x00000000
+Last preempted               0x00000000
+Last reset                   0x00000000
+Last both                    0x00000000
+--- ring 1 (comp_1.0.0) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 2 (comp_1.1.0) ---
+Last signaled fence          0x0000001c
+Last emitted                 0x0000001c
+--- ring 3 (comp_1.2.0) ---
+Last signaled fence          0x00000003
+Last emitted                 0x00000003
+--- ring 4 (comp_1.3.0) ---
+Last signaled fence          0x00000013
+Last emitted                 0x00000013
+--- ring 5 (comp_1.0.1) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 6 (comp_1.1.1) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 7 (comp_1.2.1) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 8 (comp_1.3.1) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 9 (sdma0) ---
+Last signaled fence          0x000003bb
+Last emitted                 0x000003bb
+Last signaled trailing fence 0x00000000
+Last emitted                 0x00000000
+--- ring 10 (vcn_unified_0) ---
+Last signaled fence          0x00000004
+Last emitted                 0x00000004
+--- ring 11 (vcn_unified_1) ---
+Last signaled fence          0x00000004
+Last emitted                 0x00000004
+--- ring 12 (jpeg_dec_0) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 13 (jpeg_dec_1) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
+--- ring 14 (mes_kiq_3.1.0) ---
+Last signaled fence          0x00000000
+Last emitted                 0x00000000
+--- ring 15 (mes_3.0.0) ---
+Last signaled fence          0x00000240
+Last emitted                 0x00000240
+--- ring 16 (vpe) ---
+Last signaled fence          0x00000001
+Last emitted                 0x00000001
