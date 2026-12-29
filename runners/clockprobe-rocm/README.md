@@ -89,8 +89,10 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
 - **APU with a shared power budget → error** (exit 3), not fail. On an APU
   (HIP `integrated`, or gfx1151) the GPU and CPU draw on one package power
   budget, so concurrent CPU load collapses sclk on healthy silicon (measured on
-  Strix Halo: 100% of the ladder top under GPU-only load, 41% with all cores
-  busy at 43.8 °C and 98% GPU busy, 100% again once the CPU load stopped). The
+  Strix Halo with this runner's current load: 83–87% of the ladder top under
+  GPU-only load, 26–33% with all cores busy at 47–49 °C and 100% GPU busy, back
+  to 83–87% once the CPU load stopped; see
+  [measured on hardware](#measured-on-hardware)). The
   runner samples host CPU utilization from `/proc/stat` (`BURNIN_PROC_ROOT`
   overrides `/proc`) over the post-warmup window; when a slow, cool, busy APU
   saw at least 50% CPU, it reports `power_shared_suspected=true`,
@@ -133,6 +135,33 @@ Same rules as clockprobe, with the vocabulary sysfs supports:
   `pp_dpm_mclk` at all, while it does expose `pp_dpm_sclk`, is the driver
   saying there is no memory ladder: `rated_mem_clock_mhz` and `mem_clock_pct`
   report `n/a`. Which of the two a Strix Halo APU shows is not yet measured.
+
+## Measured on hardware
+
+The expectations for a healthy part, the way clockprobe records its 69.9 %
+asymptote. One AI Halo (Ryzen AI MAX+ 395 / Radeon 8060S, gfx1151, kernel
+6.18.44, host ROCm 7.14), `clockprobe-rocm` built from `main`, run natively
+with only the `render` group, December 2026 (#534, #320):
+
+| Load | Runs | Expected | Measured |
+|---|---|---|---|
+| GPU only, CPU idle | 140 s, 140 s, 180 s | `sustainedClockPct` about **83–87 %** of 2900 MHz, exit 0 | 87.12 %, 82.77 %, 86.70 %; lowest single sample 81.1 % |
+| GPU plus all cores busy | 140 s, 180 s | exit 3, `power_shared_suspected=true`, `contended_clock_pct` about **26–33 %** | 33.00 %, 26.11 % |
+
+- **The GPU-only clock is power-limited, not thermal-limited and not faulty.**
+  The load holds the socket near 59 W. `amd-smi metric --throttle` shows
+  `SPL`/`SPPT` residency rising during the runs and flat at idle, while
+  `THM_*` and `PROCHOT` stay 0; mean temperature is 57–58 °C.
+- **These figures replace the earlier "about 100 %" (GPU only) and "about
+  41 %" (contended).** Those came from the September pass, which used the
+  lighter pre-#569 load (one launch per poll, about 11.5 W GFX); the committed
+  [`testdata/gfx1151-node-a/`](testdata/gfx1151-node-a/README.md) capture is
+  from that pass. The current load is heavier, so the socket's power limit,
+  not the ladder top, sets the clock.
+- **The 60 % default floor is unchanged.** It sits more than 20 points under
+  every healthy GPU-only reading, and the contended 26–33 % never reaches it:
+  the power-shared rule above reports that case as exit 3, not Fail. The
+  floor is calibrated from one unit; a second unit is still to be run (#320).
 
 ## Multi-device
 

@@ -45,12 +45,16 @@ every core busy, and the test passes that as 100%.
 ## What the capture proved
 
 - The parse is right and the ladder top is a usable denominator.
-- A healthy part sustains **100%** of rated clock under GPU-only load, far
-  above the shipped 60 floor.
-- **#534**: concurrent CPU load drops sclk to about 41% while the part stays
-  cool and busy, and it recovers fully when the CPU load stops. Main now
+- A healthy part sustained **100%** of rated clock under this capture's
+  GPU-only load, far above the shipped 60 floor.
+- **#534**: concurrent CPU load dropped sclk to about 41% while the part stayed
+  cool and busy, and it recovered fully when the CPU load stopped. Main now
   reports this as `powerShared` (an error, retried), not a Fail; the test
   checks that against these samples.
+- These figures are from the lighter pre-#569 load (about 11.5 W GFX), not
+  expectations for the current runner. With the current load the same unit
+  runs at about 83–87% GPU-only and 26–33% with all cores busy; see the
+  runner README's [measured on hardware](../../README.md#measured-on-hardware).
 - The README's "87–91 °C under ordinary sustained load" is not reachable by
   this runner's load: the FMA chain draws about 11.5 W GFX.
 
