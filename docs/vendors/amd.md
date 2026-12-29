@@ -52,8 +52,11 @@ For tests that span vendors, each image entry can declare its own resource
 requirements. Start without a bandwidth threshold, then measure a baseline for
 each SKU and topology. [Mixed-fleet sample](../../config/samples/mixed-fleet.yaml)
 
-`rvs-diag`, a ROCm Validation Suite wrapper, is in tree and unverified on
-hardware. RVS is built from source and bundled in the image; see its
+`rvs-diag`, a ROCm Validation Suite wrapper, is in tree. On a gfx1151 APU
+`gpup`, `peqt`, `pebb` and `gst` complete and `mem` cannot run (RVS's own
+kernels are not built for gfx1151, so the runner refuses it there); see its
+[measured results](../../runners/rvs-diag/README.md#measured-on-gfx1151). It is
+unverified on Instinct and discrete Radeon parts. RVS is built from source and bundled in the image; see its
 [licensing](../../runners/rvs-diag/README.md#licensing).
 
 **AGFHC is proprietary** and cannot be redistributed here. A site that has

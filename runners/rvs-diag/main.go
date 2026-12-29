@@ -59,6 +59,13 @@ func main() {
 		printModules(os.Stdout)
 		return
 	}
+	// The Dockerfile checks this list against upstream's offload targets.
+	if len(os.Args) > 1 && os.Args[1] == "--print-offload-archs" {
+		for _, a := range memOffloadArchs {
+			fmt.Println(sanitize(a))
+		}
+		return
+	}
 	os.Exit(run(os.Stdout))
 }
 
@@ -78,6 +85,7 @@ type config struct {
 	modules    string
 	siteConfig string
 	targets    targets
+	topology   string
 }
 
 func envFloat(name string) (float64, error) {
@@ -99,6 +107,7 @@ func loadConfig() (config, error) {
 		level:      os.Getenv("BURNIN_RVS_LEVEL"),
 		modules:    os.Getenv("BURNIN_RVS_MODULES"),
 		siteConfig: strings.TrimSpace(os.Getenv("BURNIN_RVS_CONFIG")),
+		topology:   envOr("BURNIN_RVS_KFD_TOPOLOGY", "/sys/class/kfd/kfd/topology/nodes"),
 	}
 	if v := os.Getenv("BURNIN_DURATION_SECONDS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -194,6 +203,16 @@ func run(out io.Writer) int {
 		return finish(out, rep, exitError, markerError, msg)
 	}
 
+	// The architecture gate holds only for the bundled RVS, whose offload
+	// targets are known; a site-supplied binary may be built for more.
+	if cfg.rvsBin == "rvs" {
+		if archs, err := gpuArchs(cfg.topology); err != nil {
+			logf("could not read the GPU architectures (%v); not gating by architecture", err)
+		} else if err := archGate(p, archs); err != nil {
+			return finish(out, rep, exitError, markerError, err.Error())
+		}
+	}
+
 	if v := rvsVersion(ctx, bin); v != "" {
 		rep.set(keyRVSVersion, v)
 	}
@@ -204,13 +223,19 @@ func run(out io.Writer) int {
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 	confPath := cfg.siteConfig
+	var confText string
 	if confPath == "" {
 		confPath = filepath.Join(work, "rvs.conf")
-		if err := os.WriteFile(confPath, []byte(generateConfig(p, cfg.targets)), 0o600); err != nil {
+		confText = generateConfig(p, cfg.targets)
+		if err := os.WriteFile(confPath, []byte(confText), 0o600); err != nil {
 			return finish(out, rep, exitError, markerError, "could not write the RVS config: "+err.Error())
 		}
-	} else if _, err := os.Stat(confPath); err != nil {
-		return finish(out, rep, exitError, markerError, "BURNIN_RVS_CONFIG: "+err.Error())
+	} else {
+		b, err := os.ReadFile(confPath)
+		if err != nil {
+			return finish(out, rep, exitError, markerError, "BURNIN_RVS_CONFIG: "+err.Error())
+		}
+		confText = string(b)
 	}
 	jsonPath := filepath.Join(work, "result.json")
 
@@ -232,7 +257,7 @@ func run(out io.Writer) int {
 		return finish(out, rep, exitError, markerError, fmt.Sprintf(
 			"RVS exited %d and wrote no result file: %s", code, firstLine(stderr+"\n"+stdout)))
 	}
-	d, err := parseDoc(raw)
+	d, err := parseDocActions(raw, actionModules(confText))
 	if err != nil {
 		return finish(out, rep, exitError, markerError, fmt.Sprintf(
 			"RVS exited %d and its result file is not a readable document (%v): %s",
@@ -307,7 +332,10 @@ func decide(w io.Writer, rep *report, ev evaluation, code int) int {
 	return finish(w, rep, exitPass, markerPass, "")
 }
 
-var versionRe = regexp.MustCompile(`(?i)version\s+([0-9][0-9A-Za-z._+-]*)`)
+var (
+	versionRe     = regexp.MustCompile(`(?i)version\s+([0-9][0-9A-Za-z._+-]*)`)
+	bareVersionRe = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)+)$`)
+)
 
 // rvsVersion asks the tool for its version, for the record. It is provenance
 // only: a failure here is not a verdict, and the run proceeds without it.
@@ -319,6 +347,10 @@ func rvsVersion(ctx context.Context, bin string) string {
 		return ""
 	}
 	if m := versionRe.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	// rocm-7.2.4's rvs prints the bare number ("1.3.0"), measured on a part.
+	if m := bareVersionRe.FindSubmatch(bytes.TrimSpace(b)); m != nil {
 		return string(m[1])
 	}
 	return ""

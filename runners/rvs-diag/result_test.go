@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// FIXTURE PROVENANCE. Every file in testdata/ is CONSTRUCTED from RVS's
-// documented result format, not captured from a run: nobody on this project has
-// run rvs on a part yet (see README, "Unverified"). The shape is the one in
+// FIXTURE PROVENANCE. Every file directly in testdata/ is CONSTRUCTED from RVS's
+// documented result format, not captured from a run (see README, "Unverified");
+// the captured ones are in testdata/gfx1151/ and gfx1151_test.go. The shape is the one in
 //
 //	ROCm/ROCmValidationSuite @ rocm-7.2.4 (bbbb2699dd534bce6cbf7bb8be7baf1a866937d6)
 //	docs/schemas/{gpup,peqt,mem,pebb,pbqt,gst,iet,tst}.schema
@@ -233,6 +233,8 @@ func TestPlanResolution(t *testing.T) {
 		{"2", "mem", 0, 0, "", "", "mutually exclusive"},
 		{"", "rcqt", 0, 0, "", "", "no documented JSON"},
 		{"", " , ", 0, 0, "", "", "names no module"},
+		// gpup on its own is the roster run #318's first step asks for.
+		{"", "gpup", 0, 0, "modules", "gpup", ""},
 	}
 	for _, tc := range cases {
 		p, err := resolvePlan(tc.level, tc.modules, tc.dur)

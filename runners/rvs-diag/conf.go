@@ -96,3 +96,32 @@ func generateConfig(p plan, t targets) string {
 	}
 	return b.String()
 }
+
+// actionModules maps each action name in an RVS config to its module, so the
+// result reader can attribute records RVS files under the wrong module key
+// (see parseDocActions). It reads the flat `- name: X` / `module: Y` lines
+// every RVS config uses, the generated one included; it is not a YAML parser,
+// and an action it cannot map is read under the key RVS wrote it to, which
+// ends in an Error rather than a pass if that key is wrong.
+func actionModules(conf string) map[string]string {
+	m := map[string]string{}
+	name := ""
+	for _, line := range strings.Split(conf, "\n") {
+		l := strings.TrimSpace(line)
+		l = strings.TrimSpace(strings.TrimPrefix(l, "- "))
+		k, v, ok := strings.Cut(l, ":")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `'"`)
+		switch strings.TrimSpace(k) {
+		case "name":
+			name = v
+		case "module":
+			if name != "" && v != "" {
+				m[name] = strings.ToLower(v)
+			}
+		}
+	}
+	return m
+}

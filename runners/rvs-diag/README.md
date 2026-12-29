@@ -11,12 +11,12 @@ second-guess it; it decides only how RVS's answer maps onto a verdict, and that
 mapping is where the care is. The structure, the verdict ladder and the metric
 style follow `dcgm-diag` deliberately.
 
-> **UNVERIFIED on hardware.** Nobody on this project has run `rvs` on a part
-> through this wrapper. The decision logic is tested against fixtures built
-> from RVS's *documented* result schema, not captured output (see
-> [Unverified](#unverified)). The image is not published and
-> `pkg/runnerimages` has no default for it, so a `BurnInTest` of this kind must
-> name `spec.runner.image`.
+> **Partly verified on hardware.** One gfx1151 APU run (see
+> [Measured on gfx1151](#measured-on-gfx1151)): `gpup`, `peqt`, `pebb` and `gst`
+> complete and read correctly; `mem` cannot run there. Nothing is verified on an
+> Instinct or discrete Radeon part (see [Unverified](#unverified)). The image is
+> not published and `pkg/runnerimages` has no default for it, so a `BurnInTest`
+> of this kind must name `spec.runner.image`.
 
 > **This image contains RVS**, built from source at a pinned upstream commit
 > (`rocm-7.2.4`) on the ROCm 7.2.4 userland, next to our Apache-2.0 wrapper.
@@ -172,6 +172,7 @@ figure itself in a profile once the capture says what it looks like.
 | `BURNIN_RVS_CONFIG` | *(unset)* | A site-written RVS config, passed as `-c`. Requires `BURNIN_RVS_MODULES` naming the modules it runs, so there is a list to hold the results against |
 | `BURNIN_RVS_BIN` | `rvs` | The RVS binary; `rvs` resolves to the bundled `/opt/rocm/bin/rvs`. See [Using a site-supplied RVS](#using-a-site-supplied-rvs) |
 | `BURNIN_RVS_KFD_PATH` | `/dev/kfd` | The device node the pre-flight check looks for |
+| `BURNIN_RVS_KFD_TOPOLOGY` | `/sys/class/kfd/kfd/topology/nodes` | Where each GPU's `gfx_target_version` is read for the `mem` architecture gate (see [Measured on gfx1151](#measured-on-gfx1151)) |
 
 The generated config uses the parameter blocks RVS ships as its own examples
 (`rvs/conf/{mem,pebb_single,pbqt_single,peqt_single,gpup_single,tst_single}.conf`
@@ -299,24 +300,57 @@ reading as "no measurement" on a fleet. The final stage then checks that every
 shipped RVS binary resolves all its libraries and that the licence files are in
 place.
 
+## Measured on gfx1151
+
+First hardware run, on a Ryzen AI Max+ 395 (Radeon 8060S, gfx1151, 40 CUs,
+one device), with this image built from `main`, as a non-root uid with the
+`render` group. RVS reports version `1.3.0`. The `rvs -j` documents are in
+`testdata/gfx1151/` and `gfx1151_test.go` reads them.
+
+| Module | Completes | Time | Result |
+|--------|-----------|------|--------|
+| `gpup` | yes | 0.4 s | one device, `properties` present, `gfx_target_version` 110501 |
+| `peqt` (level 1) | yes | 0.3 s with `gpup` | `kernel_driver` amdgpu, pass |
+| `pebb` | yes | 5 s | one record, `throughput` `"49.979 GBps"` (a number with a unit) |
+| `gst` | yes | 126 s | target 1000 (hand-set), `gflops` 2977 sgemm, pass |
+| `mem` | **no** | < 1 s | rvs segfaults (exit 139): HIP finds no gfx1151 code object |
+
+What the run established:
+
+- **A document with more than one action is not the documented shape.** RVS
+  writes the `{"version":…,"<module>":{` header once, keyed by the first
+  action's module, appends every later action inside it by action name, and
+  closes the braces once per action. So `gpup`+`mem` puts the `mem` records under
+  `"gpup"`, followed by surplus `}`. Every run of this runner has at least two
+  actions (`gpup` is always added), so before this was read correctly every run
+  ended in an Error. The reader now decodes the first JSON value, accepts only
+  surplus `}` after it, and attributes each action to its module through the
+  config's `name:`/`module:` pairs.
+- **`mem` cannot run on gfx1151 with this image.** RVS compiles its own kernels
+  only for upstream's offload list (`HCC_CXX_FLAGS` in `CMakeLists.txt`), which
+  has no gfx1151. The runner reads each GPU's architecture from the KFD topology
+  and, with the bundled RVS, refuses a plan that includes `mem` on an
+  architecture outside that list (an Error naming the architecture). Levels 2
+  and 3 include `mem`, so on gfx1151 use level 1 or name `pebb` and `gst`.
+  The Dockerfile asserts the wrapper's list equals upstream's.
+- `rvs --version` prints the bare number; `rvs_version` now records it.
+- `BURNIN_RVS_MODULES=gpup` on its own is accepted (it used to be refused as
+  naming no module).
+
 ## Unverified
 
-Everything above about what RVS prints is read from upstream's documentation and
-source at `rocm-7.2.4`, and checked only against fixtures constructed from them
+The rest is still read from upstream's documentation and source at
+`rocm-7.2.4`, and checked only against fixtures constructed from them
 (`testdata/`; the provenance is in `result_test.go`). Specifically not known:
 
-- The real JSON a part produces: whether `pass` is lower-case `"true"`/`"false"`
-  everywhere (the sources write lower case; the user guide's text lines say
-  `TRUE`), what `throughput` looks like (number? with a unit?), and whether `pbqt`
-  records carry `gpu_id`.
-- Whether `gpup` writes a `properties` object for every device on an APU.
-- Whether `mem` and `pebb` complete on a 40-CU APU with shared LPDDR5X,
-  and in how long — the nominal budgets are guesses.
-- Whether a `peqt` run with `kernel_driver: ^amdgpu$` passes on such a part.
+- Whether `pass` is lower-case `"true"`/`"false"` everywhere (it was on every
+  module measured on gfx1151), and whether `pbqt` records carry `gpu_id`.
+- `mem` on any part, and the real budgets of `mem`, `iet` and `tst`.
+- Whether `iet` and `tst` run on an RDNA part.
 - What RVS exits with on each failure path beyond what the source shows.
 
-**To close it:** on an AMD node, with this image, run each of levels 1–3 and the
-stress modules with `rvs -c <generated conf> -j out.json` and keep `out.json`,
-stdout and stderr; write the parser test and the gateable throughput metrics
-against those captures; record the real budgets; then, and only then, consider a
-published tag. Until then this kind has no default image.
+**To close it:** on an Instinct or discrete Radeon node, run levels 1–3 and the
+stress modules and keep each `rvs -j` document, stdout and stderr; add the
+gateable throughput metrics against those captures; record the real budgets;
+then, and only then, consider a published tag. Until then this kind has no
+default image.

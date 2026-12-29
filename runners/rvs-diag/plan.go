@@ -203,6 +203,7 @@ func resolvePlan(levelRaw, modulesRaw string, duration time.Duration) (plan, err
 // lists, so a run without it could not notice a device that went silent.
 func parseModules(raw string) ([]string, error) {
 	want := map[string]bool{modGPUP: true}
+	named := 0
 	for _, f := range strings.Split(raw, ",") {
 		f = strings.ToLower(strings.TrimSpace(f))
 		if f == "" {
@@ -216,8 +217,11 @@ func parseModules(raw string) ([]string, error) {
 				f, strings.Join(known, ", "))
 		}
 		want[f] = true
+		named++
 	}
-	if len(want) == 1 {
+	// gpup alone is a valid request (the roster on its own); only a list that
+	// names nothing at all is refused.
+	if named == 0 {
 		return nil, fmt.Errorf("BURNIN_RVS_MODULES is set but names no module")
 	}
 	var mods []string

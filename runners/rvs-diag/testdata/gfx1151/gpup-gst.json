@@ -1,0 +1,83 @@
+{
+"version":"1.0",
+"gpup":{
+
+  "rvs_gpup":[
+
+{
+    "gpu_id" : "46640",
+    "gpu_index" : "0",
+    "properties" : {
+      "cpu_cores_count" : "0",
+      "simd_count" : "80",
+      "mem_banks_count" : "1",
+      "caches_count" : "86",
+      "io_links_count" : "1",
+      "p2p_links_count" : "0",
+      "cpu_core_id_base" : "0",
+      "simd_id_base" : "2147487744",
+      "max_waves_per_simd" : "16",
+      "lds_size_in_kb" : "64",
+      "gds_size_in_kb" : "0",
+      "num_gws" : "64",
+      "wave_front_size" : "32",
+      "array_count" : "4",
+      "simd_arrays_per_engine" : "2",
+      "cu_per_simd_array" : "10",
+      "simd_per_cu" : "2",
+      "max_slots_scratch_cu" : "32",
+      "gfx_target_version" : "110501",
+      "vendor_id" : "4098",
+      "device_id" : "5510",
+      "location_id" : "49664",
+      "domain" : "0",
+      "drm_render_minor" : "128",
+      "hive_id" : "0",
+      "num_sdma_engines" : "1",
+      "num_sdma_xgmi_engines" : "0",
+      "num_sdma_queues_per_engine" : "6",
+      "num_cp_queues" : "8",
+      "cwsr_size" : "19185664",
+      "ctl_stack_size" : "16384",
+      "max_engine_clk_fcompute" : "2900",
+      "local_mem_size" : "0",
+      "fw_version" : "35",
+      "capability" : "671326848",
+      "capability2" : "0",
+      "debug_prop" : "1495",
+      "sdma_fw_version" : "18",
+      "unique_id" : "0",
+      "num_xcc" : "1",
+      "max_engine_clk_ccompute" : "5187"
+    },
+    "io_links-properties" : {
+      "0" : {
+        "type" : "2",
+        "version_major" : "0",
+        "version_minor" : "0",
+        "node_from" : "1",
+        "node_to" : "0",
+        "weight" : "20",
+        "min_latency" : "0",
+        "max_latency" : "0",
+        "min_bandwidth" : "0",
+        "max_bandwidth" : "32000",
+        "recommended_transfer_size" : "0",
+        "recommended_sdma_engine_id_mask" : "1",
+        "flags" : "1"
+      }
+    },
+    "pass" : "true"
+  }  ]
+,  "rvs_gst":[
+
+{
+    "gpu_id" : "46640",
+    "gpu_index" : "0",
+    "target" : "1000",
+    "dtype" : "sgemm",
+    "gflops" : "2977",
+    "pass" : "true"
+  }  ]    }
+}    }
+}
