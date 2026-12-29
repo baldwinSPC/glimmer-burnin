@@ -348,21 +348,33 @@ int main() {
            formatByDevice({}, 4).empty(), "");
   }
   {
-    // buildPerDeviceReports populates only measured axes per GPU and keeps all
-    // five axes distinct.
+    // buildPerDeviceReports populates only measured axes per GPU, keeps all
+    // five axes distinct, and preserves each GPU ordinal's own model name
+    // (never copying GPU 0's name onto another ordinal whose identity was unread).
     Device dev;
-    dev.count = 2;
+    dev.count = 3;
     dev.name = "NVIDIA GB300";
-    dev.busIds = {"0000:01:00.0", "0000:02:00.0"};
+    dev.names = {"NVIDIA GB300", "NVIDIA RTX PRO 6000"};  // GPU 2 identity unread -> ""
+    dev.busIds = {"0000:01:00.0", "0000:02:00.0", "0000:03:00.0"};
     const std::vector<devices::DeviceReport> reports = buildPerDeviceReports(
         dev,
-        {55.10, 55.20},    // h2d
-        {54.80, -1.0},     // d2h (GPU 1 unmeasured -> omitted, not 0)
-        {3510.20, 3498.50},// d2d
-        {276.10, 275.80},  // peerRead
-        {274.90, 274.50}); // peerWrite
-    expect("per-device reports: two devices built", reports.size() == 2, std::to_string(reports.size()));
-    if (reports.size() == 2) {
+        {55.10, 55.20, 55.30},      // h2d
+        {54.80, -1.0, 54.90},       // d2h (GPU 1 unmeasured -> omitted, not 0)
+        {3510.20, 3498.50, 3500.0}, // d2d
+        {276.10, 275.80, 275.90},   // peerRead
+        {274.90, 274.50, 274.60});  // peerWrite
+    expect("per-device reports: three devices built", reports.size() == 3, std::to_string(reports.size()));
+    if (reports.size() == 3) {
+      expect("per-device reports: distinct per-ordinal GPU names preserved",
+             reports[0].name == "NVIDIA GB300" && reports[1].name == "NVIDIA RTX PRO 6000" &&
+                 reports[2].name.empty(),
+             reports[0].name + " / " + reports[1].name + " / " + reports[2].name);
+      const std::string artifact = devices::renderPerDeviceArtifact(reports);
+      expect("per-device artifact: carries distinct GPU names per ordinal",
+             artifact.find("\"name\": \"NVIDIA GB300\"") != std::string::npos &&
+                 artifact.find("\"name\": \"NVIDIA RTX PRO 6000\"") != std::string::npos &&
+                 artifact.find("\"name\": \"\"") != std::string::npos,
+             artifact);
       expect("per-device reports: GPU 0 carries all 5 axes",
              reports[0].values.size() == 5 &&
                  std::fabs(reports[0].values.at("hostToDeviceBandwidthGBs") - 55.10) < 1e-9 &&

@@ -444,6 +444,10 @@ struct Device {
   int count = 0;
   int driverVersion = 0;
   std::string name;
+  // Each CUDA ordinal's own model name, "" where the driver did not report it.
+  // Kept per ordinal so a heterogeneous node never labels another GPU with
+  // GPU 0's model in per-device.json.
+  std::vector<std::string> names;
   // Each CUDA ordinal's PCI address, "" where the driver would not say. NVML
   // is reached by address, never by index: the two enumerate in different
   // orders unless CUDA_DEVICE_ORDER=PCI_BUS_ID.
@@ -497,24 +501,27 @@ Probe probeCuda(Device &device, std::string &detail) {
   }
 
   cuDriverGetVersion(&device.driverVersion);
-  int handle = 0;
-  char name[256];
-  name[0] = '\0';
-  if (cuDeviceGet(&handle, 0) == kCudaSuccess &&
-      cuDeviceGetName(name, static_cast<int>(sizeof(name)), handle) == kCudaSuccess) {
-    name[sizeof(name) - 1] = '\0';
-    device.name = name;
-  }
+  device.names.assign(static_cast<size_t>(device.count), "");
   device.busIds.assign(static_cast<size_t>(device.count), "");
-  for (int i = 0; i < device.count && cuDeviceGetPCIBusId != nullptr; ++i) {
-    char bus[32];
-    bus[0] = '\0';
-    if (cuDeviceGet(&handle, i) == kCudaSuccess &&
-        cuDeviceGetPCIBusId(bus, static_cast<int>(sizeof(bus)), handle) == kCudaSuccess) {
-      bus[sizeof(bus) - 1] = '\0';
-      device.busIds[static_cast<size_t>(i)] = bus;
+  for (int i = 0; i < device.count; ++i) {
+    int handle = 0;
+    if (cuDeviceGet(&handle, i) != kCudaSuccess) continue;
+    char name[256];
+    name[0] = '\0';
+    if (cuDeviceGetName(name, static_cast<int>(sizeof(name)), handle) == kCudaSuccess) {
+      name[sizeof(name) - 1] = '\0';
+      device.names[static_cast<size_t>(i)] = name;
+    }
+    if (cuDeviceGetPCIBusId != nullptr) {
+      char bus[32];
+      bus[0] = '\0';
+      if (cuDeviceGetPCIBusId(bus, static_cast<int>(sizeof(bus)), handle) == kCudaSuccess) {
+        bus[sizeof(bus) - 1] = '\0';
+        device.busIds[static_cast<size_t>(i)] = bus;
+      }
     }
   }
+  if (!device.names.empty()) device.name = device.names[0];
   return Probe::Ok;
 }
 
@@ -560,7 +567,9 @@ std::vector<devices::DeviceReport> buildPerDeviceReports(
     devices::DeviceReport rep;
     rep.index = i;
     rep.busId = u < device.busIds.size() ? device.busIds[u] : "";
-    rep.name = device.name;
+    // Use this ordinal's own probed name; never copy GPU 0's name onto another
+    // device when its identity was not read.
+    rep.name = u < device.names.size() ? device.names[u] : "";
     addIfMeasured(rep, "hostToDeviceBandwidthGBs", h2d, u);
     addIfMeasured(rep, "deviceToHostBandwidthGBs", d2h, u);
     addIfMeasured(rep, "deviceToDeviceBandwidthGBs", d2d, u);
