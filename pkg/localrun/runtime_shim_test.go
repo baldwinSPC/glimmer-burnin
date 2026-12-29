@@ -166,6 +166,26 @@ func TestADeadlineKillKeepsTheDeadlineSentence(t *testing.T) {
 	}
 }
 
+// A deadline kill still leads the message when the runner printed a progress
+// line first. Seen on a two-node nccl soak whose peer rank was killed: rank 0's
+// last stdout line was its 15 s SNAPSHOT, and the record read as that snapshot,
+// with nothing saying the container had been killed at its deadline.
+func TestADeadlineKillLeadsOverTheRunnersLastProgressLine(t *testing.T) {
+	got := runOne(t, onePlan(PlannedTest{Name: "t", Spec: testSpec(), Required: true}, 0),
+		&fakeRuntime{steps: []Execution{{
+			ExitCode: -1,
+			TimedOut: true,
+			Stdout:   "| SNAPSHOT seq=1 elapsed_s=15.15 batches=48 wrong=0 min_busbw_gbs=17.5\nmiscompares=0\n",
+			Stderr:   "container exceeded its 4m0s deadline and was killed — no verdict was reported. rank=0/2\n",
+		}}})
+	if got.Phase != api.RunError || !strings.HasPrefix(got.Message, "container exceeded its 4m0s deadline and was killed") {
+		t.Errorf("phase %s, message %q, want an Error led by the deadline kill", got.Phase, got.Message)
+	}
+	if !strings.Contains(got.Message, "SNAPSHOT seq=1") {
+		t.Errorf("message %q dropped the runner's last words", got.Message)
+	}
+}
+
 // A runner's own Error keeps the first line of its stderr: the error-line rule
 // is for the runtime's own failures, and a runner's later line that merely
 // mentions an error is not its account of what happened.
