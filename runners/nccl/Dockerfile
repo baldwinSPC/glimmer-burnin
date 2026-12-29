@@ -138,9 +138,10 @@ ARG NCCL_REF=v2.27.7-1
 # anything about the instruction path.  compute-smoke is where that argument
 # belongs.
 #
-# The default MIRRORS NCCL_GENCODE above (arm64 → sm_121, amd64 → sm_90), because
-# a harness compiled for a part NCCL has no kernels for is an image that cannot
-# run anywhere.  Override BOTH together or neither.
+# When empty, the harness-build step derives CUDA_ARCH from the first
+# code=sm_XX target in /opt/nccl/lib/gencode.txt (falling back to arm64 → sm_121,
+# amd64 → sm_90), so overriding NCCL_GENCODE never leaves the harness compiled
+# for a different architecture.
 ARG CUDA_ARCH=
 
 RUN apt-get update && apt-get install -y --no-install-recommends g++ \
@@ -169,11 +170,14 @@ COPY --from=common collective/collective.h /src/collective/collective.h
 RUN set -eu; \
     arch="${CUDA_ARCH:-}"; \
     if [ -z "${arch}" ]; then \
-      case "${TARGETARCH}" in \
-        arm64) arch=sm_121 ;; \
-        amd64) arch=sm_90 ;; \
-        *) echo "nccl: no default CUDA_ARCH for TARGETARCH='${TARGETARCH}'." >&2; exit 1 ;; \
-      esac; \
+      arch="$(grep -oE 'code=sm_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt | head -n 1 | sed 's/^code=//')"; \
+      if [ -z "${arch}" ]; then \
+        case "${TARGETARCH}" in \
+          arm64) arch=sm_121 ;; \
+          amd64) arch=sm_90 ;; \
+          *) echo "nccl: no default CUDA_ARCH for TARGETARCH='${TARGETARCH}'." >&2; exit 1 ;; \
+        esac; \
+      fi; \
     fi; \
     echo "nccl harness: TARGETARCH=${TARGETARCH} -> CUDA_ARCH=${arch}"; \
     mkdir -p /out && /usr/local/cuda/bin/nvcc \
