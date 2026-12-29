@@ -239,6 +239,34 @@ func TestOnlyAPositivelyEstablishedAbsenceOfALinkIsNotCounted(t *testing.T) {
 		f.add("0x088000", fakeLink{curW: "0", maxW: "0", curS: "Unknown", maxS: "Unknown"}, &gen5x16)
 		expect(t, f.read(), map[string]string{"pcieOtherLinksUnknown": "1"})
 	})
+	// GB10's GPU, as both DGX Sparks read it (2026-12-28): the GPU reads x1 of
+	// x16 at 2.5 GT/s, and the root port above it reads 0 lanes and no speed,
+	// because the GPU is on NVLink-C2C, not that link. It is not a degraded GPU.
+	gb10Port := fakeLink{curW: "0", maxW: "16", curS: "Unknown", maxS: gen(5)}
+	gb10GPU := fakeLink{curW: "1", maxW: "16", curS: gen(1), maxS: gen(1)}
+	t.Run("a GPU behind a port with no trained link is not reached over PCIe", func(t *testing.T) {
+		f := newFakePCI(t)
+		f.add("0x030000", gb10GPU, &gb10Port)
+		expect(t, f.read(), map[string]string{
+			"pcieGpuLinksDegraded": "0", "pcieGpuLinksUnknown": "0", "pcieLinksDegraded": "0",
+			"pcieGpuLinkSpeedBelowExpected": "0", "pcieUpstreamLinksDegraded": "0",
+		})
+	})
+	t.Run("the same GPU behind a port that trained a link is degraded", func(t *testing.T) {
+		f := newFakePCI(t)
+		f.add("0x030000", gb10GPU, &gen5x16)
+		expect(t, f.read(), map[string]string{"pcieGpuLinksDegraded": "1"})
+	})
+	t.Run("a device that cannot be read behind a port with no link is unknown", func(t *testing.T) {
+		f := newFakePCI(t)
+		f.add("0x030200", fakeLink{curW: "0", maxW: "16", curS: "Unknown", maxS: gen(5)}, &gb10Port)
+		expect(t, f.read(), map[string]string{"pcieGpuLinksUnknown": "1"})
+	})
+	t.Run("a port whose link files are missing is not a port with no link", func(t *testing.T) {
+		f := newFakePCI(t)
+		f.add("0x020000", fakeLink{curW: "4", maxW: "16", curS: gen(5), maxS: gen(5)}, &fakeLink{maxW: "16", maxS: gen(5)})
+		expect(t, f.read(), map[string]string{"pcieNicLinksDegraded": "1"})
+	})
 	t.Run("bridges and ports are the slot, not counted devices", func(t *testing.T) {
 		f := newFakePCI(t)
 		// An empty root port: link down, nothing behind it.

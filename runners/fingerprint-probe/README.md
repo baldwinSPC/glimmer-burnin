@@ -198,9 +198,16 @@ which count an unreadable link as unknown (below).
   - Not counted, because the kernel establishes there is no link of the
     device's own to judge: a virtual function (`physfn`), a display or
     other-class function the kernel shows no link files for (conventional PCI,
-    like a BMC's VGA), and an integrated endpoint on a root bus whose
-    capability reads zero. A 3D controller, accelerator, NIC or NVMe device with
-    no link files is unknown.
+    like a BMC's VGA), an integrated endpoint on a root bus whose
+    capability reads zero, and a device whose upstream port reports no trained
+    link (0 lanes, no speed) while the device's own link figures still read.
+    Config requests cannot cross a link that is down, so that device is reached
+    some other way: GB10's GPU is on NVLink-C2C, reads x1 of x16 at 2.5 GT/s
+    behind a root port with no link, and was counted degraded on every healthy
+    DGX Spark before this rule. The log names each such device, and its port is
+    left out of `pcieUpstreamLinksDegraded`. A device that cannot be read behind
+    such a port is still unknown. A 3D controller, accelerator, NIC or NVMe
+    device with no link files is unknown.
   - Both counts are `0` on a node with no device of a class, and are omitted
     when `/sys/bus/pci/devices` cannot be listed.
   - **GPU speed is not judged here.** GPUs lower their link speed when idle
