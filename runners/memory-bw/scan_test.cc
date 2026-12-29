@@ -289,7 +289,7 @@ int main() {
   expect("columns: a header that is not 0..N-1 is refused",
          scanColumns("x (GB/s)\n   0   2\n 0  1.00  2.00\n").empty(), "");
 
-  // Per-GPU extraction across all five nvbandwidth axes (#7222).
+  // Per-GPU extraction across all five nvbandwidth axes.
   {
     const std::vector<double> d2dRow = scanColumns(
         "Running device_local_copy.\n"

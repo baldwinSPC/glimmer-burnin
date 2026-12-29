@@ -527,23 +527,6 @@ Probe probeCuda(Device &device, std::string &detail) {
 
 // ── the measurement plan ──────────────────────────────────────────────────────
 
-// One nvbandwidth testcase and the metrics it feeds.
-//
-// All three are copy-engine testcases, chosen so the reported figures do not
-// depend on which SM architecture the image was compiled for.
-//
-// device_local_copy — not device_to_device_memcpy_read_ce — is what backs
-// deviceToDeviceBandwidthGBs. The two are different measurands and each has its
-// own column: device_local_copy is the on-device figure ("bounded by the memory
-// subsystem rather than by the host link"), while the device_to_device cases are
-// GPU-to-GPU PEER copies over NVLink, xGMI or a PCIe switch. Putting a peer
-// figure in the on-device column would put two quantities in one place, which is
-// why the peer cases below carry names of their own rather than sharing.
-//
-// The peer cases are where a multi-GPU node's interesting failures live — issue
-// #161. A degraded NVLink lane, an xGMI link that trained narrow, a switch port
-// that fell back to a lower width: none of them move a device-local copy, and
-// all of them halve a training job that assumed the fabric.
 // buildPerDeviceReports assembles per-GPU DeviceReport rows for per-device.json,
 // carrying only measurements nvbandwidth actually emitted for each GPU across
 // the five copy axes (never inventing values for unmeasured columns).
@@ -580,6 +563,23 @@ std::vector<devices::DeviceReport> buildPerDeviceReports(
   return reports;
 }
 
+// One nvbandwidth testcase and the metrics it feeds.
+//
+// All three are copy-engine testcases, chosen so the reported figures do not
+// depend on which SM architecture the image was compiled for.
+//
+// device_local_copy — not device_to_device_memcpy_read_ce — is what backs
+// deviceToDeviceBandwidthGBs. The two are different measurands and each has its
+// own column: device_local_copy is the on-device figure ("bounded by the memory
+// subsystem rather than by the host link"), while the device_to_device cases are
+// GPU-to-GPU PEER copies over NVLink, xGMI or a PCIe switch. Putting a peer
+// figure in the on-device column would put two quantities in one place, which is
+// why the peer cases below carry names of their own rather than sharing.
+//
+// The peer cases are where a multi-GPU node's interesting failures live — issue
+// #161. A degraded NVLink lane, an xGMI link that trained narrow, a switch port
+// that fell back to a lower width: none of them move a device-local copy, and
+// all of them halve a training job that assumed the fabric.
 struct Case {
   const char *testcase;
   const char *minKey;       // the acceptance metric — see README on why it is the min
