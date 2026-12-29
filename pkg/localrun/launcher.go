@@ -193,9 +193,10 @@ func (l *containerLauncher) Start(ctx context.Context, attempt int32) (engine.St
 	}
 	var diagnostic string
 	switch {
-	case exec.HeartbeatLost:
-		// The watchdog's account leads, as the operator's does: it is the
-		// cause, and whatever the runner last printed is not.
+	case exec.HeartbeatLost, exec.TimedOut:
+		// The watchdog's or the deadline's account leads, as the operator's
+		// does: it is the cause, and whatever the runner last printed (a soak's
+		// progress line, say) is not.
 		phase, message = api.RunError, strings.TrimSpace(firstLine(exec.Stderr)+bracket(parsed.Message))
 	case err != nil:
 		// The runtime's own account of why nothing ran.
