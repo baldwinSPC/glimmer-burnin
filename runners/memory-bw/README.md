@@ -59,6 +59,42 @@ The corresponding maxima are emitted as evidence —
 a multi-GPU node the spread between the two is what distinguishes "this whole
 node is slow" from "one device on this node is slow".
 
+Per-GPU values for all five axes are also emitted as evidence alongside the
+aggregates — `hostToDeviceBandwidthGBsByDevice`,
+`deviceToHostBandwidthGBsByDevice`, `deviceToDeviceBandwidthGBsByDevice`,
+`peerReadBandwidthGBsByDevice`, and `peerWriteBandwidthGBsByDevice` — in
+`<index>:<gb/s>,…` device order (omitted when `nvbandwidth` produced no per-GPU
+table, never inferred from node-level aggregates). On multi-GPU runs with
+measured columns, the same per-GPU table is also fenced as `per-device.json`,
+where the peer figures are named `peerReadBestLinkGBs` and
+`peerWriteBestLinkGBs` so they are not read as the node-level worst cell.
+
+The host and device-local axes are each GPU's own column. The two peer axes are
+each GPU's **best link**: the highest off-diagonal cell in its row and column of
+the all-pairs matrix, the fastest copy it made with any peer. A peer copy is
+capped by its narrower end, so a GPU whose own link trained narrow caps every
+cell it appears in, while a healthy GPU still has a healthy peer. The worst cell
+— which the node-level minimum rightly uses — would mark every GPU, because
+every GPU has a copy with the bad one. On the synthetic GPU 3 at x8 capture
+(`testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt`, read matrix):
+
+| per-GPU statistic | GPU 0 | GPU 1 | GPU 2 | GPU 3 |
+|---|---|---|---|---|
+| worst cell of the column | 26.94 | 27.03 | 26.97 | 26.78 |
+| median of row and column | 53.62 | 53.62 | 53.67 | 26.95 |
+| best link (emitted) | 54.15 | 54.15 | 53.86 | 27.05 |
+
+and on the healthy capture the best links are 54.15, 54.15, 53.93, 54.10. The
+median separates this capture too, but on three GPUs a healthy GPU's median is
+the midpoint of one good and one bad peer, and with two of four GPUs degraded a
+healthy GPU's cells are mostly with degraded peers; the best link holds in both.
+What it does not show is a link bad between two otherwise healthy GPUs: neither
+end is to blame, and the node-level minimum catches it. The peer axes are `n/a`
+on a single-GPU node, when `nvbandwidth` waives peer access, and on a two-GPU
+node — one link, and no third GPU to say which end is at fault (the reason is
+printed on stderr). They are omitted if the matrix is not square with rows
+labelled `0..N-1`.
+
 Also emitted, as context rather than as gates: `nvbandwidth_ref`, `gpu_name`,
 `devices_visible` (registered as `devicesVisible`: how many devices the runtime
 showed the pod — it was `gpu_count` before v0.7 — see
