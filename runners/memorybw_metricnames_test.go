@@ -180,6 +180,28 @@ func TestPerGPUMemoryBandwidthKeysAreRegisteredEvidence(t *testing.T) {
 			t.Errorf("%q should declare MayBeUnmeasurable=true", name)
 		}
 	}
+
+	// A two-GPU node measures its one peer link (the node-level figures stand)
+	// but cannot attribute it to either GPU, so only the per-GPU keys are n/a.
+	pair := runner.Parse("memory-bw", strings.Join([]string{
+		"peer_read_bandwidth_gbs=53.10",
+		"peerReadBandwidthMaxGBs=53.40",
+		"peerReadBandwidthGBsByDevice=n/a",
+		"peer_write_bandwidth_gbs=52.90",
+		"peerWriteBandwidthMaxGBs=53.20",
+		"peerWriteBandwidthGBsByDevice=n/a",
+		"MEMORY_BW_PASS",
+	}, "\n"), 0)
+	for name, val := range map[string]string{"peerReadBandwidthGBs": "53.10", "peerWriteBandwidthGBs": "52.90"} {
+		if got := pair.Metrics[name]; got != val {
+			t.Errorf("two-GPU node: %s = %q, want %q", name, got, val)
+		}
+	}
+	for _, name := range []string{"peerReadBandwidthGBsByDevice", "peerWriteBandwidthGBsByDevice"} {
+		if !pair.Unmeasurable[name] {
+			t.Errorf("two-GPU node: %q not recorded in Unmeasurable: %v", name, pair.Unmeasurable)
+		}
+	}
 }
 
 // TestTheROCmPeerMatrixReachesTheCanonicalNames covers memory-bw-rocm's

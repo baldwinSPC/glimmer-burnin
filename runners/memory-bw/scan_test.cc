@@ -313,24 +313,77 @@ int main() {
            formatByDevice(d2dDiag, 2));
   }
   {
+    // Per-GPU peer figure: each GPU's best link (row and column of the matrix).
     auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix.txt");
-    const std::string readByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_read_ce"]), 4);
-    const std::string writeByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_write_ce"]), 4);
-    expect("captured peer matrix: read per-GPU values",
-           readByDev == "0:53.57,1:53.67,2:53.67,3:53.55", readByDev);
-    expect("captured peer matrix: write per-GPU values",
-           writeByDev == "0:53.63,1:53.43,2:53.67,3:53.47", writeByDev);
-    expect("captured peer matrix: read and write per-GPU axes stay distinct",
-           readByDev != writeByDev, readByDev + " vs " + writeByDev);
+    const std::string readByDev = formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_read_ce"]), 4);
+    const std::string writeByDev = formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_write_ce"]), 4);
+    expect("captured peer matrix: read per-GPU best links",
+           readByDev == "0:54.15,1:54.15,2:53.93,3:54.10", readByDev);
+    expect("captured peer matrix: write per-GPU best links",
+           writeByDev == "0:54.08,1:53.98,2:54.08,3:53.71", writeByDev);
   }
   {
+    // #279's GPU 3 at x8: the per-GPU peer figure must single out GPU 3. The
+    // worst cell of each column did not (0:26.94 1:27.03 2:26.97 3:26.78 —
+    // every column holds its copy with GPU 3).
     auto sections = testcaseSections("testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt");
-    const std::string readByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_read_ce"]), 4);
-    const std::string writeByDev = formatByDevice(scanColumns(sections["device_to_device_memcpy_write_ce"]), 4);
-    expect("gpu3-x8 peer matrix: read per-GPU values",
-           readByDev == "0:26.94,1:27.03,2:26.97,3:26.78", readByDev);
-    expect("gpu3-x8 peer matrix: write per-GPU values",
-           writeByDev == "0:26.86,1:26.72,2:26.85,3:26.74", writeByDev);
+    for (const char *testcase : {"device_to_device_memcpy_read_ce", "device_to_device_memcpy_write_ce"}) {
+      const std::vector<double> best = scanPeerBestLink(sections[testcase]);
+      bool singled = best.size() == 4 && best[3] > 0.0;
+      for (size_t g = 0; singled && g < 3; ++g) {
+        // Clear margin: GPU 3 under 60% of every other GPU's figure (x8 is half).
+        singled = best[g] > 0.0 && best[3] < 0.6 * best[g];
+      }
+      expect((std::string("gpu3-x8 peer matrix: GPU 3 alone is low in ") + testcase).c_str(), singled,
+             formatByDevice(best, 4));
+    }
+    expect("gpu3-x8 peer matrix: read per-GPU best links",
+           formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_read_ce"]), 4) ==
+               "0:54.15,1:54.15,2:53.86,3:27.05",
+           formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_read_ce"]), 4));
+    expect("gpu3-x8 peer matrix: write per-GPU best links",
+           formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_write_ce"]), 4) ==
+               "0:54.08,1:53.98,2:54.08,3:26.86",
+           formatByDevice(scanPeerBestLink(sections["device_to_device_memcpy_write_ce"]), 4));
+  }
+  {
+    // Two of four GPUs narrow (1 and 3): each healthy GPU keeps one healthy
+    // peer, so the best link still names exactly the two degraded GPUs, where a
+    // median over the row and column would mark every GPU.
+    const std::string twoBad =
+        "memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)\n"
+        "           0         1         2         3\n"
+        " 0       N/A     27.00     54.00     27.10\n"
+        " 1     26.90       N/A     27.05     26.95\n"
+        " 2     53.90     27.02       N/A     26.99\n"
+        " 3     27.04     26.97     26.93       N/A\n"
+        "\n";
+    const std::string got = formatByDevice(scanPeerBestLink(twoBad), 4);
+    expect("peer best link: two degraded GPUs of four", got == "0:54.00,1:27.05,2:54.00,3:27.10", got);
+
+    // Three GPUs, GPU 0 narrow: the two healthy ones keep their link to each other.
+    const std::string three =
+        "memcpy CE GPU(row) -> GPU(column) bandwidth (GB/s)\n"
+        "           0         1         2\n"
+        " 0       N/A     27.00     26.90\n"
+        " 1     26.95       N/A     54.10\n"
+        " 2     27.01     53.95       N/A\n";
+    const std::string got3 = formatByDevice(scanPeerBestLink(three), 3);
+    expect("peer best link: three GPUs, one degraded", got3 == "0:27.01,1:54.10,2:54.10", got3);
+
+    // A matrix whose row labels are not 0..N-1 in order, or that is not square,
+    // is refused rather than attributed by position.
+    expect("peer best link: shuffled row labels are refused",
+           scanPeerBestLink("x (GB/s)\n   0   1   2\n 0  N/A 1.00 2.00\n 2 3.00 4.00 N/A\n"
+                            " 1 5.00 N/A 6.00\n")
+               .empty(),
+           "");
+    expect("peer best link: a non-square matrix is refused",
+           scanPeerBestLink("x (GB/s)\n   0   1   2\n 0  N/A 1.00 2.00\n 1 3.00 N/A 4.00\n").empty(), "");
+    // A GPU none of whose cells were measured is left out, not invented.
+    const std::string sparse = formatByDevice(
+        scanPeerBestLink("x (GB/s)\n   0   1   2\n 0  N/A 9.00 N/A\n 1 8.00 N/A N/A\n 2 N/A N/A N/A\n"), 3);
+    expect("peer best link: an unmeasured GPU is omitted", sparse == "0:9.00,1:9.00", sparse);
   }
   {
     // Unmeasured columns are omitted, never invented; excess columns beyond
@@ -380,8 +433,8 @@ int main() {
                  std::fabs(reports[0].values.at("hostToDeviceBandwidthGBs") - 55.10) < 1e-9 &&
                  std::fabs(reports[0].values.at("deviceToHostBandwidthGBs") - 54.80) < 1e-9 &&
                  std::fabs(reports[0].values.at("deviceToDeviceBandwidthGBs") - 3510.20) < 1e-9 &&
-                 std::fabs(reports[0].values.at("peerReadBandwidthGBs") - 276.10) < 1e-9 &&
-                 std::fabs(reports[0].values.at("peerWriteBandwidthGBs") - 274.90) < 1e-9,
+                 std::fabs(reports[0].values.at("peerReadBestLinkGBs") - 276.10) < 1e-9 &&
+                 std::fabs(reports[0].values.at("peerWriteBestLinkGBs") - 274.90) < 1e-9,
              "");
       expect("per-device reports: GPU 1 omits unmeasured d2h instead of faking it",
              reports[1].values.size() == 4 &&

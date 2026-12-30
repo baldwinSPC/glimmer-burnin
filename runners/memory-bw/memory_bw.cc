@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
@@ -256,32 +257,40 @@ Sample scanBandwidth(const std::string &text) {
   return sample;
 }
 
-// scanColumns reads one figure per COLUMN out of a host<->device matrix: the
-// device each column names, and the lowest figure any row measured for it. A
-// host-to-device or device-to-host testcase prints one row (the CPU, or one row
-// per NUMA node) and one column per GPU, so this is each device's own H2D or
-// D2H bandwidth, which memory-bw prints beside that device's PCIe link (#952).
-// The header row's integers are the column indices; a data row's cells are its
-// LAST that-many tokens, since a row label may be more than one token. An
-// unmeasured column is -1.
-std::vector<double> scanColumns(const std::string &text) {
-  std::vector<double> out;
+// Table is one nvbandwidth matrix as printed: the column count from the header
+// row (whose integers are the column indices) and each data row's label and
+// cells. A data row's cells are its LAST width tokens, since a row label may be
+// more than one token. An unmeasured cell (N/A, 0.00, unparseable) is -1.
+struct TableRow {
+  std::vector<std::string> label;
+  std::vector<double> cells;
+};
+struct Table {
+  size_t width = 0;
+  std::vector<TableRow> rows;
+};
+
+// scanTable reads the first matrix in one testcase's output. A header that is
+// not exactly 0..N-1 yields an empty table, so nothing downstream can attribute
+// a figure to the wrong device.
+Table scanTable(const std::string &text) {
+  Table table;
   const std::vector<std::string> lines = splitLines(text);
   size_t i = 0;
   while (i < lines.size() && lines[i].find("(GB/s)") == std::string::npos) ++i;
-  if (i == lines.size()) return out;
+  if (i == lines.size()) return table;
   for (++i; i < lines.size() && splitTokens(lines[i]).empty(); ++i) {
   }
-  if (i == lines.size()) return out;
+  if (i == lines.size()) return table;
   const std::vector<std::string> header = splitTokens(lines[i]);
-  if (header.empty()) return out;
+  if (header.empty()) return table;
   for (size_t c = 0; c < header.size(); ++c) {
     for (char ch : header[c]) {
-      if (std::isdigit(static_cast<unsigned char>(ch)) == 0) return {};
+      if (std::isdigit(static_cast<unsigned char>(ch)) == 0) return table;
     }
-    if (std::strtol(header[c].c_str(), nullptr, 10) != static_cast<long>(c)) return {};
+    if (std::strtol(header[c].c_str(), nullptr, 10) != static_cast<long>(c)) return table;
   }
-  out.assign(header.size(), -1.0);
+  table.width = header.size();
   bool seenRow = false;
   for (++i; i < lines.size(); ++i) {
     const std::vector<std::string> tokens = splitTokens(lines[i]);
@@ -294,18 +303,85 @@ std::vector<double> scanColumns(const std::string &text) {
       break;
     }
     seenRow = true;
-    if (tokens.size() <= out.size()) continue;  // no label: not a data row
-    const size_t first = tokens.size() - out.size();
-    for (size_t c = 0; c < out.size(); ++c) {
+    if (tokens.size() <= table.width) continue;  // no label: not a data row
+    const size_t first = tokens.size() - table.width;
+    TableRow row;
+    row.label.assign(tokens.begin(), tokens.begin() + static_cast<std::ptrdiff_t>(first));
+    row.cells.assign(table.width, -1.0);
+    for (size_t c = 0; c < table.width; ++c) {
       double v = 0.0;
-      if (!decimalToken(tokens[first + c], v) || v <= 0.0) continue;
-      if (out[c] < 0.0 || v < out[c]) out[c] = v;
+      if (decimalToken(tokens[first + c], v) && v > 0.0) row.cells[c] = v;
+    }
+    table.rows.push_back(std::move(row));
+  }
+  return table;
+}
+
+// scanColumns reads one figure per COLUMN out of a host<->device matrix: the
+// device each column names, and the lowest figure any row measured for it. A
+// host-to-device or device-to-host testcase prints one row (the CPU, or one row
+// per NUMA node) and one column per GPU, so this is each device's own H2D or
+// D2H bandwidth, which memory-bw prints beside that device's PCIe link (#952).
+// An unmeasured column is -1.
+std::vector<double> scanColumns(const std::string &text) {
+  const Table table = scanTable(text);
+  std::vector<double> out(table.width, -1.0);
+  for (const TableRow &row : table.rows) {
+    for (size_t c = 0; c < table.width; ++c) {
+      const double v = row.cells[c];
+      if (v > 0.0 && (out[c] < 0.0 || v < out[c])) out[c] = v;
     }
   }
   return out;
 }
 
-// formatByDevice formats per-GPU column minima as "<idx>:<gb/s>,..." in CUDA
+// scanPeerBestLink reads one figure per GPU out of an all-pairs peer matrix:
+// the BEST off-diagonal cell in that GPU's row and column, i.e. the fastest copy
+// it took part in with any peer, in either role.
+//
+// Why the best link and not the worst: a peer copy is capped by the narrower
+// end, so a GPU whose own link trained narrow caps EVERY cell in its row and
+// column, and its best cell is capped with them. A healthy GPU still has at
+// least one healthy peer (on three or more GPUs, with any one degraded), so its
+// best cell stays high. The worst cell does the opposite: every GPU's column
+// holds its copy with the degraded GPU, so every GPU looks degraded. Measured
+// on testdata/rtx-pro-6000-peer-matrix-gpu3-x8.txt (GPU 3 at x8, read):
+// worst cell 0:26.94 1:27.03 2:26.97 3:26.78, best link 0:54.15 1:54.15
+// 2:53.86 3:27.05. The median of the row and column separates the same capture
+// but stops attributing once two of four GPUs are degraded (a healthy GPU's
+// cells are then mostly with degraded peers) and is a midpoint on three GPUs;
+// the best link holds in both cases.
+//
+// A link that is bad between two otherwise healthy GPUs is not attributable to
+// either and does not show here; the node-level minimum still catches it. With
+// only two GPUs there is one link and no peer to compare against, so the
+// caller declares the per-GPU figure unmeasurable instead of calling this.
+//
+// Rows must be labelled 0..N-1 in order and the matrix square, or the result
+// is empty: a figure is never attributed to a device on a guess. A GPU with no
+// measured off-diagonal cell is -1.
+std::vector<double> scanPeerBestLink(const std::string &text) {
+  const Table table = scanTable(text);
+  const size_t n = table.width;
+  if (n == 0 || table.rows.size() != n) return {};
+  for (size_t r = 0; r < n; ++r) {
+    const TableRow &row = table.rows[r];
+    if (row.label.size() != 1 || row.label[0] != std::to_string(r)) return {};
+  }
+  std::vector<double> out(n, -1.0);
+  for (size_t r = 0; r < n; ++r) {
+    for (size_t c = 0; c < n; ++c) {
+      if (r == c) continue;
+      const double v = table.rows[r].cells[c];
+      if (v <= 0.0) continue;
+      if (v > out[r]) out[r] = v;
+      if (v > out[c]) out[c] = v;
+    }
+  }
+  return out;
+}
+
+// formatByDevice formats per-GPU figures as "<idx>:<gb/s>,..." in CUDA
 // device order, matching reference_device_digests's index:value convention.
 // Unmeasured columns (< 0 or non-finite) are omitted rather than invented;
 // a table wider than maxDevices is refused rather than emitting phantom indices.
@@ -529,7 +605,9 @@ Probe probeCuda(Device &device, std::string &detail) {
 
 // buildPerDeviceReports assembles per-GPU DeviceReport rows for per-device.json,
 // carrying only measurements nvbandwidth actually emitted for each GPU across
-// the five copy axes (never inventing values for unmeasured columns).
+// the five copy axes (never inventing values for unmeasured columns). The peer
+// vectors are each GPU's best link, empty on a two-GPU node where no link can
+// be attributed.
 std::vector<devices::DeviceReport> buildPerDeviceReports(
     const Device &device,
     const std::vector<double> &h2d,
@@ -556,8 +634,10 @@ std::vector<devices::DeviceReport> buildPerDeviceReports(
     addIfMeasured(rep, "hostToDeviceBandwidthGBs", h2d, u);
     addIfMeasured(rep, "deviceToHostBandwidthGBs", d2h, u);
     addIfMeasured(rep, "deviceToDeviceBandwidthGBs", d2d, u);
-    addIfMeasured(rep, "peerReadBandwidthGBs", peerRead, u);
-    addIfMeasured(rep, "peerWriteBandwidthGBs", peerWrite, u);
+    // Each GPU's best peer link (scanPeerBestLink), named apart from the
+    // node-level peerRead/WriteBandwidthGBs, which are the matrix's worst cell.
+    addIfMeasured(rep, "peerReadBestLinkGBs", peerRead, u);
+    addIfMeasured(rep, "peerWriteBestLinkGBs", peerWrite, u);
     if (!rep.values.empty()) reports.push_back(std::move(rep));
   }
   return reports;
@@ -740,7 +820,14 @@ int main() {
     const bool hostLink = !c.peer && std::strcmp(c.testcase, "device_local_copy") != 0;
     const Child child = runNvbandwidth(args, hasDeadline, deadline, hostLink ? readLink : nullptr);
     echoChild(c.testcase, child.output);
-    const std::vector<double> cols = scanColumns(child.output);
+    // Per-GPU figures: a host<->device or device-local table gives each GPU its
+    // own column; a peer matrix gives each GPU its best link (scanPeerBestLink).
+    // On exactly two GPUs the one link cannot be attributed to either end, so
+    // the per-GPU peer figure is declared unmeasurable below.
+    const bool peerUnattributable = c.peer && device.count == 2;
+    const std::vector<double> cols =
+        !c.peer ? scanColumns(child.output)
+                : (peerUnattributable ? std::vector<double>{} : scanPeerBestLink(child.output));
     if (std::strcmp(c.testcase, "host_to_device_memcpy_ce") == 0) h2dByDevice = cols;
     if (std::strcmp(c.testcase, "device_to_host_memcpy_ce") == 0) d2hByDevice = cols;
     if (std::strcmp(c.testcase, "device_local_copy") == 0) d2dByDevice = cols;
@@ -764,7 +851,13 @@ int main() {
     if (sample.count > 0) {
       std::printf("%s=%.2f\n%s=%.2f\n", c.minKey, sample.min, c.maxKey, sample.max);
       const std::string perDev = formatByDevice(cols, device.count);
-      if (!perDev.empty()) {
+      if (peerUnattributable) {
+        std::printf("%s=n/a\n", c.byDeviceKey);
+        std::fprintf(stderr,
+                     "memory-bw: %s is n/a: with two GPUs the one peer link cannot be "
+                     "attributed to either end; %s carries the link's figure\n",
+                     c.byDeviceKey, c.minKey);
+      } else if (!perDev.empty()) {
         std::printf("%s=%s\n", c.byDeviceKey, burnin::devices::sanitizeValue(perDev).c_str());
       }
     }

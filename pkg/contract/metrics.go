@@ -696,14 +696,14 @@ var registry = map[string]Metric{
 	},
 	"peerReadBandwidthGBsByDevice": {
 		Name: "peerReadBandwidthGBsByDevice", Unit: UnitNone,
-		Description:       "per-GPU worst peer-read copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum off-diagonal cell from nvbandwidth device_to_device_memcpy_read_ce). Unmeasurable (n/a) on a single-GPU node or when nvbandwidth waives peer access; omitted when no per-GPU column table could be parsed. Evidence, not a scalar threshold target",
+		Description:       "per-GPU best peer-read link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_read_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target",
 		Aggregation:       AggLast,
 		ThresholdUse:      ThresholdUseEvidence,
 		MayBeUnmeasurable: true,
 	},
 	"peerWriteBandwidthGBsByDevice": {
 		Name: "peerWriteBandwidthGBsByDevice", Unit: UnitNone,
-		Description:       "per-GPU worst peer-write copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum off-diagonal cell from nvbandwidth device_to_device_memcpy_write_ce). Unmeasurable (n/a) on a single-GPU node or when nvbandwidth waives peer access; omitted when no per-GPU column table could be parsed. Evidence, not a scalar threshold target",
+		Description:       "per-GPU best peer-write link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_write_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target",
 		Aggregation:       AggLast,
 		ThresholdUse:      ThresholdUseEvidence,
 		MayBeUnmeasurable: true,
