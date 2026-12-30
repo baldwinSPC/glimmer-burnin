@@ -7,16 +7,20 @@ import (
 	"testing"
 )
 
-// CAPTURED FIXTURES. testdata/gfx1151/ holds the `rvs -j` documents from the
-// first hardware run of this image (RVS rocm-7.2.4, reporting version 1.3.0),
-// on a Ryzen AI Max+ 395 (Radeon 8060S, gfx1151, 40 CUs, one device), each
-// produced by this wrapper's own generated config:
+// CAPTURED FIXTURES. testdata/gfx1151/ holds the `rvs -j` documents from
+// hardware runs of this image (RVS rocm-7.2.4, reporting version 1.3.0), on a
+// Ryzen AI Max+ 395 (Radeon 8060S, gfx1151, 40 CUs, one device), each produced
+// by this wrapper's own generated config. The first five come from the image
+// built with upstream's offload list; gpup-mem.json from the image that
+// appends gfx1151 to it (RVS_EXTRA_OFFLOAD_ARCHS), run as the bundled RVS so
+// the architecture gate was in force:
 //
 //	level1-gpup-peqt.json  BURNIN_RVS_LEVEL=1                      0.3 s
 //	gpup-only.json         a one-action gpup config                0.4 s
 //	gpup-pebb.json         BURNIN_RVS_MODULES=pebb                 5 s
 //	gpup-gst.json          BURNIN_RVS_MODULES=gst, target 1000     126 s
 //	gpup-mem-segv.json     BURNIN_RVS_MODULES=mem: rvs exit 139    <1 s
+//	gpup-mem.json          BURNIN_RVS_MODULES=mem, gfx1151 built   108 s
 //
 // The multi-action files are NOT valid JSON as a whole, and keep every later
 // action under the first module's key: that is what RVS writes, and the reason
@@ -43,6 +47,7 @@ func TestCapturedMultiActionDocumentsReadAsPasses(t *testing.T) {
 		{"gpup-pebb.json", "", "pebb"},
 		{"gpup-gst.json", "", "gst"},
 		{"gpup-only.json", "", "gpup"},
+		{"gpup-mem.json", "", "mem"},
 	} {
 		p, err := resolvePlan(tc.level, tc.modules, 0)
 		if err != nil {
@@ -68,6 +73,35 @@ func TestCapturedLaterActionsAreNotFiledUnderTheFirstModule(t *testing.T) {
 	}
 	if recs := d.modules[modGST]; len(recs) != 1 || recs[0]["gflops"] != "2977" || recs[0]["target"] != "1000" {
 		t.Errorf("gst records = %v, want the one measured record", recs)
+	}
+}
+
+func TestCapturedMemRunHasElevenPassingTests(t *testing.T) {
+	p, _ := resolvePlan("", "mem", 0)
+	recs := capture(t, "gpup-mem.json", p).modules[modMem]
+	if len(recs) != 11 {
+		t.Fatalf("mem records = %d, want the 11 tests of the default config", len(recs))
+	}
+	for _, r := range recs {
+		if r["pass"] != "true" || r["errors"] != "0" {
+			t.Errorf("mem record %v, want pass with 0 errors", r)
+		}
+	}
+}
+
+// The captured gfx1151 mem run, end to end through the bundled-RVS path: the
+// architecture gate must let it through, and the error count must be read.
+func TestEndToEndCapturedMemOnGfx1151WithTheBundledRVS(t *testing.T) {
+	fakeRVS(t, filepath.Join("gfx1151", "gpup-mem.json"), 0, false)
+	bundled(t)
+	t.Setenv("BURNIN_RVS_KFD_TOPOLOGY", topology(t, "110501"))
+	t.Setenv("BURNIN_RVS_MODULES", "mem")
+	code, out, res := runOnce(t)
+	if code != exitPass {
+		t.Fatalf("code %d, want 0\n%s", code, out)
+	}
+	if res.Metrics["diagModules"] != "gpup=pass,mem=pass" || res.Metrics["deviceMemoryErrors"] != "0" {
+		t.Errorf("metrics = %v", res.Metrics)
 	}
 }
 
@@ -143,14 +177,25 @@ func bundled(t *testing.T) {
 	t.Setenv("BURNIN_RVS_BIN", "")
 }
 
-func TestMemIsRefusedOnGfx1151WithTheBundledRVS(t *testing.T) {
+func TestMemIsRefusedOnAnArchTheBundledRVSIsNotBuiltFor(t *testing.T) {
+	fakeRVS(t, "level2-pass.json", 0, false)
+	bundled(t)
+	// gfx1150 (Strix Point): neither upstream's list nor RVS_EXTRA_OFFLOAD_ARCHS.
+	t.Setenv("BURNIN_RVS_KFD_TOPOLOGY", topology(t, "110500"))
+	t.Setenv("BURNIN_RVS_LEVEL", "2")
+	code, out, _ := runOnce(t)
+	if code != exitError || !strings.Contains(out, "mem cannot run on gfx1150") {
+		t.Fatalf("code %d, want 3 naming gfx1150\n%s", code, out)
+	}
+}
+
+func TestMemOnGfx1151IsNotGated(t *testing.T) {
 	fakeRVS(t, "level2-pass.json", 0, false)
 	bundled(t)
 	t.Setenv("BURNIN_RVS_KFD_TOPOLOGY", topology(t, "110501"))
 	t.Setenv("BURNIN_RVS_LEVEL", "2")
-	code, out, _ := runOnce(t)
-	if code != exitError || !strings.Contains(out, "mem cannot run on gfx1151") {
-		t.Fatalf("code %d, want 3 naming gfx1151\n%s", code, out)
+	if code, out, _ := runOnce(t); code != exitPass {
+		t.Fatalf("code %d, want 0: the image builds RVS's kernels for gfx1151\n%s", code, out)
 	}
 }
 

@@ -11,15 +11,18 @@ import (
 
 // memOffloadArchs are the GPU architectures the bundled RVS's own HIP kernels
 // are compiled for: upstream's HCC_CXX_FLAGS in CMakeLists.txt at the pinned
-// commit (rocm-7.2.4), which the Dockerfile builds with unchanged and asserts
-// equal to this list (--print-offload-archs). It matters for mem, whose test
-// kernels are RVS's own: on an architecture missing here HIP finds "no
-// compatible code objects" and rvs segfaults before writing a record. Measured
-// on gfx1151 (an RDNA3.5 APU), which is not in the list. gst, iet and tst
-// compute through rocBLAS/hipBLASLt, whose own target lists are wider (gst ran
-// on gfx1151), and pebb only copies, so they are not gated.
+// commit (rocm-7.2.4), plus the architectures the Dockerfile appends to it
+// (RVS_EXTRA_OFFLOAD_ARCHS). The Dockerfile asserts this list equals the
+// patched line and the code objects in the built libmem.so
+// (--print-offload-archs). It matters for mem, whose test kernels are RVS's
+// own: on an architecture missing here HIP finds "no compatible code objects"
+// and rvs segfaults before writing a record (measured on gfx1151 with
+// upstream's list). gfx1151 (an RDNA3.5 APU) is appended in the image and mem
+// has been run on it (README, "Measured on gfx1151"). gst, iet and tst compute
+// through rocBLAS/hipBLASLt, whose own target lists are wider, and pebb only
+// copies, so they are not gated.
 var memOffloadArchs = []string{
-	"gfx1030", "gfx1100", "gfx1101", "gfx1200", "gfx1201",
+	"gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201",
 	"gfx803", "gfx900", "gfx906", "gfx908", "gfx90a", "gfx942", "gfx950",
 }
 

@@ -151,28 +151,55 @@ RUN set -eu; \
       done; \
     done < /tmp/modules.txt
 
-# ── the architecture gate: the wrapper's list is upstream's offload list ──────
+# ── the offload list: upstream's, plus the architectures added here ──────────
+# RVS compiles its own HIP kernels (mem's among them) only for the targets in
+# ONE line of the pinned CMakeLists.txt, set(HCC_CXX_FLAGS ...), which every
+# module's CMakeLists.txt appends to its flags.  Upstream's list has no gfx1151
+# (Strix Halo): mem then finds no code object and rvs segfaults.  Each
+# architecture in RVS_EXTRA_OFFLOAD_ARCHS is appended to that line as one more
+# --offload-arch, and nothing else in the source changes.  An architecture is
+# added here only once mem has been run on it with this image (README.md,
+# "Measured on gfx1151").  The build refuses an entry upstream already carries,
+# so a later RVS that adds it upstream makes this list shrink, not duplicate.
+ARG RVS_EXTRA_OFFLOAD_ARCHS="gfx1151"
+RUN set -eu; \
+    f=/rvs-src/CMakeLists.txt; \
+    [ "$(grep -cE '^set\(HCC_CXX_FLAGS "[^"]*"\)$' "$f")" = 1 ] || { \
+      echo "ARCH PATCH FAILED: expected one set(HCC_CXX_FLAGS \"...\") line in CMakeLists.txt" >&2; exit 1; }; \
+    for a in ${RVS_EXTRA_OFFLOAD_ARCHS}; do \
+      if grep -E '^set\(HCC_CXX_FLAGS ' "$f" | grep -qE -- "--offload-arch=${a}[\" ]"; then \
+        echo "ARCH PATCH FAILED: upstream already builds ${a}; drop it from RVS_EXTRA_OFFLOAD_ARCHS" >&2; exit 1; \
+      fi; \
+      sed -i -E "s/^(set\(HCC_CXX_FLAGS \"[^\"]*)\"\)\$/\1 --offload-arch=${a}\")/" "$f"; \
+      grep -E '^set\(HCC_CXX_FLAGS ' "$f" | grep -qE -- "--offload-arch=${a}\"\)\$" || { \
+        echo "ARCH PATCH FAILED: could not append --offload-arch=${a}" >&2; exit 1; }; \
+    done; \
+    grep -E '^set\(HCC_CXX_FLAGS ' "$f"
+
+# ── the architecture gate: the wrapper's list is the list this build compiles ─
 # rvs-diag refuses mem on a GPU whose architecture RVS's own kernels are not
-# built for (arch.go; measured: gfx1151 segfaults). That list must be exactly
-# the targets this build compiles, which are upstream's HCC_CXX_FLAGS.
+# built for (arch.go).  That list must be exactly the targets this build
+# compiles: upstream's HCC_CXX_FLAGS as patched above.  After the build the
+# same list is checked again against the code objects in libmem.so.
 RUN set -eu; \
     flags="$(grep -E '^set\(HCC_CXX_FLAGS ' /rvs-src/CMakeLists.txt)"; \
     [ "$(printf '%s\n' "$flags" | wc -l)" = 1 ] || { \
       echo "ARCH ASSERTION FAILED: expected one set(HCC_CXX_FLAGS ...) line in CMakeLists.txt" >&2; exit 1; }; \
-    upstream="$(printf '%s\n' "$flags" | grep -o -- '--offload-arch=gfx[0-9a-z]*' | sed 's/^--offload-arch=//' | sort -u)"; \
+    built="$(printf '%s\n' "$flags" | grep -o -- '--offload-arch=gfx[0-9a-z]*' | sed 's/^--offload-arch=//' | sort -u)"; \
     ours="$(/out/rvs-diag --print-offload-archs | sort -u)"; \
-    if [ "$upstream" != "$ours" ]; then \
-      echo "ARCH ASSERTION FAILED: upstream builds for:" >&2; echo "$upstream" >&2; \
+    if [ "$built" != "$ours" ]; then \
+      echo "ARCH ASSERTION FAILED: this build compiles for:" >&2; echo "$built" >&2; \
       echo "  but memOffloadArchs in arch.go lists:" >&2; echo "$ours" >&2; \
-      echo "  Update memOffloadArchs (and the README) to upstream's list." >&2; \
+      echo "  Update memOffloadArchs (and the README) to the built list." >&2; \
       exit 1; \
     fi; \
-    echo "offload archs match upstream: $(echo $ours)"
+    echo "offload archs match the build: $(echo $ours)"
 
 # ── build ─────────────────────────────────────────────────────────────────────
 # RVS_BUILD_TESTS=FALSE also turns off the configure-time googletest download.
 # Doxygen is not installed, so no documentation is generated.  The offload
-# targets are upstream's own list (HCC_CXX_FLAGS in CMakeLists.txt).
+# targets are upstream's list (HCC_CXX_FLAGS in CMakeLists.txt) plus
+# RVS_EXTRA_OFFLOAD_ARCHS, appended above.
 RUN set -eu; \
     cd /rvs-src; \
     cmake -B build \
@@ -189,7 +216,18 @@ RUN set -eu; \
       exit 1; }; \
     cp build/mxDataGenerator-src/LICENSE.md /out/licenses/LICENSE-mxDataGenerator-MIT.txt; \
     make -C build -j"$(nproc)"; \
-    DESTDIR=/rvs-install cmake --install build
+    DESTDIR=/rvs-install cmake --install build; \
+    \
+    echo "-- libmem.so carries a code object for exactly the architectures the wrapper lists"; \
+    lib="$(ls /rvs-install/opt/rocm/lib/rvs/libmem.so* | head -n 1)"; \
+    got="$(grep -aoE 'amdgcn-amd-amdhsa--gfx[0-9a-z]+' "$lib" | sed 's/^amdgcn-amd-amdhsa--//' | sort -u)"; \
+    want="$(/out/rvs-diag --print-offload-archs | sort -u)"; \
+    if [ "$got" != "$want" ]; then \
+      echo "ARCH ASSERTION FAILED: $lib carries code objects for:" >&2; echo "${got:-<none found>}" >&2; \
+      echo "  but memOffloadArchs in arch.go lists:" >&2; echo "$want" >&2; \
+      exit 1; \
+    fi; \
+    echo "libmem.so code objects: $(echo $got)"
 
 # ── stage what ships, and work out what it needs at run time ──────────────────
 # Only the executable, its library, the modules and their conf ship: no

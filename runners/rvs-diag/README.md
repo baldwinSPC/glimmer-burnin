@@ -11,9 +11,10 @@ second-guess it; it decides only how RVS's answer maps onto a verdict, and that
 mapping is where the care is. The structure, the verdict ladder and the metric
 style follow `dcgm-diag` deliberately.
 
-> **Partly verified on hardware.** One gfx1151 APU run (see
-> [Measured on gfx1151](#measured-on-gfx1151)): `gpup`, `peqt`, `pebb` and `gst`
-> complete and read correctly; `mem` cannot run there. Nothing is verified on an
+> **Partly verified on hardware.** gfx1151 APU runs (see
+> [Measured on gfx1151](#measured-on-gfx1151)): `gpup`, `peqt`, `mem`, `pebb` and
+> `gst` complete and read correctly (`mem` with gfx1151 added to RVS's offload
+> list, which this image does). Nothing is verified on an
 > Instinct or discrete Radeon part (see [Unverified](#unverified)). The image is
 > not published and `pkg/runnerimages` has no default for it, so a `BurnInTest`
 > of this kind must name `spec.runner.image`.
@@ -272,10 +273,10 @@ docker build --platform linux/amd64 -t glimmer-burnin-rvs-diag:dev .
 **linux/amd64 only**: AMD publishes the ROCm devel image and userland for amd64
 alone, and every AMD accelerator host is amd64. CI excludes the arm64 leg. The
 build is heavy (the ROCm devel image, and RVS's device code for every offload
-target upstream lists).
+target upstream lists, plus `RVS_EXTRA_OFFLOAD_ARCHS`).
 
 Build args: `RVS_REF` (`rocm-7.2.4`), `RVS_SHA`, `RVS_REPO`,
-`MXDATAGENERATOR_SHA`, `ROCM_IMAGE` (the ROCm 7.2.4 devel image, pinned by
+`MXDATAGENERATOR_SHA`, `RVS_EXTRA_OFFLOAD_ARCHS` (`gfx1151`; see below), `ROCM_IMAGE` (the ROCm 7.2.4 devel image, pinned by
 digest), `ROCM_VERSION` (`7.2.4`, the apt repository the runtime installs
 from), `RUNTIME_BASE`, `GO_IMAGE`. `RVS_REF`, `ROCM_IMAGE` and `ROCM_VERSION`
 must name the same ROCm release. `RVS_SHA` is the **peeled** commit of an
@@ -300,12 +301,27 @@ reading as "no measurement" on a fleet. The final stage then checks that every
 shipped RVS binary resolves all its libraries and that the licence files are in
 place.
 
+**The offload list.** RVS compiles its own HIP kernels (`mem`'s among them)
+only for the targets in one line of the pinned `CMakeLists.txt`,
+`set(HCC_CXX_FLAGS ...)`. Upstream's list at `rocm-7.2.4` is gfx803, 900, 906,
+908, 90a, 942, 950, 1030, 1100, 1101, 1200 and 1201. The build appends one
+`--offload-arch=` per entry of `RVS_EXTRA_OFFLOAD_ARCHS` to that line and
+changes nothing else in the source; it refuses an entry upstream already has.
+An architecture goes into that argument only after `mem` has run on it with
+this image. Then it asserts three things agree: the patched line, the
+wrapper's own list (`memOffloadArchs` in `arch.go`, printed by
+`--print-offload-archs`), and the code objects actually in the built
+`libmem.so`.
+
 ## Measured on gfx1151
 
-First hardware run, on a Ryzen AI Max+ 395 (Radeon 8060S, gfx1151, 40 CUs,
-one device), with this image built from `main`, as a non-root uid with the
-`render` group. RVS reports version `1.3.0`. The `rvs -j` documents are in
-`testdata/gfx1151/` and `gfx1151_test.go` reads them.
+Two hardware runs on a Ryzen AI Max+ 395 (Radeon 8060S, gfx1151, 40 CUs,
+one device), as a non-root uid with the `render` group, the GPU idle before
+each module. The first used this image built with upstream's offload list; the
+second, the image with gfx1151 appended (`RVS_EXTRA_OFFLOAD_ARCHS`), run as
+the bundled RVS so the architecture gate was in force. RVS reports version
+`1.3.0`. The `rvs -j` documents are in `testdata/gfx1151/` and
+`gfx1151_test.go` reads them.
 
 | Module | Completes | Time | Result |
 |--------|-----------|------|--------|
@@ -313,7 +329,12 @@ one device), with this image built from `main`, as a non-root uid with the
 | `peqt` (level 1) | yes | 0.3 s with `gpup` | `kernel_driver` amdgpu, pass |
 | `pebb` | yes | 5 s | one record, `throughput` `"49.979 GBps"` (a number with a unit) |
 | `gst` | yes | 126 s | target 1000 (hand-set), `gflops` 2977 sgemm, pass |
-| `mem` | **no** | < 1 s | rvs segfaults (exit 139): HIP finds no gfx1151 code object |
+| `mem`, upstream's list | **no** | < 1 s | rvs segfaults (exit 139): HIP finds no gfx1151 code object |
+| `mem`, gfx1151 added | yes | 108 s with `gpup` | default config: all 11 tests pass, 0 errors (memory stress 81 s, bit fade 20 s) |
+
+With gfx1151 added, the other modules were rerun with the new image and still
+pass: `gpup` 1 s; `pebb` 5 s, `throughput` `"52.664 GBps"`; `gst` 126 s, target
+1000, `gflops` 2912.
 
 What the run established:
 
@@ -326,13 +347,13 @@ What the run established:
   ended in an Error. The reader now decodes the first JSON value, accepts only
   surplus `}` after it, and attributes each action to its module through the
   config's `name:`/`module:` pairs.
-- **`mem` cannot run on gfx1151 with this image.** RVS compiles its own kernels
-  only for upstream's offload list (`HCC_CXX_FLAGS` in `CMakeLists.txt`), which
-  has no gfx1151. The runner reads each GPU's architecture from the KFD topology
-  and, with the bundled RVS, refuses a plan that includes `mem` on an
-  architecture outside that list (an Error naming the architecture). Levels 2
-  and 3 include `mem`, so on gfx1151 use level 1 or name `pebb` and `gst`.
-  The Dockerfile asserts the wrapper's list equals upstream's.
+- **`mem` needs RVS's kernels built for the part.** Upstream's offload list
+  (`HCC_CXX_FLAGS` in `CMakeLists.txt`) has no gfx1151, and with it `mem`
+  segfaults there. The image appends gfx1151 (see
+  [The offload list](#build)), and `mem` then completes. The runner reads each
+  GPU's architecture from the KFD topology and, with the bundled RVS, refuses a
+  plan that includes `mem` on an architecture outside the built list (an Error
+  naming the architecture).
 - `rvs --version` prints the bare number; `rvs_version` now records it.
 - `BURNIN_RVS_MODULES=gpup` on its own is accepted (it used to be refused as
   naming no module).
@@ -345,7 +366,7 @@ The rest is still read from upstream's documentation and source at
 
 - Whether `pass` is lower-case `"true"`/`"false"` everywhere (it was on every
   module measured on gfx1151), and whether `pbqt` records carry `gpu_id`.
-- `mem` on any part, and the real budgets of `mem`, `iet` and `tst`.
+- `mem` on any part other than gfx1151, and the real budgets of `mem`, `iet` and `tst`.
 - Whether `iet` and `tst` run on an RDNA part.
 - What RVS exits with on each failure path beyond what the source shows.
 
