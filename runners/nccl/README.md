@@ -715,6 +715,12 @@ The harness is built without the `a` suffix, unlike `compute-smoke`: it launches
 no kernel of its own — every kernel it runs is NCCL's — so an `a` target would
 constrain the binary without proving anything about the instruction path.
 
+The final image keeps `/usr/share/doc/*/copyright` for every installed Ubuntu
+package, records the pinned base image and Ubuntu source archive in
+`/licenses/BASE-IMAGE.txt`, and verifies those files alongside
+`/licenses/nccl-LICENSE.txt` and `/licenses/nccl-VERSION.txt` during the build
+via `check-copyright-files.sh`.
+
 ## Verified on
 
 Two DGX Sparks (NVIDIA GB10, aarch64, driver 580.82.09), ConnectX-7 at PCIe Gen5

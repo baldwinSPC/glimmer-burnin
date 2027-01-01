@@ -236,17 +236,30 @@ RUN ldd /out/burnin-nccl > /out/wrapper-ldd.txt 2>&1 || true; \
 
 # ── final: no CUDA layers, non-root ───────────────────────────────────────────
 FROM ${RUNTIME_IMAGE}
+ARG RUNTIME_IMAGE
 
 # NCCL dlopen()s libibverbs for its IB/RoCE transport. Without ibverbs-providers
 # the devices are invisible to it and NCCL silently falls back to a TCP socket
 # transport — a result that is real, reproducible, and about the wrong path.
+# Keep /usr/share/doc so every installed package's copyright file remains in
+# the image (#6964).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libibverbs1 librdmacm1 ibverbs-providers \
-    && rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man
+    && rm -rf /var/lib/apt/lists/* /usr/share/man
 
 COPY --from=harness-build /out/nccl_pair  /usr/local/bin/nccl_pair
 COPY --from=harness-build /out/licenses/  /licenses/
 COPY --from=wrapper-build /out/burnin-nccl /usr/local/bin/burnin-nccl
+COPY check-copyright-files.sh /tmp/check-copyright-files.sh
+
+RUN set -eu; \
+    printf 'Base image: %s\nInstalled Ubuntu package copyright files are retained under /usr/share/doc/<package>/copyright.\nUbuntu package sources are published via https://packages.ubuntu.com/ and apt-get source.\n' \
+      "${RUNTIME_IMAGE}" > /licenses/BASE-IMAGE.txt; \
+    sh /tmp/check-copyright-files.sh \
+      /licenses/nccl-LICENSE.txt \
+      /licenses/nccl-VERSION.txt \
+      /licenses/BASE-IMAGE.txt; \
+    rm -f /tmp/check-copyright-files.sh
 
 # THE SHIPPING GUARD: no NVIDIA shared object may be in the image. libcuda.so.1
 # arrives from the host driver at runtime and must not be baked in; everything
