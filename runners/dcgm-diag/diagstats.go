@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // DCGM's per-plugin statistics files (#370), kept as evidence when asked for.
@@ -102,10 +104,91 @@ type statsFile struct {
 
 // statsIndex is the payload of statsIndexArtifact.
 type statsIndex struct {
-	// StatsPath is the --statspath dcgmi was given; empty when none was.
-	StatsPath string      `json:"statspath"`
-	Files     []statsFile `json:"files"`
-	Note      string      `json:"note,omitempty"`
+	// StatsPath is the directory the files were read from: the --statspath
+	// dcgmi was given, or with --stats-prefix the nvvs directory next to the
+	// runner's host engine log. Empty when neither flag was passed.
+	StatsPath string `json:"statspath"`
+	// StatsPrefix is the --stats-prefix dcgmi was given (DCGM 4.8 and later);
+	// empty when --statspath was used instead, or no flag at all.
+	StatsPrefix string      `json:"statsPrefix,omitempty"`
+	Files       []statsFile `json:"files"`
+	Note        string      `json:"note,omitempty"`
+}
+
+// DCGM 4.8 refuses --statspath outright ("--statspath is no longer supported;
+// use --stats-prefix with a filename prefix only") and runs no subtest, so
+// BURNIN_DCGM_STATS=1 would turn every diagnostic into an Error. Its
+// replacement takes a file-name prefix only: nvvs writes <prefix>_<plugin>.<ext>
+// into the "nvvs" directory next to the host engine's log file. Measured on
+// GB10 with DCGM 4.8.0 (#1317): an engine started with -f <dir>/nv-hostengine.log
+// hands nvvs --statspath <dir>/nvvs itself, and nvvs writes its own debug log,
+// nvvs.log, there too. So for a dcgmi that advertises --stats-prefix the
+// runner points its own engine's log into the scratch directory and keeps what
+// lands in <dir>/nvvs.
+const (
+	statsPrefixName   = "burnin"
+	statsFlagPath     = "--statspath"
+	statsFlagPrefix   = "--stats-prefix"
+	statsHelpTimeout  = 15 * time.Second
+	engineLogFileName = "nv-hostengine.log"
+)
+
+// statsFlagFor asks dcgmi which stats flag it takes. `dcgmi diag --help`
+// needs no host engine. A dcgmi whose help names --stats-prefix gets that;
+// anything else, a failed probe included, keeps --statspath, which is what
+// every DCGM before 4.8 this runner was verified against takes.
+func statsFlagFor(ctx context.Context, cfg config) string {
+	stdout, stderr, _, err := runCmd(ctx, statsHelpTimeout, cfg.dcgmiBin, "diag", "--help")
+	if err == nil && strings.Contains(stdout+stderr, statsFlagPrefix) {
+		return statsFlagPrefix
+	}
+	return statsFlagPath
+}
+
+// statsPlan is what the runner decided about the stats before the diagnostic.
+type statsPlan struct {
+	dir      string // directory to read the files from; empty when none
+	prefix   string // the --stats-prefix passed, if any
+	setupErr error  // why no scratch directory exists
+	external bool   // the host engine is not the runner's own
+	note     string // why no flag was passed, when not one of the above
+}
+
+// planStats creates the scratch directory and decides the flag. It returns
+// the config to run with (its engine arguments and stats flag set) and a
+// cleanup that removes the scratch directory.
+func planStats(ctx context.Context, cfg config) (config, statsPlan, func()) {
+	plan := statsPlan{external: !cfg.startEngine}
+	none := func() {}
+	if !cfg.startEngine {
+		logf("%s=1 but the host engine is external, so no stats flag is passed", envStats)
+		return cfg, plan, none
+	}
+	dir, err := os.MkdirTemp("", "dcgm-stats-")
+	if err != nil {
+		plan.setupErr = err
+		logf("%s=1 but no stats directory could be created, so no stats flag is passed: %v", envStats, err)
+		return cfg, plan, none
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	if statsFlagFor(ctx, cfg) == statsFlagPath {
+		cfg.statsPath = dir
+		plan.dir = dir
+		return cfg, plan, cleanup
+	}
+	if cfg.engineArgsOverridden {
+		plan.note = "this dcgmi takes --stats-prefix, which writes next to the host engine's log, " +
+			"and BURNIN_NV_HOSTENGINE_ARGS replaced the engine's command line, so where that is " +
+			"is not known: no stats flag was passed"
+		logf("%s=1: %s", envStats, plan.note)
+		return cfg, plan, cleanup
+	}
+	cfg.hostEngineArgs = append(append([]string(nil), cfg.hostEngineArgs...),
+		"-f", filepath.Join(dir, engineLogFileName))
+	cfg.statsPrefix = statsPrefixName
+	plan.dir = filepath.Join(dir, "nvvs")
+	plan.prefix = statsPrefixName
+	return cfg, plan, cleanup
 }
 
 // externalEngineNote is the index's reason for an external host engine.
@@ -118,15 +201,24 @@ const externalEngineNote = "the host engine is external (BURNIN_DCGM_HOSTENGINE_
 // empty and --statspath was not passed); externalEngine says the host engine is
 // not this runner's own, so --statspath was not passed either (#1268).
 func writeStatsArtifacts(w io.Writer, dir string, setupErr error, externalEngine bool) {
-	idx := statsIndex{StatsPath: dir, Files: []statsFile{}}
+	emitStats(w, statsPlan{dir: dir, setupErr: setupErr, external: externalEngine})
+}
+
+// emitStats is writeStatsArtifacts for a statsPlan.
+func emitStats(w io.Writer, plan statsPlan) {
+	dir := plan.dir
+	idx := statsIndex{StatsPath: dir, StatsPrefix: plan.prefix, Files: []statsFile{}}
 	var blocks []string
 
 	switch {
-	case externalEngine:
-		idx.StatsPath = ""
+	case plan.external:
+		idx.StatsPath, idx.StatsPrefix = "", ""
 		idx.Note = externalEngineNote
-	case setupErr != nil:
-		idx.Note = "no stats directory could be created, so --statspath was not passed: " + setupErr.Error()
+	case plan.setupErr != nil:
+		idx.Note = "no stats directory could be created, so --statspath was not passed: " + plan.setupErr.Error()
+	case plan.note != "":
+		idx.StatsPath, idx.StatsPrefix = "", ""
+		idx.Note = plan.note
 	default:
 		entries, err := os.ReadDir(dir)
 		if err != nil {

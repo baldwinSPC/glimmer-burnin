@@ -86,7 +86,8 @@ func diagArgv(t *testing.T, argvLog string) string {
 		t.Fatalf("reading the stand-in's argv log: %v", err)
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "diag ") {
+		// "diag --help" is the stats-flag probe (statsFlagFor), not the run.
+		if strings.HasPrefix(line, "diag ") && line != "diag --help" {
 			return line
 		}
 	}
