@@ -118,8 +118,10 @@ spec:
         mountPath: /dev/infiniband
         readOnly: false
         type: Directory
-      # The port error counters, read-only. Without this mount linkErrorEvents
-      # is declared n/a rather than reported as a zero nobody measured.
+      # The host's port error counters, read-only. On a host-network pod the
+      # container's own /sys already lists every RDMA port's counters, so
+      # without this mount they are still read; linkErrorEvents is n/a, never
+      # a zero nobody measured, only when no counter can be read at all.
       - path: /sys
         mountPath: /sys
         readOnly: true

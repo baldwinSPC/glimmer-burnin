@@ -84,8 +84,11 @@ it can be gated like `linkErrorEvents`. A server the client could not ask is
 
 Two cases produce **`n/a`** rather than a number, and neither is a zero:
 
-- **No counter could be read** — no sysfs mount. An unread counter reported as
-  zero is a fabric certified by a file nobody opened.
+- **No counter could be read** — e.g. `FABRIC_SOAK_SYSFS` names a tree with no
+  port counters under it. An unread counter reported as zero is a fabric
+  certified by a file nobody opened. Dropping the `/sys` hostPath is NOT this
+  case: a host-network container's own sysfs lists every RDMA port and its
+  counters, privileged or not, so they are read and reported.
 - **A counter went backwards** — the port was reset mid-soak, so no delta over
   the window exists. Clamping to zero would turn a link that bounced into a
   clean run.
