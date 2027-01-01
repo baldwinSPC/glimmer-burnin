@@ -458,6 +458,7 @@ var conformanceMatrix = map[string]conformance{
 			caseCounterUnreadable: {
 				"fabric-soak/soak_test.go:TestAnUnreadableCounterIsOmittedNotZero",
 				"fabric-soak/metricnames_test.go:TestAnUnreadableCounterIsDeclaredRatherThanReportedAsZero",
+				"fabric-soak/soak_test.go:TestACounterTreeWithNothingInItDeclaresLinkErrorEventsNA",
 			},
 			caseTelemetryMissing: {"fabric-soak/metricnames_test.go:TestAnUnreadableCounterIsDeclaredRatherThanReportedAsZero"},
 			caseFaultMidWindow:   {"fabric-soak/soak_test.go:TestAFailedWindowIsCountedAndNotAveragedIn"},

@@ -65,8 +65,8 @@ func TestZeroFailuresAndZeroLinkErrorsAreMeasurementsNotAbsences(t *testing.T) {
 }
 
 func TestAnUnreadableCounterIsDeclaredRatherThanReportedAsZero(t *testing.T) {
-	// The distinction the whole counter path exists to preserve. Without a
-	// sysfs mount, or after a port reset, there is no delta over the window —
+	// The distinction the whole counter path exists to preserve. With no
+	// counter readable, or after a port reset, there is no delta over the window —
 	// and a zero would certify a fabric from a file nobody opened.
 	res := runner.Parse("fabric-soak", "soakFailedIterations=0\nlinkErrorEvents=n/a", 0)
 
