@@ -309,6 +309,12 @@ func run() int {
 		cs := newControlServer(func() (railCounters, railCounters) {
 			return before, readRailCounters(sysfs, ports)
 		}, rails, railReason, peerIP.String())
+		// The same span through the shared reader, so the client can report
+		// serverFabricErrorDelta itself: off-cluster `burnin run` judges the
+		// client's result alone, with no pair merge to carry this end's own.
+		cs.fabric = func() (FabricReading, FabricReading) {
+			return fw.before, ReadFabric(fw.sysfs, fw.ports, fw.et, time.Now())
+		}
 		// The one real handshake is done; keep the listener answering the
 		// kubelet's readinessProbe and the client's requests — its rails, each
 		// window, these counters — for the rest of this pod's life.
@@ -480,9 +486,11 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 	// Unreachable is an unread end (n/a), never a zero and never a fault in the
 	// link: the control port is this runner's own machinery.
 	server := counterReport{}
-	if sb, sa, ferr := fetchPeerCounters(wr.peers, peerHost, healthPort, 10*time.Second); ferr != nil {
+	var serverFab *serverFabric
+	if sb, sa, sf, ferr := fetchPeerCounters(wr.peers, peerHost, healthPort, 10*time.Second); ferr != nil {
 		logf("fabric-soak: %v; serverLinkErrorEvents is n/a", ferr)
 	} else {
+		serverFab = sf
 		server.rails, server.clean, server.read = railDelta(sb, sa)
 		server.readCount = counterCoverage(sb, sa)
 		server.complete = server.readCount == len(countersOfInterest)
@@ -497,6 +505,7 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		readCount: usable,
 	}, false)
 	emitServerCounters(server)
+	serverFabricWhy := reportServerFabric(serverFab, metric, logf)
 	fabricWhy := FabricReport(fw.Finish(), false, metric, logf)
 	writeArtifact(os.Stdout, s.fabric.artifact())
 	// The per-window series, once, at the end: evidence for burnin compare
@@ -535,6 +544,9 @@ func runClient(rot *rotation, wr windowRunner, ports []rdmaPort, peerHost, peerN
 		return fin(exitError, "a port error counter went backwards or disappeared on the %s end (node %s) "+
 			"during the soak, so its port was reset mid-run and the error delta over the window does not exist; "+
 			"the link is unjudged", pairRoleServer, peerNode)
+	}
+	if serverFabricWhy != "" {
+		return fin(exitError, "%s (the %s end, node %s)", serverFabricWhy, pairRoleServer, peerNode)
 	}
 	if fabricWhy != "" {
 		return fin(exitError, "%s (against %s, node %s)", fabricWhy, peerHost, peerNode)
@@ -629,6 +641,33 @@ func sysfsRoot() string {
 		return v
 	}
 	return "/sys"
+}
+
+// reportServerFabric reports, on the CLIENT's result, the server end's shared
+// fabric reader delta as serverFabricErrorDelta — the only name it prints, so
+// the server's congestion evidence never overwrites this end's own. It returns
+// FabricReport's reason when a server counter went backwards or vanished.
+//
+// The server also prints serverFabricErrorDelta on its own result. In a
+// cluster the pair merge keeps this one (the client wins a shared key); under
+// `burnin run` the client's result is the only one judged, so without this a
+// profile gating serverFabricErrorDelta failed every bare-metal pair as "not
+// reported". Nil (a server that predates the field, or one never reached) is
+// an unread end: nothing is printed, never a zero.
+func reportServerFabric(f *serverFabric, emit func(name, value string), logf func(format string, args ...any)) string {
+	if f == nil {
+		logf("fabric-soak: the %s end sent no fabric counter reading, so serverFabricErrorDelta is not reported", pairRoleServer)
+		return ""
+	}
+	only := func(name, value string) {
+		if name == "serverFabricErrorDelta" {
+			emit(name, value)
+		}
+	}
+	prefixed := func(format string, args ...any) {
+		logf("fabric-soak: %s end: "+format, append([]any{pairRoleServer}, args...)...)
+	}
+	return FabricReport(DiffFabric(f.Before, f.After), true, only, prefixed)
 }
 
 // emitServerCounters reports, on the CLIENT's result, the server end's

@@ -112,6 +112,10 @@ lane power and bias, the module's own alarm flags; needs CAP_NET_ADMIN).
 - `fabricErrorDelta` (client or Group rank) and `serverFabricErrorDelta` (a
   Pair's server end) sum the error-class counters that moved. Gate `Equal 0`
   with `RequiredIfMeasurable`. Omitted when no error counter could be read.
+  fabric-soak's client fetches the server's reading with its port counters and
+  prints `serverFabricErrorDelta` on its own result too, because off-cluster
+  `burnin run` judges the client's result alone, with no pair merge; a server
+  that sent no reading leaves it absent, never 0.
 - A counter that went backwards or disappeared, or a port that vanished, makes
   the run Error: the delta over the run does not exist.
 - Congestion (`fabricPauseFramesDelta`, `fabricEcnMarkedDelta`,

@@ -68,6 +68,11 @@ type message struct {
 	// rules about resets and vanished rails.
 	Before railCounters `json:"before,omitempty"`
 	After  railCounters `json:"after,omitempty"`
+	// Fabric is the server's shared-reader (#948) baseline and a reading taken
+	// now, also carried only by kindCounterReply, so the client can report
+	// serverFabricErrorDelta on the result that decides the pair. Absent from
+	// a server that predates it.
+	Fabric *serverFabric `json:"fabric,omitempty"`
 
 	// Rails is the server's exercisable rails, carried by kindRailsReply;
 	// RailErr is why it has none it can offer, naming the rail at fault.
@@ -86,6 +91,14 @@ type message struct {
 	Output  string `json:"output,omitempty"`
 	Err     string `json:"err,omitempty"`
 	Retries int    `json:"retries,omitempty"`
+}
+
+// serverFabric is the server end's shared fabric reader span: raw readings, not
+// a delta, for the same reason as Before/After — the client differences them
+// with the same code (DiffFabric) and the same rules about reset ports.
+type serverFabric struct {
+	Before FabricReading `json:"before"`
+	After  FabricReading `json:"after"`
 }
 
 // windowSpec is one window of the rotation, as the server needs to know it.
@@ -240,7 +253,12 @@ func serveControl(ln *net.TCPListener, cs *controlServer) {
 			switch m.Kind {
 			case kindCounters:
 				before, after := cs.snapshot()
-				_ = ch.send(message{Kind: kindCounterReply, Before: before, After: after})
+				reply := message{Kind: kindCounterReply, Before: before, After: after}
+				if cs.fabric != nil {
+					fb, fa := cs.fabric()
+					reply.Fabric = &serverFabric{Before: fb, After: fa}
+				}
+				_ = ch.send(reply)
 			case kindRails:
 				_ = ch.send(message{Kind: kindRailsReply, Rails: cs.rails, RailErr: cs.railErr})
 				cs.railsServed()
@@ -251,44 +269,45 @@ func serveControl(ln *net.TCPListener, cs *controlServer) {
 	}
 }
 
-// fetchPeerCounters asks the server for its port-counter snapshots.
+// fetchPeerCounters asks the server for its port-counter snapshots, and its
+// shared fabric reader span when it sends one (nil from an older server).
 //
 // A few attempts, briefly: the server outlives the client's last window by
 // design (serverDeadline), so it is listening, and a peer that does not answer
 // within this budget is reported by the caller as an unread server end, never
 // as a zero.
-func fetchPeerCounters(peers *peerAllowlist, host string, port int, timeout time.Duration) (before, after railCounters, err error) {
+func fetchPeerCounters(peers *peerAllowlist, host string, port int, timeout time.Duration) (before, after railCounters, fabric *serverFabric, err error) {
 	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			time.Sleep(time.Second)
 		}
-		before, after, err = fetchPeerCountersOnce(peers, host, port, timeout)
+		before, after, fabric, err = fetchPeerCountersOnce(peers, host, port, timeout)
 		if err == nil {
-			return before, after, nil
+			return before, after, fabric, nil
 		}
 	}
-	return nil, nil, fmt.Errorf("asking the %s endpoint at %s for its port counters: %w", pairRoleServer, addr, err)
+	return nil, nil, nil, fmt.Errorf("asking the %s endpoint at %s for its port counters: %w", pairRoleServer, addr, err)
 }
 
-func fetchPeerCountersOnce(peers *peerAllowlist, host string, port int, timeout time.Duration) (railCounters, railCounters, error) {
+func fetchPeerCountersOnce(peers *peerAllowlist, host string, port int, timeout time.Duration) (railCounters, railCounters, *serverFabric, error) {
 	conn, err := peers.dial("tcp", host, port, timeout)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ch := newChannel(conn)
 	defer func() { _ = ch.Close() }()
 	if err := ch.send(message{Kind: kindCounters}); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	m, err := ch.recv(timeout)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if m.Kind != kindCounterReply {
-		return nil, nil, fmt.Errorf("unexpected control message %q", m.Kind)
+		return nil, nil, nil, fmt.Errorf("unexpected control message %q", m.Kind)
 	}
-	return m.Before, m.After, nil
+	return m.Before, m.After, m.Fabric, nil
 }
 
 // ask sends one request on its own connection and returns the reply, retrying

@@ -14,9 +14,13 @@ import (
 	"github.com/baldwinSPC/glimmer-burnin/pkg/runner"
 )
 
-// emittedNames runs emit(), emitServerCounters() and both ends' FabricReport()
-// on a completed soak with every optional metric present and returns the
-// metric names it printed.
+// emittedNames runs what the CLIENT prints at the end of a completed soak —
+// emit(), emitServerCounters(), reportServerFabric() and its own FabricReport()
+// — with every optional metric present, and returns the metric names.
+//
+// The client alone, on purpose: off-cluster `burnin run` judges the client's
+// result with no pair merge, so a gated name only the server prints is "not
+// reported" on every bare-metal pair even though a cluster would pass it.
 func emittedNames(t *testing.T) map[string]bool {
 	t.Helper()
 	var s soak
@@ -42,10 +46,13 @@ func emittedNames(t *testing.T) map[string]bool {
 	d := DiffFabric(FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}},
 		FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}})
 	quiet := func(string, ...any) {}
-	for _, serverEnd := range []bool{false, true} {
-		if why := FabricReport(d, serverEnd, metric, quiet); why != "" {
-			t.Fatalf("fixture delta is broken: %s", why)
-		}
+	span := &serverFabric{Before: FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}},
+		After: FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": port(0)}}}
+	if why := reportServerFabric(span, metric, quiet); why != "" {
+		t.Fatalf("fixture server span is broken: %s", why)
+	}
+	if why := FabricReport(d, false, metric, quiet); why != "" {
+		t.Fatalf("fixture delta is broken: %s", why)
 	}
 	os.Stdout = stdout
 	w.Close()
