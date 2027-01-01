@@ -167,7 +167,9 @@ consumption and uncorrectable errors, bad-page threshold, and SMU failures.
 `amdgpuFatalEvents` is gated; `xid_count` already gates every Xid.
 `xidCodes`, `amdgpuSignatures` and `kernelFatalDevices` (fatal events by PCI
 address, `unattributed` when the line names none) are evidence labels. The amdgpu
-strings come from upstream kernel source, not captures from hardware.
+strings come from upstream kernel source; a gfx1151 boot and a forced gfx1151 GPU
+reset captured from hardware (`testdata/kmsg/gfx1151-*.log`) are checked against
+them, and the reset counts as one `gpu_reset` event.
 
 **AMD window.** `amdgpuPageFaultEvents` counts amdgpu VM page-fault lines
 (`pkg/kernsig` class `gpu_page_fault`) in the window, zero included. One fault is

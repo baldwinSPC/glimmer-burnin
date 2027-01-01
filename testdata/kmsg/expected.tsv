@@ -57,3 +57,8 @@ gfx1151-boot.log	fatal	0
 gfx1151-boot.log	amdgpu_fatal	0
 gfx1151-boot.log	xid_fatal	0
 gfx1151-boot.log	mce	1
+gfx1151-reset.log	xid	0
+gfx1151-reset.log	hw	3
+gfx1151-reset.log	fatal	1
+gfx1151-reset.log	amdgpu_fatal	1
+gfx1151-reset.log	xid_fatal	0
