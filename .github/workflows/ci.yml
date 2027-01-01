@@ -1075,11 +1075,7 @@ jobs:
           printf '### `%s` %s — %dm %02ds (%s)\n' \
             "$KIND" "$PLATFORM" "$((secs / 60))" "$((secs % 60))" "$how" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: Image stage — nccl sm10x with no device (${{ matrix.platform }})
+      - name: Smoke check — nccl sm10x with no device (${{ matrix.platform }})
         env:
           KIND: nccl
           IMAGE: ghcr.io/baldwinspc/glimmer-burnin-nccl:ci-sm10x-${{ matrix.arch }}
@@ -1087,8 +1083,16 @@ jobs:
         run: |
           set -euo pipefail
           runners/common/conformance-stage run "$KIND" "$IMAGE" "$BURNIN_IMAGE_STAGE_DIR"
-          go test ./runners -run '^TestImageStageNoDevice$' -count=1 -v -timeout 30m
-          test -f "$BURNIN_IMAGE_STAGE_DIR/judged" || {
-            echo "TestImageStageNoDevice did not judge ${KIND}'s sm10x run; the stage proves nothing"
+          code="$(cat "$BURNIN_IMAGE_STAGE_DIR/exit")"
+          test "$code" = "2" || {
+            echo "nccl sm10x exited ${code} with no device, want 2 (NCCL_SKIP)"
             exit 1
           }
+          grep -q '^NCCL_SKIP:' "$BURNIN_IMAGE_STAGE_DIR/stdout" || {
+            echo "nccl sm10x did not emit NCCL_SKIP on stdout with no device"
+            exit 1
+          }
+          if grep -Eq '^[a-z0-9_]+=' "$BURNIN_IMAGE_STAGE_DIR/stdout"; then
+            echo "nccl sm10x printed a metric line on a no-device run"
+            exit 1
+          fi

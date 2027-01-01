@@ -114,10 +114,16 @@ func TestNCCLCIBuildsSM10xWithoutPublishing(t *testing.T) {
 		"runner-nccl-sm10x-${{ matrix.arch }}",
 		"ghcr.io/baldwinspc/glimmer-burnin-nccl:ci-sm10x-${{ matrix.arch }}",
 		"runners/common/conformance-stage run",
+		`test "$code" = "2"`,
+		"grep -q '^NCCL_SKIP:'",
+		"grep -Eq '^[a-z0-9_]+='",
 	} {
 		if !strings.Contains(job, want) {
 			t.Errorf("nccl-sm10x job missing %q", want)
 		}
+	}
+	if strings.Contains(job, "TestImageStageNoDevice") {
+		t.Errorf("nccl-sm10x must not invoke TestImageStageNoDevice (runners/nccl has Go sources)")
 	}
 	if strings.Contains(job, "push: true") || strings.Contains(job, "packages: write") {
 		t.Errorf("nccl-sm10x job must not publish images or request packages: write")
