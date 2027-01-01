@@ -4,7 +4,7 @@
 
 > Generated from the registry in [`pkg/contract/metrics.go`](../../pkg/contract/metrics.go) and [`sweep.go`](../../pkg/contract/sweep.go), and the runner sources that print each name. Edit the source and run `make docs`; a test fails while this page is stale.
 
-Every metric name this project owns: 928 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
+Every metric name this project owns: 933 fixed names and 3 message-size families. A runner may report names that are not here (the registry is an open world, see [`runner-contract.md`](../runner-contract.md#3-metric-names)); these are the ones whose meaning is fixed.
 
 How to read an entry:
 
@@ -1595,6 +1595,14 @@ on-device copy bandwidth, device memory to device memory; bounded by the memory 
 
 Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
 
+### `deviceToDeviceBandwidthGBsByDevice`
+
+per-GPU on-device copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's figure from nvbandwidth device_local_copy). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw](runners.md#memory-bw)
+
 ### `deviceToHostBandwidthGBs`
 
 measured copy bandwidth from device memory back to host memory; asymmetry with hostToDeviceBandwidthGBs is normal and is why the two directions are separate metrics
@@ -1602,6 +1610,14 @@ measured copy bandwidth from device memory back to host memory; asymmetry with h
 **Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `deviceToHostBandwidthGBsByDevice`
+
+per-GPU device-to-host copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum across CPU/NUMA rows from nvbandwidth device_to_host_memcpy_ce). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw](runners.md#memory-bw)
 
 ### `deviceWindowS`
 
@@ -3024,6 +3040,14 @@ measured copy bandwidth from host memory into device memory; bounded by the host
 **Unit** `GBs` · **Use** Acceptance · **Across windows** Min · **Across ranks** not merged (a Group threshold fails closed)
 
 Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `hostToDeviceBandwidthGBsByDevice`
+
+per-GPU host-to-device copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum across CPU/NUMA rows from nvbandwidth host_to_device_memcpy_ce). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+Emitted by: [memory-bw](runners.md#memory-bw)
 
 ### `hostToDeviceBandwidthSpreadPct`
 
@@ -5803,6 +5827,16 @@ worst cell of the all-pairs GPU-to-GPU READ bandwidth matrix, over NVLink, xGMI 
 
 Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
 
+### `peerReadBandwidthGBsByDevice`
+
+per-GPU best peer-read link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_read_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [memory-bw](runners.md#memory-bw)
+
 ### `peerReadBandwidthMaxGBs`
 
 best cell of the same matrix. Evidence, not acceptance: its distance from peerReadBandwidthGBs is what makes ONE degraded link visible as a spread rather than as a slightly lower average
@@ -5820,6 +5854,16 @@ worst cell of the all-pairs GPU-to-GPU WRITE bandwidth matrix. Reported separate
 - `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
 
 Emitted by: [memory-bw](runners.md#memory-bw), [memory-bw-rocm](runners.md#memory-bw-rocm)
+
+### `peerWriteBandwidthGBsByDevice`
+
+per-GPU best peer-write link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_write_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target
+
+**Unit** none · **Use** Evidence (a threshold on it is refused) · **Across windows** Last · **Across ranks** not merged (a Group threshold fails closed)
+
+- `n/a` on every single-device node: gate it `RequiredIfMeasurable`.
+
+Emitted by: [memory-bw](runners.md#memory-bw)
 
 ### `peerWriteBandwidthMaxGBs`
 

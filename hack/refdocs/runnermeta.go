@@ -903,7 +903,7 @@ var runners = map[string]runnerMeta{
 			"`BURNIN_DURATION_SECONDS`, `BURNIN_RVS_STRESS_SECONDS` (minimum 10) or a `BURNIN_RVS_*_TARGET_*`/`THROTTLE` value is malformed",
 			"`BURNIN_RVS_LEVEL` and `BURNIN_RVS_MODULES` are both set, the level is not 1-3 or short/quick/medium/long, or the modules list is empty or names an unknown module",
 			"`BURNIN_RVS_CONFIG` is set without `BURNIN_RVS_MODULES`, or the file cannot be read",
-			"The plan includes `mem`, the bundled RVS is in use, and a GPU's architecture (from the KFD topology) is not one RVS's own kernels are built for, such as gfx1151",
+			"The plan includes `mem`, the bundled RVS is in use, and a GPU's architecture (from the KFD topology) is not one RVS's own kernels are built for (upstream's offload list plus gfx1151), such as gfx1150",
 			"A generated plan names `gst`, `iet` or `tst` without its target variables",
 			"`rvs` (`BURNIN_RVS_BIN`) is not on PATH, or `/dev/kfd` (`BURNIN_RVS_KFD_PATH`) is not visible",
 			"The scratch directory or generated config cannot be written, or `rvs` cannot be executed",

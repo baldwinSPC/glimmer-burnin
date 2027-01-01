@@ -235,3 +235,41 @@ gfx1151-boot.log	1158	-	-	-
 gfx1151-boot.log	1159	-	-	-
 gfx1151-boot.log	1160	-	-	-
 gfx1151-boot.log	1161	-	-	-
+# gfx1151-reset.log: a real AI Halo (gfx1151, kernel 6.18) GPU reset forced through debugfs amdgpu_gpu_recover
+# during thermal-soak-rocm, from the kernel journal (priority, sequence and timestamp fields reconstructed; the
+# messages are verbatim), after four of the run's benign "queue evicted" notices. Only "GPU reset begin" is an
+# amdgpu signature (gpu_reset, fatal): the queue evict/suspend/remove failures, MODE2 reset, the resume lines and
+# "device wedged, but recovered through reset" are no class, and the two "GPU reset ... succeeded" lines are
+# amdgpu_unclassified (info, evidence only), so one reset is one fatal event.
+gfx1151-reset.log	16995	-	-	-
+gfx1151-reset.log	16996	-	-	-
+gfx1151-reset.log	16997	-	-	-
+gfx1151-reset.log	16998	-	-	-
+gfx1151-reset.log	16999	amdgpu	gpu_reset	fatal
+gfx1151-reset.log	17000	-	-	-
+gfx1151-reset.log	17001	-	-	-
+gfx1151-reset.log	17002	-	-	-
+gfx1151-reset.log	17003	-	-	-
+gfx1151-reset.log	17004	host	amdgpu_unclassified	info
+gfx1151-reset.log	17005	-	-	-
+gfx1151-reset.log	17006	-	-	-
+gfx1151-reset.log	17007	-	-	-
+gfx1151-reset.log	17008	-	-	-
+gfx1151-reset.log	17009	-	-	-
+gfx1151-reset.log	17010	-	-	-
+gfx1151-reset.log	17011	-	-	-
+gfx1151-reset.log	17012	-	-	-
+gfx1151-reset.log	17013	-	-	-
+gfx1151-reset.log	17014	-	-	-
+gfx1151-reset.log	17015	-	-	-
+gfx1151-reset.log	17016	-	-	-
+gfx1151-reset.log	17017	-	-	-
+gfx1151-reset.log	17018	-	-	-
+gfx1151-reset.log	17019	-	-	-
+gfx1151-reset.log	17020	-	-	-
+gfx1151-reset.log	17021	-	-	-
+gfx1151-reset.log	17022	-	-	-
+gfx1151-reset.log	17023	-	-	-
+gfx1151-reset.log	17024	-	-	-
+gfx1151-reset.log	17025	host	amdgpu_unclassified	info
+gfx1151-reset.log	17026	-	-	-

@@ -546,6 +546,56 @@ void testARealGfx1151BootIsAnAmdgpuNoMatch() {
   check(t.amdFatal == 0 && t.xidCount == 0 && t.Count("fatal") == 0, "a healthy gfx1151 boot counts no amdgpu-fatal event");
 }
 
+// A real gfx1151 (AI Halo, kernel 6.18) GPU reset, forced through debugfs
+// amdgpu_gpu_recover during thermal-soak-rocm, after four of the soak's benign
+// "queue evicted" notices. The whole reset sequence is ONE amdgpu-fatal event,
+// "GPU reset begin" (gpu_reset): the queue evict/suspend/remove failures the
+// reset causes, the MODE2 reset, the resume and "device wedged, but recovered
+// through reset" lines must not each count again, and the two "GPU reset ...
+// succeeded" lines stay host evidence (amdgpu_unclassified, info). On hardware
+// this sequence gave xid_count=1, xid_fatal_count=1.
+void testARealGfx1151ResetIsOneGpuResetEvent() {
+  const std::string content = readFile(std::string(kFixtures) + "gfx1151-reset.log");
+  size_t records = 0, benign = 0, benignClassified = 0, fatal = 0, amdgpuFamily = 0;
+  VisitKmsgChunk(content, [&](const Record &r) {
+    ++records;
+    Signature s;
+    const bool classified = ClassifyLine(r.msg, &s);
+    if (r.msg.find("Freeing queue vital buffer") != std::string::npos) {
+      ++benign;
+      if (classified) ++benignClassified;
+      return;
+    }
+    if (classified && s.family == "amdgpu") ++amdgpuFamily;
+    if (classified && s.severity == kernsig::kFatal) ++fatal;
+    if (r.msg.find("GPU reset begin!") != std::string::npos) {
+      check(classified && s.family == "amdgpu" && s.cls == "gpu_reset" && s.severity == kernsig::kFatal &&
+                s.pci == "0000:c2:00.0" && r.seq == 16999,
+            "the captured \"GPU reset begin!. Source:  5\" is gpu_reset, fatal, on its device");
+    }
+    for (const char *followOn : {"Failed to evict queue", "Failed to suspend process", "Failed to remove queue",
+                                 "MODE2 reset", "device wedged, but recovered through reset", "SMU is resum",
+                                 "uses VM inv eng"}) {
+      if (r.msg.find(followOn) != std::string::npos) {
+        check(!classified, (std::string("the reset's follow-on line \"") + followOn + "\" is no class").c_str());
+      }
+    }
+    if (r.msg.find("succeeded") != std::string::npos) {
+      check(classified && s.family == "host" && s.cls == "amdgpu_unclassified" && s.severity == kernsig::kInfo,
+            "a \"GPU reset ... succeeded\" line is host evidence only, never an amdgpu event");
+    }
+  });
+  check(records == 32, "gfx1151-reset.log holds the 4 benign and 28 reset records");
+  check(benign == 4 && benignClassified == 0, "the benign \"Freeing queue vital buffer ..., queue evicted\" lines classify as nothing");
+  check(amdgpuFamily == 1 && fatal == 1, "exactly one line of the reset sequence is an amdgpu signature, and it is the one fatal line");
+  const Tally t = tallyFixture("gfx1151-reset.log", /*amd=*/true);
+  check(t.xidCount == 1 && t.amdFatal == 1 && t.Count("fatal") == 1, "the reset counts one amdgpu-fatal event (xid_count=1)");
+  check(t.FatalOn({"0000:c2:00.0"}) == 1 && t.FatalLabel() == "0000:c2:00.0=gpu_resetx1",
+        "the one event is gpu_reset, attributed to the reset device");
+  check(t.events.size() == 3 && t.events[0].cls == "gpu_reset" && t.events[0].seq == 16999,
+        "the first evidence event is the reset begin line (kmsg_event_detail=[fatal gpu_reset seq=16999])");
+}
+
 void testEvidenceLinesNameTheClassesAndTheResumePoint() {
   const std::string path = tempPath();
   mustWrite(path, "3,1,10,-;history\n");
@@ -592,6 +642,7 @@ int main() {
   testSharedFixturesMatchTheCrossLanguageLabels();
   testXidCountIsDerivedFromTheTableForBothVendors();
   testARealGfx1151BootIsAnAmdgpuNoMatch();
+  testARealGfx1151ResetIsOneGpuResetEvent();
   testEvidenceLinesNameTheClassesAndTheResumePoint();
 
   if (failures != 0) {

@@ -260,6 +260,11 @@ func TestASaturatedCounterIsUnreadNotZero(t *testing.T) {
 
 func emitOutput(t *testing.T, c *counterReport) map[string]string {
 	t.Helper()
+	return emitResult(t, c).Metrics
+}
+
+func emitResult(t *testing.T, c *counterReport) runner.Result {
+	t.Helper()
 	var s soak
 	s.record(95, true)
 	r, w, err := os.Pipe()
@@ -275,7 +280,33 @@ func emitOutput(t *testing.T, c *counterReport) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runner.Parse("fabric-soak", string(out), 0).Metrics
+	return runner.Parse("fabric-soak", string(out), 0)
+}
+
+// TestACounterTreeWithNothingInItDeclaresLinkErrorEventsNA is the one path to a
+// wholly unread linkErrorEvents: FABRIC_SOAK_SYSFS naming a tree with no port
+// counters under it. A /sys the container merely did not get from a hostPath
+// is not that path — a host-network container's own sysfs lists the counters.
+func TestACounterTreeWithNothingInItDeclaresLinkErrorEventsNA(t *testing.T) {
+	empty := t.TempDir()
+	before, unreadBefore := readRailCountersWithReasons(empty, twoRails)
+	after, unreadAfter := readRailCountersWithReasons(empty, twoRails)
+	rails, clean, read := railDelta(before, after)
+	if read {
+		t.Fatalf("railDelta read counters from an empty tree: %v", rails)
+	}
+	usable := usableCounters(unreadBefore, unreadAfter)
+	res := emitResult(t, &counterReport{rails: rails, clean: clean, read: read,
+		complete: usable == len(countersOfInterest), readCount: usable})
+	if v, ok := res.Metrics["linkErrorEvents"]; ok {
+		t.Errorf("linkErrorEvents = %q from an empty counter tree, want n/a", v)
+	}
+	if !res.Unmeasurable["linkErrorEvents"] {
+		t.Errorf("linkErrorEvents was not declared n/a: %v", res.Unmeasurable)
+	}
+	if res.Metrics["linkErrorCountersRead"] != "0" {
+		t.Errorf("linkErrorCountersRead = %q, want 0", res.Metrics["linkErrorCountersRead"])
+	}
 }
 
 func TestAPartialCounterReadMakesLinkErrorEventsUnmeasurable(t *testing.T) {

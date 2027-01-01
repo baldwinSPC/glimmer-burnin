@@ -1,0 +1,32 @@
+4,16995,9120410000000,-;amdgpu: Freeing queue vital buffer 0x7fc5c8400000, queue evicted
+4,16996,9120410000114,-;amdgpu: Freeing queue vital buffer 0x7fc5c9a00000, queue evicted
+4,16997,9120410000228,-;amdgpu: Freeing queue vital buffer 0x7fd72ac00000, queue evicted
+4,16998,9120410000342,-;amdgpu: Freeing queue vital buffer 0x7fd731600000, queue evicted
+6,16999,9121130550000,-;amdgpu 0000:c2:00.0: amdgpu: GPU reset begin!. Source:  5
+3,17000,9121130551873,-;amdgpu 0000:c2:00.0: amdgpu: Failed to evict queue 2
+3,17001,9121130553746,-;amdgpu: Failed to suspend process pid 3276103
+3,17002,9121130555619,-;amdgpu 0000:c2:00.0: amdgpu: remove_all_kfd_queues_mes: Failed to remove queue 1 for dev 46640
+6,17003,9121130557492,-;amdgpu 0000:c2:00.0: amdgpu: MODE2 reset
+6,17004,9121130559365,-;amdgpu 0000:c2:00.0: amdgpu: GPU reset succeeded, trying to resume
+6,17005,9121130561238,-;[drm] PCIE GART of 512M enabled (table at 0x0000008000300000).
+6,17006,9121130563111,-;amdgpu 0000:c2:00.0: amdgpu: SMU is resuming...
+6,17007,9121130564984,-;amdgpu 0000:c2:00.0: amdgpu: SMU is resumed successfully!
+6,17008,9121130566857,-;amdgpu 0000:c2:00.0: amdgpu: [drm] DMUB hardware initialized: version=0x09004700
+6,17009,9121130568730,-;amdgpu 0000:c2:00.0: amdgpu: ring gfx_0.0.0 uses VM inv eng 0 on hub 0
+6,17010,9121130570603,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.0.0 uses VM inv eng 1 on hub 0
+6,17011,9121130572476,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.1.0 uses VM inv eng 4 on hub 0
+6,17012,9121130574349,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.2.0 uses VM inv eng 6 on hub 0
+6,17013,9121130576222,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.3.0 uses VM inv eng 7 on hub 0
+6,17014,9121130578095,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.0.1 uses VM inv eng 8 on hub 0
+6,17015,9121130579968,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.1.1 uses VM inv eng 9 on hub 0
+6,17016,9121130581841,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.2.1 uses VM inv eng 10 on hub 0
+6,17017,9121130583714,-;amdgpu 0000:c2:00.0: amdgpu: ring comp_1.3.1 uses VM inv eng 11 on hub 0
+6,17018,9121130585587,-;amdgpu 0000:c2:00.0: amdgpu: ring sdma0 uses VM inv eng 12 on hub 0
+6,17019,9121130587460,-;amdgpu 0000:c2:00.0: amdgpu: ring vcn_unified_0 uses VM inv eng 0 on hub 8
+6,17020,9121130589333,-;amdgpu 0000:c2:00.0: amdgpu: ring vcn_unified_1 uses VM inv eng 1 on hub 8
+6,17021,9121130591206,-;amdgpu 0000:c2:00.0: amdgpu: ring jpeg_dec_0 uses VM inv eng 4 on hub 8
+6,17022,9121130593079,-;amdgpu 0000:c2:00.0: amdgpu: ring jpeg_dec_1 uses VM inv eng 6 on hub 8
+6,17023,9121130594952,-;amdgpu 0000:c2:00.0: amdgpu: ring mes_kiq_3.1.0 uses VM inv eng 13 on hub 0
+6,17024,9121130596825,-;amdgpu 0000:c2:00.0: amdgpu: ring vpe uses VM inv eng 7 on hub 8
+6,17025,9121130598698,-;amdgpu 0000:c2:00.0: amdgpu: GPU reset(1) succeeded!
+6,17026,9121130600571,-;amdgpu 0000:c2:00.0: [drm] device wedged, but recovered through reset

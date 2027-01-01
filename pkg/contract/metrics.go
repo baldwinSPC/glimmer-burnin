@@ -676,6 +676,38 @@ var registry = map[string]Metric{
 		Aggregation:  AggMin,
 		ThresholdUse: ThresholdUseAcceptance,
 	},
+	"hostToDeviceBandwidthGBsByDevice": {
+		Name: "hostToDeviceBandwidthGBsByDevice", Unit: UnitNone,
+		Description:  "per-GPU host-to-device copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum across CPU/NUMA rows from nvbandwidth host_to_device_memcpy_ce). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"deviceToHostBandwidthGBsByDevice": {
+		Name: "deviceToHostBandwidthGBsByDevice", Unit: UnitNone,
+		Description:  "per-GPU device-to-host copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's minimum across CPU/NUMA rows from nvbandwidth device_to_host_memcpy_ce). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"deviceToDeviceBandwidthGBsByDevice": {
+		Name: "deviceToDeviceBandwidthGBsByDevice", Unit: UnitNone,
+		Description:  "per-GPU on-device copy bandwidth in GB/s, as index:value pairs joined by commas in CUDA device order (each GPU column's figure from nvbandwidth device_local_copy). Omitted when nvbandwidth produced no per-GPU column table; never inferred from node-level aggregates. Evidence, not a scalar threshold target",
+		Aggregation:  AggLast,
+		ThresholdUse: ThresholdUseEvidence,
+	},
+	"peerReadBandwidthGBsByDevice": {
+		Name: "peerReadBandwidthGBsByDevice", Unit: UnitNone,
+		Description:       "per-GPU best peer-read link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_read_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target",
+		Aggregation:       AggLast,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
+	"peerWriteBandwidthGBsByDevice": {
+		Name: "peerWriteBandwidthGBsByDevice", Unit: UnitNone,
+		Description:       "per-GPU best peer-write link in GB/s, as index:value pairs joined by commas in CUDA device order: each GPU's highest off-diagonal cell across its own row and column of nvbandwidth device_to_device_memcpy_write_ce, i.e. the fastest copy it made with any peer. A peer copy is capped by its narrower end, so a GPU whose own link is degraded is low here while healthy GPUs keep a healthy peer; the worst cell would mark every GPU that shares a link with the bad one. A link bad between two healthy GPUs is not attributed to either (the node-level minimum catches it). Unmeasurable (n/a) on a single-GPU node, on a two-GPU node (one link, no end to attribute it to), or when nvbandwidth waives peer access; omitted when the matrix could not be parsed as square with rows 0..N-1. Evidence, not a scalar threshold target",
+		Aggregation:       AggLast,
+		ThresholdUse:      ThresholdUseEvidence,
+		MayBeUnmeasurable: true,
+	},
 	"memoryBandwidthGBs": {
 		Name: "memoryBandwidthGBs", Unit: UnitGigabytesPerSecond,
 		Description:  "sustained device memory bandwidth achieved over the whole measurement window, not a peak sample",

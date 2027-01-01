@@ -228,7 +228,7 @@ func TestServerCountersReachTheClient(t *testing.T) {
 	defer probe.Close()
 
 	start := time.Now()
-	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
+	before, after, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
 	if err != nil {
 		t.Fatalf("fetchPeerCounters: %v", err)
 	}
@@ -247,6 +247,67 @@ func TestServerCountersReachTheClient(t *testing.T) {
 	}
 }
 
+// fabricReadingOf is one exercised port whose counters/symbol_error reads v.
+func fabricReadingOf(v uint64) FabricReading {
+	return FabricReading{Ports: map[string]*FabricPortReading{"mlx5_0/1": {
+		Key: "mlx5_0/1", Counters: map[string]uint64{"counters/symbol_error": v},
+		Sources: map[string]bool{fabricSrcCounters: true}}}}
+}
+
+// TestServerFabricErrorDeltaIsOnTheClientsResult: the server's shared-reader
+// span crosses the control channel with its counters, and the client prints
+// serverFabricErrorDelta itself. Off-cluster `burnin run` judges the client's
+// result alone, so a delta printed only by the server was never gated and the
+// sample's threshold on it failed every bare-metal pair as "not reported".
+func TestServerFabricErrorDeltaIsOnTheClientsResult(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	tln := ln.(*net.TCPListener)
+	defer tln.Close()
+	port := tln.Addr().(*net.TCPAddr).Port
+
+	cs := newControlServer(func() (railCounters, railCounters) { return nil, nil }, nil, "", "")
+	cs.fabric = func() (FabricReading, FabricReading) { return fabricReadingOf(10), fabricReadingOf(13) }
+	go serveControl(tln, cs)
+
+	_, _, sf, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
+	if err != nil {
+		t.Fatalf("fetchPeerCounters: %v", err)
+	}
+	got := map[string]string{}
+	emit := func(name, value string) { got[name] = value }
+	if why := reportServerFabric(sf, emit, func(string, ...any) {}); why != "" {
+		t.Fatalf("unexpected unjudged server end: %s", why)
+	}
+	if got["serverFabricErrorDelta"] != "3" {
+		t.Errorf("serverFabricErrorDelta = %q, want 3 (got %v)", got["serverFabricErrorDelta"], got)
+	}
+	if len(got) != 1 {
+		t.Errorf("printed %v; only serverFabricErrorDelta may come from the server end, or its "+
+			"congestion figures would overwrite this end's own", got)
+	}
+}
+
+// TestServerFabricNotSentIsNotAZero: a server that sends no fabric reading (one
+// that predates the field) leaves serverFabricErrorDelta absent, never 0; one
+// whose counter went backwards makes the client's run unjudged.
+func TestServerFabricNotSentIsNotAZero(t *testing.T) {
+	got := map[string]string{}
+	emit := func(name, value string) { got[name] = value }
+	if why := reportServerFabric(nil, emit, func(string, ...any) {}); why != "" {
+		t.Fatalf("nil reading reported as unjudged: %s", why)
+	}
+	if len(got) != 0 {
+		t.Errorf("printed %v for a server that sent no reading", got)
+	}
+	reset := &serverFabric{Before: fabricReadingOf(5), After: fabricReadingOf(0)}
+	if why := reportServerFabric(reset, emit, func(string, ...any) {}); why == "" {
+		t.Error("a server counter that went backwards was not reported as unjudged")
+	}
+}
+
 func TestAServerThatResetMidSoakIsNotClean(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -259,7 +320,7 @@ func TestAServerThatResetMidSoakIsNotClean(t *testing.T) {
 	go serveControl(tln, newControlServer(func() (railCounters, railCounters) {
 		return railCounters{"mlx5_0/1": {"link_downed": 5}}, railCounters{"mlx5_0/1": {"link_downed": 0}}
 	}, nil, "", ""))
-	before, after, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
+	before, after, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 2*time.Second)
 	if err != nil {
 		t.Fatalf("fetchPeerCounters: %v", err)
 	}
@@ -276,7 +337,7 @@ func TestAnUnreachableServerIsAnErrorNotEmptyCounters(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 
-	if _, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 500*time.Millisecond); err == nil {
+	if _, _, _, err := fetchPeerCounters(mustPeers(t, "127.0.0.1"), "127.0.0.1", port, 500*time.Millisecond); err == nil {
 		t.Fatal("no error from a closed port; the caller would report the server end as read")
 	}
 }

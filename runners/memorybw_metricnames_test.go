@@ -105,6 +105,105 @@ func TestASingleGPUNodeDeclaresThePeerMatrixUnmeasurable(t *testing.T) {
 	}
 }
 
+func TestPerGPUMemoryBandwidthKeysAreRegisteredEvidence(t *testing.T) {
+	out := strings.Join([]string{
+		"h2d_bandwidth_gbs=55.10",
+		"hostToDeviceBandwidthMaxGBs=55.40",
+		"hostToDeviceBandwidthGBsByDevice=0:55.10,1:55.20,2:55.30,3:55.40",
+		"d2h_bandwidth_gbs=54.80",
+		"deviceToHostBandwidthMaxGBs=55.10",
+		"deviceToHostBandwidthGBsByDevice=0:54.80,1:54.90,2:55.00,3:55.10",
+		"d2d_bandwidth_gbs=3498.50",
+		"deviceToDeviceBandwidthMaxGBs=3510.20",
+		"deviceToDeviceBandwidthGBsByDevice=0:3510.20,1:3498.50,2:3505.10,3:3501.00",
+		"peer_read_bandwidth_gbs=275.80",
+		"peerReadBandwidthMaxGBs=276.36",
+		"peerReadBandwidthGBsByDevice=0:276.10,1:275.80,2:276.00,3:275.95",
+		"peer_write_bandwidth_gbs=274.50",
+		"peerWriteBandwidthMaxGBs=275.20",
+		"peerWriteBandwidthGBsByDevice=0:274.90,1:274.50,2:274.80,3:274.75",
+		"MEMORY_BW_PASS",
+	}, "\n")
+
+	res := runner.Parse("memory-bw", out, 0)
+	if len(res.InvalidNames) > 0 {
+		t.Fatalf("unexpected invalid names: %v", res.InvalidNames)
+	}
+
+	want := map[string]string{
+		"hostToDeviceBandwidthGBsByDevice":   "0:55.10,1:55.20,2:55.30,3:55.40",
+		"deviceToHostBandwidthGBsByDevice":   "0:54.80,1:54.90,2:55.00,3:55.10",
+		"deviceToDeviceBandwidthGBsByDevice": "0:3510.20,1:3498.50,2:3505.10,3:3501.00",
+		"peerReadBandwidthGBsByDevice":       "0:276.10,1:275.80,2:276.00,3:275.95",
+		"peerWriteBandwidthGBsByDevice":      "0:274.90,1:274.50,2:274.80,3:274.75",
+	}
+	for name, val := range want {
+		if got := res.Metrics[name]; got != val {
+			t.Errorf("%s = %q, want %q", name, got, val)
+		}
+		m, ok := contract.Lookup(name)
+		if !ok {
+			t.Errorf("%q is not registered in pkg/contract", name)
+			continue
+		}
+		if m.Unit != contract.UnitNone {
+			t.Errorf("%q unit = %q, want UnitNone (comma-joined per-device GB/s pairs)", name, m.Unit)
+		}
+		if m.ThresholdUse != contract.ThresholdUseEvidence {
+			t.Errorf("%q ThresholdUse = %q, want Evidence", name, m.ThresholdUse)
+		}
+		if contract.SafeToThresholdOn(name) {
+			t.Errorf("%q must not be SafeToThresholdOn", name)
+		}
+	}
+
+	// Single-GPU node declares peer per-GPU keys unmeasurable rather than inventing values.
+	single := runner.Parse("memory-bw", strings.Join([]string{
+		"h2d_bandwidth_gbs=59.11",
+		"hostToDeviceBandwidthGBsByDevice=0:59.11",
+		"peer_read_bandwidth_gbs=n/a",
+		"peerReadBandwidthMaxGBs=n/a",
+		"peerReadBandwidthGBsByDevice=n/a",
+		"peer_write_bandwidth_gbs=n/a",
+		"peerWriteBandwidthMaxGBs=n/a",
+		"peerWriteBandwidthGBsByDevice=n/a",
+		"MEMORY_BW_PASS",
+	}, "\n"), 0)
+	for _, name := range []string{"peerReadBandwidthGBsByDevice", "peerWriteBandwidthGBsByDevice"} {
+		if _, measured := single.Metrics[name]; measured {
+			t.Errorf("%q arrived in Metrics on single-GPU node; n/a must stay unmeasurable", name)
+		}
+		if !single.Unmeasurable[name] {
+			t.Errorf("%q not recorded in Unmeasurable: %v", name, single.Unmeasurable)
+		}
+		if !contract.MayBeUnmeasurable(name) {
+			t.Errorf("%q should declare MayBeUnmeasurable=true", name)
+		}
+	}
+
+	// A two-GPU node measures its one peer link (the node-level figures stand)
+	// but cannot attribute it to either GPU, so only the per-GPU keys are n/a.
+	pair := runner.Parse("memory-bw", strings.Join([]string{
+		"peer_read_bandwidth_gbs=53.10",
+		"peerReadBandwidthMaxGBs=53.40",
+		"peerReadBandwidthGBsByDevice=n/a",
+		"peer_write_bandwidth_gbs=52.90",
+		"peerWriteBandwidthMaxGBs=53.20",
+		"peerWriteBandwidthGBsByDevice=n/a",
+		"MEMORY_BW_PASS",
+	}, "\n"), 0)
+	for name, val := range map[string]string{"peerReadBandwidthGBs": "53.10", "peerWriteBandwidthGBs": "52.90"} {
+		if got := pair.Metrics[name]; got != val {
+			t.Errorf("two-GPU node: %s = %q, want %q", name, got, val)
+		}
+	}
+	for _, name := range []string{"peerReadBandwidthGBsByDevice", "peerWriteBandwidthGBsByDevice"} {
+		if !pair.Unmeasurable[name] {
+			t.Errorf("two-GPU node: %q not recorded in Unmeasurable: %v", name, pair.Unmeasurable)
+		}
+	}
+}
+
 // TestTheROCmPeerMatrixReachesTheCanonicalNames covers memory-bw-rocm's
 // all-pairs matrix (#667): the worst cells land on the same names the NVIDIA
 // runner fills, the new evidence keys are registered, and the per-cell lines

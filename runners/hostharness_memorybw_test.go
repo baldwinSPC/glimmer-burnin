@@ -27,8 +27,10 @@ import (
 func init() {
 	measurands := []string{"h2d_bandwidth_gbs", "d2h_bandwidth_gbs", "d2d_bandwidth_gbs",
 		"hostToDeviceBandwidthMaxGBs", "deviceToHostBandwidthMaxGBs", "deviceToDeviceBandwidthMaxGBs",
-		"peer_read_bandwidth_gbs", "peerReadBandwidthMaxGBs", "peer_write_bandwidth_gbs",
-		"peerWriteBandwidthMaxGBs", "managed_memory_bandwidth_gbs"}
+		"hostToDeviceBandwidthGBsByDevice", "deviceToHostBandwidthGBsByDevice", "deviceToDeviceBandwidthGBsByDevice",
+		"peer_read_bandwidth_gbs", "peerReadBandwidthMaxGBs", "peerReadBandwidthGBsByDevice",
+		"peer_write_bandwidth_gbs", "peerWriteBandwidthMaxGBs", "peerWriteBandwidthGBsByDevice",
+		"managed_memory_bandwidth_gbs"}
 	two := busA + "," + busB
 	libs := "{dir}/cudalib:{lib}"
 	fail := []runner.Verdict{runner.VerdictFail}
