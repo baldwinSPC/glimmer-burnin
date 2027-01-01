@@ -75,6 +75,9 @@ func (p *perftestProc) stop(grace time.Duration) {
 type controlServer struct {
 	// snapshot returns the port-counter baseline and a reading taken now.
 	snapshot func() (before, after railCounters)
+	// fabric, when set, returns the shared fabric reader's baseline and a
+	// reading taken now, sent alongside snapshot's counters.
+	fabric func() (before, after FabricReading)
 	// rails is what this end offers; railErr, when set, is why it cannot
 	// offer every rail it has, and the client turns it into an Error.
 	rails   []railInfo
