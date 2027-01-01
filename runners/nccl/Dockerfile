@@ -207,9 +207,23 @@ RUN ldd /out/nccl_pair | tee /out/ldd.txt; \
     ! grep -qi 'libcudart' /out/ldd.txt; \
     ! grep -qi 'libstdc[+][+]' /out/ldd.txt
 
-RUN mkdir -p /out/licenses && cp /opt/nccl/LICENSE.txt /out/licenses/nccl-LICENSE.txt \
-    && printf 'NVIDIA NCCL %s, BSD-3-Clause, built from source and statically linked.\n' "${NCCL_REF}" \
-       > /out/licenses/nccl-VERSION.txt
+RUN set -eu; \
+    mkdir -p /out/licenses; \
+    cp /opt/nccl/LICENSE.txt /out/licenses/nccl-LICENSE.txt; \
+    printf 'NVIDIA NCCL %s, BSD-3-Clause, built from source and statically linked.\n' "${NCCL_REF}" \
+      > /out/licenses/nccl-VERSION.txt; \
+    eula=""; \
+    if [ -s /usr/local/cuda/EULA.txt ]; then \
+      eula=/usr/local/cuda/EULA.txt; \
+    else \
+      for f in /usr/share/doc/cuda-cudart-*/copyright; do \
+        if [ -s "${f}" ]; then eula="${f}"; break; fi; \
+      done; \
+    fi; \
+    test -n "${eula}" && test -s "${eula}"; \
+    grep -qi 'End User License Agreement' "${eula}"; \
+    cp "${eula}" /out/licenses/CUDA-EULA.txt; \
+    test -s /out/licenses/CUDA-EULA.txt
 
 # ── the wrapper ───────────────────────────────────────────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS wrapper-build
@@ -230,6 +244,14 @@ RUN mkdir -p /out && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags="-s -w -X main.ncclVersion=${NCCL_REF}" \
       -o /out/burnin-nccl .
 
+RUN set -eu; \
+    mkdir -p /out/licenses; \
+    goroot_lic="$(go env GOROOT)/LICENSE"; \
+    test -s "${goroot_lic}"; \
+    grep -q 'Redistribution and use in source and binary forms' "${goroot_lic}"; \
+    cp "${goroot_lic}" /out/licenses/go-LICENSE; \
+    test -s /out/licenses/go-LICENSE
+
 RUN ldd /out/burnin-nccl > /out/wrapper-ldd.txt 2>&1 || true; \
     cat /out/wrapper-ldd.txt; \
     ! grep -qiE 'libcud(art|a)|libnv|libnccl' /out/wrapper-ldd.txt
@@ -242,13 +264,20 @@ ARG RUNTIME_IMAGE
 # the devices are invisible to it and NCCL silently falls back to a TCP socket
 # transport — a result that is real, reproducible, and about the wrong path.
 # Keep /usr/share/doc so every installed package's copyright file remains in
-# the image (#6964).
+# the image (#6964). Pin all six runtime additions to the verified Ubuntu 24.04
+# dual-arch versions.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libibverbs1 librdmacm1 ibverbs-providers \
+      adduser=3.137ubuntu1 \
+      libnl-3-200=3.7.0-0.3build1.1 \
+      libnl-route-3-200=3.7.0-0.3build1.1 \
+      libibverbs1=50.0-2ubuntu0.2 \
+      librdmacm1t64=50.0-2ubuntu0.2 \
+      ibverbs-providers=50.0-2ubuntu0.2 \
     && rm -rf /var/lib/apt/lists/* /usr/share/man
 
 COPY --from=harness-build /out/nccl_pair  /usr/local/bin/nccl_pair
 COPY --from=harness-build /out/licenses/  /licenses/
+COPY --from=wrapper-build /out/licenses/  /licenses/
 COPY --from=wrapper-build /out/burnin-nccl /usr/local/bin/burnin-nccl
 COPY check-copyright-files.sh /tmp/check-copyright-files.sh
 
@@ -258,6 +287,8 @@ RUN set -eu; \
     sh /tmp/check-copyright-files.sh \
       /licenses/nccl-LICENSE.txt \
       /licenses/nccl-VERSION.txt \
+      /licenses/CUDA-EULA.txt \
+      /licenses/go-LICENSE \
       /licenses/BASE-IMAGE.txt; \
     rm -f /tmp/check-copyright-files.sh
 

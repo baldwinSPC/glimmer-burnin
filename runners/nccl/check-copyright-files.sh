@@ -12,14 +12,19 @@ set -eu
 
 root="${CHECK_ROOT:-}"
 
-pkgs="$(dpkg-query -W -f='${binary:Package}\n')" || {
+pkgs="$(dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n')" || {
   echo "check-copyright-files: dpkg-query failed" >&2
   exit 1
 }
 
 count=0
 missing=""
-for pkg in ${pkgs}; do
+while read -r status pkg || [ -n "${status}" ]; do
+  [ -n "${status}" ] || continue
+  case "${status}" in
+    ii) ;;
+    *) continue ;;
+  esac
   [ -n "${pkg}" ] || continue
   count=$((count + 1))
   base="${pkg%%:*}"
@@ -28,10 +33,12 @@ for pkg in ${pkgs}; do
   fi
   echo "check-copyright-files: missing or empty copyright file for package ${pkg}" >&2
   missing="${missing} ${pkg}"
-done
+done <<EOF
+${pkgs}
+EOF
 
 if [ "${count}" -eq 0 ]; then
-  echo "check-copyright-files: dpkg-query returned zero packages" >&2
+  echo "check-copyright-files: dpkg-query returned zero installed packages" >&2
   exit 1
 fi
 

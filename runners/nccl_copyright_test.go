@@ -47,6 +47,7 @@ func TestNCCLDockerfileKeepsCopyrightFilesAndChecksThem(t *testing.T) {
 		"ARG RUNTIME_IMAGE",
 		"/licenses/BASE-IMAGE.txt",
 		"COPY --from=harness-build /out/licenses/  /licenses/",
+		"COPY --from=wrapper-build /out/licenses/  /licenses/",
 		"check-copyright-files.sh",
 		"rm -f /tmp/check-copyright-files.sh",
 	} {
@@ -57,11 +58,69 @@ func TestNCCLDockerfileKeepsCopyrightFilesAndChecksThem(t *testing.T) {
 	for _, want := range []string{
 		"/licenses/nccl-LICENSE.txt",
 		"/licenses/nccl-VERSION.txt",
+		"/licenses/CUDA-EULA.txt",
+		"/licenses/go-LICENSE",
 		"/licenses/BASE-IMAGE.txt",
 	} {
 		if !strings.Contains(final, want) {
 			t.Errorf("nccl/Dockerfile final stage does not verify %q", want)
 		}
+	}
+	for _, want := range []string{
+		"/out/licenses/CUDA-EULA.txt",
+		"/usr/local/cuda/EULA.txt",
+		"/usr/share/doc/cuda-cudart-*/copyright",
+		"End User License Agreement",
+		"/out/licenses/go-LICENSE",
+		"go env GOROOT",
+		"Redistribution and use in source and binary forms",
+	} {
+		if !strings.Contains(df, want) {
+			t.Errorf("nccl/Dockerfile build stages missing %q", want)
+		}
+	}
+	for _, pkg := range []string{
+		"adduser=3.137ubuntu1",
+		"libnl-3-200=3.7.0-0.3build1.1",
+		"libnl-route-3-200=3.7.0-0.3build1.1",
+		"libibverbs1=50.0-2ubuntu0.2",
+		"librdmacm1t64=50.0-2ubuntu0.2",
+		"ibverbs-providers=50.0-2ubuntu0.2",
+	} {
+		if !strings.Contains(final, pkg) {
+			t.Errorf("nccl/Dockerfile final stage missing pinned runtime package %q", pkg)
+		}
+	}
+}
+
+func TestNCCLCIBuildsSM10xWithoutPublishing(t *testing.T) {
+	b, err := os.ReadFile(ciWorkflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := string(b)
+	idx := strings.Index(ci, "\n  nccl-sm10x:\n")
+	if idx < 0 {
+		t.Fatalf("%s has no nccl-sm10x PR build job", ciWorkflow)
+	}
+	job := ci[idx:]
+	for _, want := range []string{
+		"needs: [build-test, runner-plan]",
+		"contains(fromJSON(needs.runner-plan.outputs.runners), 'nccl')",
+		"platform: [linux/amd64, linux/arm64]",
+		"push: false",
+		"load: true",
+		"NCCL_GENCODE=-gencode=arch=compute_100,code=sm_100 -gencode=arch=compute_103,code=sm_103",
+		"runner-nccl-sm10x-${{ matrix.arch }}",
+		"ghcr.io/baldwinspc/glimmer-burnin-nccl:ci-sm10x-${{ matrix.arch }}",
+		"runners/common/conformance-stage run",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("nccl-sm10x job missing %q", want)
+		}
+	}
+	if strings.Contains(job, "push: true") || strings.Contains(job, "packages: write") {
+		t.Errorf("nccl-sm10x job must not publish images or request packages: write")
 	}
 }
 
@@ -108,30 +167,57 @@ func TestNCCLCheckCopyrightFilesScript(t *testing.T) {
 	}
 
 	t.Run("passes when all copyrights and licence files exist", func(t *testing.T) {
-		root, bin := newEnv(t, "printf 'libc6\\nlibibverbs1:arm64\\n'")
+		root, bin := newEnv(t, "printf 'ii  libc6\\nii  libibverbs1:arm64\\nii  libgcc-s1\\nrc  removed-pkg\\n'")
 		writeFile(t, filepath.Join(root, "usr/share/doc/libc6/copyright"), "LGPL-2.1\n", 0o644)
 		writeFile(t, filepath.Join(root, "usr/share/doc/libibverbs1/copyright"), "BSD-2-Clause\n", 0o644)
-		for _, lic := range []string{"/licenses/nccl-LICENSE.txt", "/licenses/nccl-VERSION.txt", "/licenses/BASE-IMAGE.txt"} {
+		writeFile(t, filepath.Join(root, "usr/share/doc/gcc-14-base/copyright"), "GPL-3\n", 0o644)
+		if err := os.Symlink("gcc-14-base", filepath.Join(root, "usr/share/doc/libgcc-s1")); err != nil {
+			t.Fatal(err)
+		}
+		for _, lic := range []string{"/licenses/nccl-LICENSE.txt", "/licenses/nccl-VERSION.txt", "/licenses/CUDA-EULA.txt", "/licenses/go-LICENSE", "/licenses/BASE-IMAGE.txt"} {
 			writeFile(t, filepath.Join(root, lic), "ok\n", 0o644)
 		}
-		code, out := run(t, root, bin, "/licenses/nccl-LICENSE.txt", "/licenses/nccl-VERSION.txt", "/licenses/BASE-IMAGE.txt")
-		if code != 0 {
-			t.Fatalf("exit %d, want 0:\n%s", code, out)
+		code, out := run(t, root, bin, "/licenses/nccl-LICENSE.txt", "/licenses/nccl-VERSION.txt", "/licenses/CUDA-EULA.txt", "/licenses/go-LICENSE", "/licenses/BASE-IMAGE.txt")
+		if code != 0 || !strings.Contains(out, "3 package copyright file(s) and 5 licence file(s) OK") {
+			t.Fatalf("exit %d, want 0 with 3 installed packages:\n%s", code, out)
+		}
+	})
+
+	t.Run("fails on dangling copyright symlink", func(t *testing.T) {
+		root, bin := newEnv(t, "printf 'ii  libstdc++6\\n'")
+		if err := os.MkdirAll(filepath.Join(root, "usr/share/doc"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("missing-base", filepath.Join(root, "usr/share/doc/libstdc++6")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(root, "licenses/BASE-IMAGE.txt"), "ok\n", 0o644)
+		code, out := run(t, root, bin, "/licenses/BASE-IMAGE.txt")
+		if code == 0 || !strings.Contains(out, "libstdc++6") {
+			t.Fatalf("exit %d, want non-zero naming libstdc++6:\n%s", code, out)
+		}
+	})
+
+	t.Run("fails when only non-installed packages are returned", func(t *testing.T) {
+		root, bin := newEnv(t, "printf 'rc  removed-pkg\\n'")
+		code, out := run(t, root, bin)
+		if code == 0 || !strings.Contains(out, "zero installed packages") {
+			t.Fatalf("exit %d, want non-zero mentioning zero installed packages:\n%s", code, out)
 		}
 	})
 
 	t.Run("fails naming package with missing copyright file", func(t *testing.T) {
-		root, bin := newEnv(t, "printf 'libc6\\nlibrdmacm1\\n'")
+		root, bin := newEnv(t, "printf 'ii  libc6\\nii  librdmacm1t64\\n'")
 		writeFile(t, filepath.Join(root, "usr/share/doc/libc6/copyright"), "LGPL-2.1\n", 0o644)
 		writeFile(t, filepath.Join(root, "licenses/BASE-IMAGE.txt"), "ok\n", 0o644)
 		code, out := run(t, root, bin, "/licenses/BASE-IMAGE.txt")
-		if code == 0 || !strings.Contains(out, "librdmacm1") {
-			t.Fatalf("exit %d, want non-zero naming librdmacm1:\n%s", code, out)
+		if code == 0 || !strings.Contains(out, "librdmacm1t64") {
+			t.Fatalf("exit %d, want non-zero naming librdmacm1t64:\n%s", code, out)
 		}
 	})
 
 	t.Run("fails naming package with empty copyright file", func(t *testing.T) {
-		root, bin := newEnv(t, "printf 'libnl-3-200\\n'")
+		root, bin := newEnv(t, "printf 'ii  libnl-3-200\\n'")
 		writeFile(t, filepath.Join(root, "usr/share/doc/libnl-3-200/copyright"), "", 0o644)
 		writeFile(t, filepath.Join(root, "licenses/BASE-IMAGE.txt"), "ok\n", 0o644)
 		code, out := run(t, root, bin, "/licenses/BASE-IMAGE.txt")
@@ -141,7 +227,7 @@ func TestNCCLCheckCopyrightFilesScript(t *testing.T) {
 	})
 
 	t.Run("fails naming missing licence file", func(t *testing.T) {
-		root, bin := newEnv(t, "printf 'libc6\\n'")
+		root, bin := newEnv(t, "printf 'ii  libc6\\n'")
 		writeFile(t, filepath.Join(root, "usr/share/doc/libc6/copyright"), "LGPL-2.1\n", 0o644)
 		writeFile(t, filepath.Join(root, "licenses/nccl-LICENSE.txt"), "ok\n", 0o644)
 		code, out := run(t, root, bin, "/licenses/nccl-LICENSE.txt", "/licenses/BASE-IMAGE.txt")
