@@ -37,6 +37,10 @@ func TestMemoryBWDockerfileShipsLicences(t *testing.T) {
 		"/nvbandwidth/Licenses.txt",
 		"/out/licenses/nvbandwidth-LICENSE",
 		"/out/licenses/nvbandwidth-Licenses.txt",
+		"/usr/local/cuda/EULA.txt",
+		"/usr/share/doc/cuda-cudart-*/copyright",
+		"End User License Agreement",
+		"/out/licenses/CUDA-EULA.txt",
 		"/out/licenses/BASE-IMAGE.txt",
 		"${RUNTIME_IMAGE}",
 	} {

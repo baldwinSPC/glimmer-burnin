@@ -233,6 +233,18 @@ RUN set -eu; \
     mkdir -p /out/licenses; \
     cp /nvbandwidth/LICENSE /out/licenses/nvbandwidth-LICENSE; \
     cp /nvbandwidth/Licenses.txt /out/licenses/nvbandwidth-Licenses.txt; \
+    eula=""; \
+    if [ -s /usr/local/cuda/EULA.txt ]; then \
+      eula=/usr/local/cuda/EULA.txt; \
+    else \
+      for f in /usr/share/doc/cuda-cudart-*/copyright; do \
+        if [ -s "${f}" ]; then eula="${f}"; break; fi; \
+      done; \
+    fi; \
+    test -n "${eula}" && test -s "${eula}"; \
+    grep -qi 'End User License Agreement' "${eula}"; \
+    cp "${eula}" /out/licenses/CUDA-EULA.txt; \
+    test -s /out/licenses/CUDA-EULA.txt; \
     printf 'Base image: %s\nDebian package sources for the distroless cc-debian13 base are published via https://packages.debian.org/ and https://snapshot.debian.org/.\n' \
       "${RUNTIME_IMAGE}" > /out/licenses/BASE-IMAGE.txt; \
     test -s /out/licenses/BASE-IMAGE.txt
