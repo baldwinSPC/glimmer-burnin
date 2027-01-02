@@ -138,9 +138,10 @@ ARG NCCL_REF=v2.27.7-1
 # anything about the instruction path.  compute-smoke is where that argument
 # belongs.
 #
-# The default MIRRORS NCCL_GENCODE above (arm64 → sm_121, amd64 → sm_90), because
-# a harness compiled for a part NCCL has no kernels for is an image that cannot
-# run anywhere.  Override BOTH together or neither.
+# When empty, the harness-build step derives CUDA_ARCH from the first
+# code=sm_XX target in /opt/nccl/lib/gencode.txt (falling back to arm64 → sm_121,
+# amd64 → sm_90), so overriding NCCL_GENCODE never leaves the harness compiled
+# for a different architecture.
 ARG CUDA_ARCH=
 
 RUN apt-get update && apt-get install -y --no-install-recommends g++ \
@@ -169,11 +170,14 @@ COPY --from=common collective/collective.h /src/collective/collective.h
 RUN set -eu; \
     arch="${CUDA_ARCH:-}"; \
     if [ -z "${arch}" ]; then \
-      case "${TARGETARCH}" in \
-        arm64) arch=sm_121 ;; \
-        amd64) arch=sm_90 ;; \
-        *) echo "nccl: no default CUDA_ARCH for TARGETARCH='${TARGETARCH}'." >&2; exit 1 ;; \
-      esac; \
+      arch="$(grep -oE 'code=sm_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt | head -n 1 | sed 's/^code=//')"; \
+      if [ -z "${arch}" ]; then \
+        case "${TARGETARCH}" in \
+          arm64) arch=sm_121 ;; \
+          amd64) arch=sm_90 ;; \
+          *) echo "nccl: no default CUDA_ARCH for TARGETARCH='${TARGETARCH}'." >&2; exit 1 ;; \
+        esac; \
+      fi; \
     fi; \
     echo "nccl harness: TARGETARCH=${TARGETARCH} -> CUDA_ARCH=${arch}"; \
     mkdir -p /out && /usr/local/cuda/bin/nvcc \
@@ -203,9 +207,23 @@ RUN ldd /out/nccl_pair | tee /out/ldd.txt; \
     ! grep -qi 'libcudart' /out/ldd.txt; \
     ! grep -qi 'libstdc[+][+]' /out/ldd.txt
 
-RUN mkdir -p /out/licenses && cp /opt/nccl/LICENSE.txt /out/licenses/nccl-LICENSE.txt \
-    && printf 'NVIDIA NCCL %s, BSD-3-Clause, built from source and statically linked.\n' "${NCCL_REF}" \
-       > /out/licenses/nccl-VERSION.txt
+RUN set -eu; \
+    mkdir -p /out/licenses; \
+    cp /opt/nccl/LICENSE.txt /out/licenses/nccl-LICENSE.txt; \
+    printf 'NVIDIA NCCL %s, BSD-3-Clause, built from source and statically linked.\n' "${NCCL_REF}" \
+      > /out/licenses/nccl-VERSION.txt; \
+    eula=""; \
+    if [ -s /usr/local/cuda/EULA.txt ]; then \
+      eula=/usr/local/cuda/EULA.txt; \
+    else \
+      for f in /usr/share/doc/cuda-cudart-*/copyright; do \
+        if [ -s "${f}" ]; then eula="${f}"; break; fi; \
+      done; \
+    fi; \
+    test -n "${eula}" && test -s "${eula}"; \
+    grep -qi 'End User License Agreement' "${eula}"; \
+    cp "${eula}" /out/licenses/CUDA-EULA.txt; \
+    test -s /out/licenses/CUDA-EULA.txt
 
 # ── the wrapper ───────────────────────────────────────────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS wrapper-build
@@ -226,23 +244,53 @@ RUN mkdir -p /out && GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags="-s -w -X main.ncclVersion=${NCCL_REF}" \
       -o /out/burnin-nccl .
 
+RUN set -eu; \
+    mkdir -p /out/licenses; \
+    goroot_lic="$(go env GOROOT)/LICENSE"; \
+    test -s "${goroot_lic}"; \
+    grep -q 'Redistribution and use in source and binary forms' "${goroot_lic}"; \
+    cp "${goroot_lic}" /out/licenses/go-LICENSE; \
+    test -s /out/licenses/go-LICENSE
+
 RUN ldd /out/burnin-nccl > /out/wrapper-ldd.txt 2>&1 || true; \
     cat /out/wrapper-ldd.txt; \
     ! grep -qiE 'libcud(art|a)|libnv|libnccl' /out/wrapper-ldd.txt
 
 # ── final: no CUDA layers, non-root ───────────────────────────────────────────
 FROM ${RUNTIME_IMAGE}
+ARG RUNTIME_IMAGE
 
 # NCCL dlopen()s libibverbs for its IB/RoCE transport. Without ibverbs-providers
 # the devices are invisible to it and NCCL silently falls back to a TCP socket
 # transport — a result that is real, reproducible, and about the wrong path.
+# Keep /usr/share/doc so every installed package's copyright file remains in
+# the image (#6964). Pin all six runtime additions to the verified Ubuntu 24.04
+# dual-arch versions.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libibverbs1 librdmacm1 ibverbs-providers \
-    && rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man
+      adduser=3.137ubuntu1 \
+      libnl-3-200=3.7.0-0.3build1.1 \
+      libnl-route-3-200=3.7.0-0.3build1.1 \
+      libibverbs1=50.0-2ubuntu0.2 \
+      librdmacm1t64=50.0-2ubuntu0.2 \
+      ibverbs-providers=50.0-2ubuntu0.2 \
+    && rm -rf /var/lib/apt/lists/* /usr/share/man
 
 COPY --from=harness-build /out/nccl_pair  /usr/local/bin/nccl_pair
 COPY --from=harness-build /out/licenses/  /licenses/
+COPY --from=wrapper-build /out/licenses/  /licenses/
 COPY --from=wrapper-build /out/burnin-nccl /usr/local/bin/burnin-nccl
+COPY check-copyright-files.sh /tmp/check-copyright-files.sh
+
+RUN set -eu; \
+    printf 'Base image: %s\nInstalled Ubuntu package copyright files are retained under /usr/share/doc/<package>/copyright.\nUbuntu package sources are published via https://packages.ubuntu.com/ and apt-get source.\n' \
+      "${RUNTIME_IMAGE}" > /licenses/BASE-IMAGE.txt; \
+    sh /tmp/check-copyright-files.sh \
+      /licenses/nccl-LICENSE.txt \
+      /licenses/nccl-VERSION.txt \
+      /licenses/CUDA-EULA.txt \
+      /licenses/go-LICENSE \
+      /licenses/BASE-IMAGE.txt; \
+    rm -f /tmp/check-copyright-files.sh
 
 # THE SHIPPING GUARD: no NVIDIA shared object may be in the image. libcuda.so.1
 # arrives from the host driver at runtime and must not be baked in; everything

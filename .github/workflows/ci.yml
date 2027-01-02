@@ -1004,3 +1004,95 @@ jobs:
             echo "TestImageStageNoDevice did not judge ${KIND}'s run; the stage proves nothing"
             exit 1
           }
+
+  # ── build nccl with sm10x gencode (sm_100 + sm_103) on PRs, no publish ──────
+  nccl-sm10x:
+    needs: [build-test, runner-plan]
+    if: contains(fromJSON(needs.runner-plan.outputs.runners), 'nccl')
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        include:
+          - platform: linux/amd64
+            host: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            host: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      # RECLAIM_PATHS is duplicated verbatim in publish-runner.yml and
+      # runners/pins_test.go fails if the two drift.
+      - name: Reclaim disk before the image build
+        run: |
+          set -uo pipefail
+          RECLAIM_PATHS='/usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift'
+          echo "== df before"; df -h /
+          for d in ${RECLAIM_PATHS}; do
+            if [ ! -e "$d" ]; then echo "  absent   $d"; continue; fi
+            if sudo rm -rf "$d"; then echo "  removed  $d"; else echo "  FAILED   $d"; fi
+          done
+          sudo docker system prune -af >/dev/null 2>&1 || true
+          echo "== df after"; df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - id: started
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Build nccl sm10x (${{ matrix.platform }}, native, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: runners/nccl
+          build-contexts: |
+            common=runners/common
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          build-args: |
+            NCCL_GENCODE=-gencode=arch=compute_100,code=sm_100 -gencode=arch=compute_103,code=sm_103
+          cache-from: type=gha,scope=runner-nccl-sm10x-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=runner-nccl-sm10x-${{ matrix.arch }},ignore-error=true
+          tags: ghcr.io/baldwinspc/glimmer-burnin-nccl:ci-sm10x-${{ matrix.arch }}
+
+      - name: Report wall-clock
+        if: always()
+        env:
+          KIND: nccl-sm10x
+          PLATFORM: ${{ matrix.platform }}
+          STARTED: ${{ steps.started.outputs.at }}
+        run: |
+          set -euo pipefail
+          secs=$(( $(date +%s) - STARTED ))
+          case "${PLATFORM}:${RUNNER_ARCH}" in
+            linux/amd64:X64|linux/arm64:ARM64) how=native ;;
+            *) how="EMULATED (${PLATFORM} on ${RUNNER_ARCH})" ;;
+          esac
+          printf '### `%s` %s — %dm %02ds (%s)\n' \
+            "$KIND" "$PLATFORM" "$((secs / 60))" "$((secs % 60))" "$how" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke check — nccl sm10x with no device (${{ matrix.platform }})
+        env:
+          KIND: nccl
+          IMAGE: ghcr.io/baldwinspc/glimmer-burnin-nccl:ci-sm10x-${{ matrix.arch }}
+          BURNIN_IMAGE_STAGE_DIR: ${{ runner.temp }}/image-stage
+        run: |
+          set -euo pipefail
+          runners/common/conformance-stage run "$KIND" "$IMAGE" "$BURNIN_IMAGE_STAGE_DIR"
+          code="$(cat "$BURNIN_IMAGE_STAGE_DIR/exit")"
+          test "$code" = "2" || {
+            echo "nccl sm10x exited ${code} with no device, want 2 (NCCL_SKIP)"
+            exit 1
+          }
+          grep -q '^NCCL_SKIP:' "$BURNIN_IMAGE_STAGE_DIR/stdout" || {
+            echo "nccl sm10x did not emit NCCL_SKIP on stdout with no device"
+            exit 1
+          }
+          if grep -Eq '^[a-z0-9_]+=' "$BURNIN_IMAGE_STAGE_DIR/stdout"; then
+            echo "nccl sm10x printed a metric line on a no-device run"
+            exit 1
+          fi

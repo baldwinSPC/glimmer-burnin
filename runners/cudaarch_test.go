@@ -278,14 +278,14 @@ func TestPublishWorkflowCanSelectTheNCCLGencode(t *testing.T) {
 	if ncclOpts == "" {
 		t.Fatal("publish-runner.yml has no nccl_gencode choice list naming sm_103")
 	}
-	for _, want := range []string{"sm_89", "sm_103", "sm_120", "catalog"} {
+	for _, want := range []string{"sm_89", "sm_100", "sm_103", "sm10x", "sm_120", "catalog"} {
 		if !strings.Contains(ncclOpts, want) {
 			t.Errorf("nccl_gencode choices lack %s: %s", want, ncclOpts)
 		}
 	}
 	// Every choice must be resolved by the step, or it fails at publish time.
 	for _, o := range strings.Split(strings.ReplaceAll(ncclOpts, " ", ""), ",") {
-		if o == "catalog" {
+		if o == "catalog" || o == "sm10x" {
 			continue
 		}
 		if !strings.Contains(wf, o) {
@@ -293,7 +293,25 @@ func TestPublishWorkflowCanSelectTheNCCLGencode(t *testing.T) {
 		}
 	}
 	if !strings.Contains(wf, "sm_80|sm_89|sm_90|sm_100|sm_103|sm_120|sm_121)") {
-		t.Error("the resolve step does not accept every nccl_gencode choice")
+		t.Error("the resolve step does not accept every single-target nccl_gencode choice")
+	}
+	if !strings.Contains(wf, "sm10x)") || !strings.Contains(wf, "for n in 100 103;") {
+		t.Error("the resolve step does not expand sm10x to sm_100 and sm_103")
+	}
+	// Prove that sm10x covers both B200/GB200 (10.0) and B300/GB300 (10.3) under assert-cuda-arch.sh.
+	if out, code := runArchScript(t, stubCuobjdump(t, []string{"sm_100", "sm_103"}, nil), "sm_100", "sm_103"); code != 0 {
+		t.Errorf("sm10x cubin set failed assert-cuda-arch.sh for sm_100 sm_103 (exit %d)\n%s", code, out)
+	}
+}
+
+// publish-runner.yml dispatches nccl with nccl_gencode=sm_103/sm10x/catalog and
+// cuda_arch=default (empty CUDA_ARCH). harness-build must derive its default
+// CUDA_ARCH from /opt/nccl/lib/gencode.txt rather than compiling nccl_pair.cu
+// for the per-platform default (sm_121 on arm64 / sm_90 on amd64).
+func TestNCCLHarnessDefaultArchFollowsNCCLGencode(t *testing.T) {
+	df := readRunnerFile(t, "nccl", "Dockerfile")
+	if !strings.Contains(df, `arch="$(grep -oE 'code=sm_[0-9]+[a-z]?' /opt/nccl/lib/gencode.txt | head -n 1 | sed 's/^code=//')"`) {
+		t.Error("runners/nccl/Dockerfile harness-build does not derive default CUDA_ARCH from /opt/nccl/lib/gencode.txt when CUDA_ARCH is empty")
 	}
 }
 

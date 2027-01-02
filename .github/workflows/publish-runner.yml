@@ -155,15 +155,17 @@ on:
           other runner ignores it. `default` keeps the Dockerfile's single
           per-platform gencode (arm64 sm_121 / amd64 sm_90). A single smNN
           builds NCCL for that part alone (sm_89 L40S, sm_103 B300/GB300,
-          sm_120 RTX PRO 6000, ...). `catalog` builds sm_80, sm_89, sm_90,
-          sm_100, sm_103, sm_120 and sm_121 into ONE image, which is larger
-          to pull on every node; the build asserts the finished binary carries
-          every target requested here. Applied to BOTH platforms, so an
-          arm64-only part such as sm_121 on an amd64 image is wasted.
+          sm_120 RTX PRO 6000, ...). `sm10x` builds sm_100 and sm_103 together
+          (B200/GB200 and B300/GB300) without the size of `catalog`. `catalog`
+          builds sm_80, sm_89, sm_90, sm_100, sm_103, sm_120 and sm_121 into
+          ONE image, which is larger to pull on every node; the build asserts
+          the finished binary carries every target requested here. Applied to
+          BOTH platforms, so an arm64-only part such as sm_121 on an amd64
+          image is wasted.
         required: true
         default: default
         type: choice
-        options: [default, sm_80, sm_89, sm_90, sm_100, sm_103, sm_120, sm_121, catalog]
+        options: [default, sm_80, sm_89, sm_90, sm_100, sm_103, sm10x, sm_120, sm_121, catalog]
 
 # Nothing is granted at the workflow level. Every job below states the exact
 # permissions it uses: a job-level block replaces this one entirely, so a job
@@ -389,6 +391,9 @@ jobs:
           case "${IN}" in
             default) out="" ;;
             sm_80|sm_89|sm_90|sm_100|sm_103|sm_120|sm_121) out="$(one "${IN#sm_}")" ;;
+            sm10x)
+              out=""
+              for n in 100 103; do out="${out:+${out} }$(one "${n}")"; done ;;
             catalog)
               out=""
               for n in 80 89 90 100 103 120 121; do out="${out:+${out} }$(one "${n}")"; done ;;
