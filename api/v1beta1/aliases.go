@@ -167,6 +167,8 @@ const (
 	PriorUnschedulableFalse                          = v1alpha1.PriorUnschedulableFalse
 	PriorUnschedulableTrue                           = v1alpha1.PriorUnschedulableTrue
 	ReasonFingerprintBaselineCaptured                = v1alpha1.ReasonFingerprintBaselineCaptured
+	ReasonFingerprintStarting                        = v1alpha1.ReasonFingerprintStarting
+	ReasonFingerprintIncompleteInventory             = v1alpha1.ReasonFingerprintIncompleteInventory
 	ReasonFingerprintDigestChanged                   = v1alpha1.ReasonFingerprintDigestChanged
 	ReasonFingerprintSchemeChanged                   = v1alpha1.ReasonFingerprintSchemeChanged
 	ReasonFingerprintStable                          = v1alpha1.ReasonFingerprintStable
@@ -303,6 +305,7 @@ var (
 	AnnotationReleaseHoldKey        = v1alpha1.AnnotationReleaseHoldKey
 	BMCCredentialLabelKey           = v1alpha1.BMCCredentialLabelKey
 	FailureTaintKey                 = v1alpha1.FailureTaintKey
+	LabelExpectedGPUCountKey        = v1alpha1.LabelExpectedGPUCountKey
 	LabelRequalifyKey               = v1alpha1.LabelRequalifyKey
 	LabelScaleUpDomainKey           = v1alpha1.LabelScaleUpDomainKey
 	LabelTrayKey                    = v1alpha1.LabelTrayKey

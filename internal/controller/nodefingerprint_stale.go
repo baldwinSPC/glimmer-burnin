@@ -74,10 +74,14 @@ func softwareDigest(s *burninv1alpha1.NodeFingerprintStatus) string {
 // part did not, turns what applyDriftCondition recorded as hardware drift into
 // SoftwareDrifted. It returns the verdict the reconciler should act on.
 func (r *NodeFingerprintReconciler) splitDrift(
-	before, desired *burninv1alpha1.NodeFingerprintStatus, drift driftVerdict, generation int64,
+	before, desired *burninv1alpha1.NodeFingerprintStatus, drift driftVerdict, change string, generation int64,
 ) driftVerdict {
 	desired.HardwareDigest = hardwareDigest(desired)
 	desired.SoftwareDigest = softwareDigest(desired)
+	if drift == driftStartupIncomplete {
+		r.markStale(desired, generation, "incomplete hardware inventory: "+change)
+		return drift
+	}
 	if drift != driftChanged {
 		return drift
 	}

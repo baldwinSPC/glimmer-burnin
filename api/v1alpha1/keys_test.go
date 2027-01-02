@@ -23,6 +23,7 @@ func exportedKeys() map[string]func() string {
 		"burnin.glimmer.ai/fabric-rails":        AnnotationFabricRailsKey,
 		"burnin.glimmer.ai/power-feeds":         AnnotationPowerFeedsKey,
 		"burnin.glimmer.ai/requalify":           LabelRequalifyKey,
+		"burnin.glimmer.ai/expected-gpu-count":  LabelExpectedGPUCountKey,
 		"burnin.glimmer.ai/power-watts":         AnnotationNodePowerWattsKey,
 		"burnin.glimmer.ai/loaded-since":        AnnotationLoadedSinceKey,
 		"burnin.glimmer.ai/load-percent":        AnnotationLoadPercentKey,

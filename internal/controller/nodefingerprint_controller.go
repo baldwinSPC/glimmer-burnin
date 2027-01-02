@@ -93,6 +93,11 @@ type NodeFingerprintReconciler struct {
 
 	// Now is the clock, swappable in tests. Nil means time.Now.
 	Now func() time.Time
+
+	// StartupGrace bounds how long a newly joined node's GPU count may remain
+	// below its expected inventory as "starting" before HardwareDrift is
+	// raised. Non-positive values default to DefaultStartupGrace.
+	StartupGrace time.Duration
 }
 
 func (r *NodeFingerprintReconciler) now() time.Time {
@@ -235,13 +240,26 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 		desired.CapturedAt = &captured
 	}
 
-	drift := r.classify(before.Digest, desired.Digest)
-	change := ""
-	if drift == driftChanged {
-		change = describeDrift(before, &desired)
+	var (
+		drift         driftVerdict
+		change        string
+		startupOrigin time.Time
+	)
+	if sv, smsg, sorigin, requeueAfter, handled := evaluateStartup(node, before, &desired, r.now(), r.startupGrace()); handled {
+		drift = sv
+		change = smsg
+		startupOrigin = sorigin
+		if requeueAfter > 0 && (res.RequeueAfter == 0 || requeueAfter < res.RequeueAfter) {
+			res.RequeueAfter = requeueAfter
+		}
+	} else {
+		drift = r.classify(before.Digest, desired.Digest)
+		if drift == driftChanged {
+			change = describeDrift(before, &desired)
+		}
 	}
-	applyDriftCondition(&desired, drift, change, fp.Generation)
-	drift = r.splitDrift(before, &desired, drift, fp.Generation)                                   // nodefingerprint_stale.go
+	applyDriftCondition(&desired, drift, change, startupOrigin, fp.Generation)
+	drift = r.splitDrift(before, &desired, drift, change, fp.Generation)                           // nodefingerprint_stale.go
 	invChange, cosmetic, err := r.ingestInventory(ctx, node.Name, before, &desired, fp.Generation) // nodefingerprint_inventory.go
 	if err != nil {
 		return ctrl.Result{}, err
@@ -268,6 +286,13 @@ func (r *NodeFingerprintReconciler) reconcileNode(ctx context.Context, req ctrl.
 		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
 			fmt.Sprintf("firmware inventory of node %s changed: %s — verdicts recorded before it describe other firmware",
 				node.Name, invChange))
+	}
+	if drift == driftStartupIncomplete {
+		logger.Info("node hardware inventory incomplete after startup bound",
+			"node", node.Name, "fingerprint", fp.Name, "detail", change)
+		r.event(fp, corev1.EventTypeWarning, burninv1alpha1.EventReasonHardwareDrift,
+			fmt.Sprintf("hardware identity of node %s is incomplete after startup: %s",
+				node.Name, change))
 	}
 	if drift == driftChanged {
 		logger.Info("node hardware identity drifted",
@@ -395,6 +420,12 @@ const (
 	driftChanged
 	// driftIncomparable: different scheme — we cannot say, so we do not.
 	driftIncomparable
+	// driftStarting: newly joined node whose observed GPU count is still below
+	// expected inventory within the startup grace bound.
+	driftStarting
+	// driftStartupIncomplete: startup grace bound elapsed while observed GPU
+	// count remained below expected inventory.
+	driftStartupIncomplete
 )
 
 func (r *NodeFingerprintReconciler) classify(stored, current string) driftVerdict {
@@ -414,8 +445,8 @@ func (r *NodeFingerprintReconciler) classify(stored, current string) driftVerdic
 // once a node has drifted, a later stable pass does not clear it, because the
 // fingerprint has by then been rewritten to describe the drifted hardware and
 // "stable" would only mean "stable since we accepted the change".
-func applyDriftCondition(status *burninv1alpha1.NodeFingerprintStatus, drift driftVerdict, change string, generation int64) {
-	if drift != driftChanged && meta.IsStatusConditionTrue(status.Conditions, burninv1alpha1.ConditionNodeFingerprintDrifted) {
+func applyDriftCondition(status *burninv1alpha1.NodeFingerprintStatus, drift driftVerdict, change string, origin time.Time, generation int64) {
+	if drift != driftChanged && drift != driftStartupIncomplete && meta.IsStatusConditionTrue(status.Conditions, burninv1alpha1.ConditionNodeFingerprintDrifted) {
 		return
 	}
 
@@ -428,12 +459,22 @@ func applyDriftCondition(status *burninv1alpha1.NodeFingerprintStatus, drift dri
 	case driftBaseline:
 		cond.Reason = burninv1alpha1.ReasonFingerprintBaselineCaptured
 		cond.Message = "baseline captured; there is no earlier fingerprint to compare against"
+	case driftStarting:
+		cond.Reason = burninv1alpha1.ReasonFingerprintStarting
+		cond.Message = clampConditionMessage(change)
+		if !origin.IsZero() {
+			cond.LastTransitionTime = metav1.NewTime(origin)
+		}
 	case driftStable:
 		cond.Reason = burninv1alpha1.ReasonFingerprintStable
 		cond.Message = "salient hardware identity is unchanged since the baseline"
 	case driftIncomparable:
 		cond.Reason = burninv1alpha1.ReasonFingerprintSchemeChanged
 		cond.Message = "stored digest was produced by a different digest scheme; re-baselined without any claim about the hardware"
+	case driftStartupIncomplete:
+		cond.Status = metav1.ConditionTrue
+		cond.Reason = burninv1alpha1.ReasonFingerprintIncompleteInventory
+		cond.Message = clampConditionMessage("incomplete hardware inventory after startup: " + change)
 	case driftChanged:
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = burninv1alpha1.ReasonFingerprintDigestChanged
