@@ -1,0 +1,108 @@
+# MEASURED gemm-sweep floors for one GPU class: NVIDIA GB10 (DGX Spark), one
+# GPU per node, two nodes (node-a, node-b), #353 / #1317.
+#
+# How they were measured (1 Jan 2027). Each node ran 5 repeats of six cells:
+# gemm-sweep fp4/fp8/bf16/tf32/fp64 at 60 s each, plus clockprobe 300 s. The
+# order was shuffled per repeat and each cell was its own invocation. Each cell
+# started from an idle GPU below 50 C (it measured 48-49 C; the chassis does
+# not idle lower), with nothing else on the GPU. All 50 gemm cells exited 0
+# (GEMM_SWEEP_PASS), with throttleEvents=0.
+#
+# The binary was a native sm_121a build of runners/gemm-sweep (source unchanged
+# since b677332f) against CUTLASS v4.6.1, CUDA 13.0 (V13.0.88). That is the
+# same CUTLASS and toolkit the runner image's Dockerfile pins, but it is not the
+# image itself.
+#
+# Node fingerprints (kernel, driver, toolkit):
+#   node-a  6.11.0-1014-nvidia, 580.82.09, CUDA 13.0
+#   node-b  7.0.0-1025-nvidia, 580.178.04, CUDA 13.0
+#
+# achievedTflops per cell (5 runs: min / median / max), and the floor from
+# `burnin calibrate`'s rule, floor = p5 - max(3 * 1.4826 * MAD, 0.02 * |median|),
+# rounded down to four significant figures, computed per node:
+#
+#   cell  node-a                     floor    node-b                     floor    pinned
+#   fp4   89.62 / 92.99 / 95.82      82.63    126.9 / 131.7 / 136.9      115      82.63 (node-a)
+#   fp8   93.94 / 95.44 / 95.66      92.2     95.09 / 95.9 / 96.49       93.25    92.2 (node-a)
+#   bf16  65.48 / 65.75 / 67.25      64.18    64.59 / 65.44 / 68.33      60.9     60.9 (node-b)
+#   tf32  35.85 / 38.9 / 40.74       34.18    39.89 / 40.36 / 41.23      38.35    34.18 (node-a)
+#   fp64  0.4832 / 0.4833 / 0.4833   0.4735   0.4821 / 0.4822 / 0.4824   0.4724   0.4724 (node-b)
+#
+# Each cell is pinned from the LOWER node's floor, never from one node's
+# median. fp4 is why. node-b's median is 42% above node-a's (131.7 vs 93.0),
+# while each node varies only 7-8% run to run. So the node-to-node gap is far
+# larger than the run-to-run spread, and a floor taken from node-b would fail
+# node-a, which is healthy. The gap was also there on 28 Dec with an inference
+# server resident on node-b, and it persists with node-b's GPU idle. The nodes
+# differ in kernel and driver, and two nodes cannot say whether the gap comes
+# from the part or from the software.
+#
+# tf32 on node-a spread 12.6% run to run (35.85-40.74), against 3.3% on node-b.
+# Its floor comes from node-a, with that spread in it.
+#
+# clockprobe's sustained clock is not pinned here. Both nodes read
+# 82.50-82.53% with a 0.0% spread (calibrate rule: 80.85 / 80.87). But
+# node-acceptance.yaml's image-based gate was measured at 69.70% on this
+# hardware, and its 65 floor stands until the image and the native build are
+# reconciled.
+#
+# These floors belong to GB10 with the software above. Another SKU, driver or
+# CUTLASS needs its own calibration. api/v1alpha1/samples_gb10_test.go holds
+# the 50 measurements and checks that every floor here is the lower node's
+# calibrated floor.
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInTest
+metadata:
+  name: gb10-gemm-sweep
+spec:
+  kind: gemm-sweep
+  scope: Node
+  # The window every measurement above used, fp64 included.
+  durationSeconds: 60
+  # No image: gemm-sweep has a pinned default. No base thresholds either:
+  # every gate is per cell, and a variant's thresholds replace the parent's.
+---
+apiVersion: burnin.glimmer.ai/v1alpha1
+kind: BurnInProfile
+metadata:
+  name: gb10-gemm-floors
+spec:
+  failFast: false
+  tests:
+    - testRef: gb10-gemm-sweep
+      variants:
+        - name: fp4
+          axes: {precision: fp4}
+          thresholds:
+            # node-a floor 82.63; node-a 82.63, node-b 115 (medians 92.99 / 131.7 Tflops, starts 48-49 C)
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "82.63"
+        - name: fp8
+          axes: {precision: fp8}
+          thresholds:
+            # node-a floor 92.2; node-a 92.2, node-b 93.25 (medians 95.44 / 95.9 Tflops, starts 48-49 C)
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "92.2"
+        - name: bf16
+          axes: {precision: bf16}
+          thresholds:
+            # node-b floor 60.9; node-a 64.18, node-b 60.9 (medians 65.75 / 65.44 Tflops, starts 48-49 C)
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "60.9"
+        - name: tf32
+          axes: {precision: tf32}
+          thresholds:
+            # node-a floor 34.18; node-a 34.18, node-b 38.35 (medians 38.9 / 40.36 Tflops, starts 48-49 C)
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "34.18"
+        - name: fp64
+          axes: {precision: fp64}
+          thresholds:
+            # node-b floor 0.4724; node-a 0.4735, node-b 0.4724 (medians 0.4833 / 0.4822 Tflops, starts 48-49 C)
+            - metric: achievedTflops
+              comparison: GreaterThanOrEqual
+              value: "0.4724"
