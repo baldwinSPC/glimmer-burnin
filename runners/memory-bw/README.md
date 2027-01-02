@@ -412,7 +412,9 @@ above, that changes nothing for these three copy-engine testcases.
 ## Still unverified
 
 `memory-bw` is published and has a `defaults` entry in
-[`pkg/runnerimages/images.go`](../../pkg/runnerimages/images.go). These items
+[`pkg/runnerimages/images.go`](../../pkg/runnerimages/images.go). The image
+ships `/licenses/nvbandwidth-LICENSE`, `/licenses/nvbandwidth-Licenses.txt`
+(argparse and JsonCpp), and `/licenses/BASE-IMAGE.txt`. These items
 were open before that and remain unverified:
 
 1. ~~**A multi-GPU node**, where the min and max metrics should diverge and the

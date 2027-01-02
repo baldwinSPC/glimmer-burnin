@@ -69,8 +69,9 @@ ARG NVBANDWIDTH_SHA=82fc4e8c6afa0babb8687793678f615b3b8d793e
 # default, unlike compute-smoke and nccl.
 ARG CUDA_ARCH=
 
-# Re-declared so the pre-FROM value is visible inside this stage.
+# Re-declared so the pre-FROM values are visible inside this stage.
 ARG NVBANDWIDTH_PATH
+ARG RUNTIME_IMAGE
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils build-essential ca-certificates cmake git \
@@ -224,6 +225,30 @@ RUN set -eu; \
     ! grep -qvE '^(libcuda\.so\.1|libnvidia-ml\.so\.1)$' /out/nvidia-needed.txt; \
     ! find /out -name '*.so*' -print | grep -q .
 
+# Stage compiled-in third-party licence texts and base-image notice for the
+# shell-less distroless final stage (#6964).
+RUN set -eu; \
+    test -s /nvbandwidth/LICENSE; \
+    test -s /nvbandwidth/Licenses.txt; \
+    mkdir -p /out/licenses; \
+    cp /nvbandwidth/LICENSE /out/licenses/nvbandwidth-LICENSE; \
+    cp /nvbandwidth/Licenses.txt /out/licenses/nvbandwidth-Licenses.txt; \
+    eula=""; \
+    if [ -s /usr/local/cuda/EULA.txt ]; then \
+      eula=/usr/local/cuda/EULA.txt; \
+    else \
+      for f in /usr/share/doc/cuda-cudart-*/copyright; do \
+        if [ -s "${f}" ]; then eula="${f}"; break; fi; \
+      done; \
+    fi; \
+    test -n "${eula}" && test -s "${eula}"; \
+    grep -qi 'End User License Agreement' "${eula}"; \
+    cp "${eula}" /out/licenses/CUDA-EULA.txt; \
+    test -s /out/licenses/CUDA-EULA.txt; \
+    printf 'Base image: %s\nDebian package sources for the distroless cc-debian13 base are published via https://packages.debian.org/ and https://snapshot.debian.org/.\n' \
+      "${RUNTIME_IMAGE}" > /out/licenses/BASE-IMAGE.txt; \
+    test -s /out/licenses/BASE-IMAGE.txt
+
 # ── final: no NVIDIA layers ───────────────────────────────────────────────────
 # cc-debian13 carries a glibc at least as new as the ubuntu24.04 build stage.
 # An older base (cc-debian12, glibc 2.36) fails at runtime with GLIBC_2.38 errors.
@@ -247,5 +272,6 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
 COPY --from=build /out/nvbandwidth ${NVBANDWIDTH_PATH}
 COPY --from=build /out/memory_bw /usr/local/bin/memory_bw
 COPY --from=build /out/managed_triad /usr/local/bin/managed_triad
+COPY --from=build /out/licenses/ /licenses/
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/memory_bw"]
