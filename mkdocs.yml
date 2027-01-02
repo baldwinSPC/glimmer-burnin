@@ -105,6 +105,7 @@ nav:
   - Hardware:
       - hardware-catalog.md
       - qualification-coverage.md
+      - testing/hardware-blocked-plans.md
       - Vendors:
           - vendors/README.md
           - vendors/nvidia.md
