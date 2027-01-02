@@ -267,7 +267,7 @@ from acceptance.
 | `BURNIN_DCGM_PORT` | `5555` | Port for the host engine this runner starts |
 | `BURNIN_NV_HOSTENGINE_ARGS` | `-n -b 127.0.0.1 -p <port>` | Full argv override. Bound to loopback deliberately: the host engine protocol is unauthenticated and this pod may run with `hostNetwork` |
 | `BURNIN_DCGM_SAMPLE_INTERVAL_SECONDS` | `5` | Field-sampling period |
-| `BURNIN_DCGM_STATS` | `0` | `1` passes `--statspath` and keeps DCGM's per-plugin statistics files as artifacts. Off by default, and not passed to an external host engine. See [Keeping DCGM's statistics files](#keeping-dcgms-statistics-files) |
+| `BURNIN_DCGM_STATS` | `0` | `1` passes `--statspath` (or `--stats-prefix` with DCGM 4.8 and later) and keeps DCGM's per-plugin statistics files as artifacts. Off by default, and not passed to an external host engine. See [Keeping DCGM's statistics files](#keeping-dcgms-statistics-files) |
 | `BURNIN_DCGM_BIN`, `BURNIN_NV_HOSTENGINE_BIN` | `dcgmi`, `nv-hostengine` | Binary paths |
 
 ### Enabling gated plugins
@@ -384,6 +384,46 @@ not as "what GB10 supports" — re-verify against whichever DCGM version a
 fleet actually runs before relying on `memory.is_allowed=true` clearing the
 skip.
 
+#### Re-measured with DCGM 4.8.0 (#1317)
+
+On a GB10 node (driver 580.82.09, DCGM 4.8.0, host engine on the same node),
+`dcgmi diag -r 2 -j` six times, alternating `memory.is_allowed=true` (M) and
+`memory.is_allowed=true;pcie.is_allowed=true` (MP), each from a 45–47 °C idle
+start:
+
+| run | `-p` | `memory` allocated | `memory` runtime | `pcie` runtime | wall |
+|-----|------|--------------------|------------------|----------------|------|
+| 1 | M  | 96.5 GB (75.1%)  | 266.6 s | Skip | 267.7 s |
+| 2 | MP | 98.2 GB (76.4%)  | 14.9 s  | 10.8 s | 26.7 s |
+| 3 | M  | 100.4 GB (78.1%) | 15.6 s  | Skip | 16.7 s |
+| 4 | MP | 104.3 GB (81.1%) | 16.8 s  | 10.7 s | 28.6 s |
+| 5 | M  | 106.1 GB (82.6%) | 274.3 s | Skip | 275.4 s |
+| 6 | MP | 107.4 GB (83.6%) | 289.2 s | 11.4 s | 301.6 s |
+
+- **The spread is the `memory` plugin's own run, not `pcie`.** Both
+  parameter strings show both modes; `pcie` adds a steady 11 s. In nvvs's debug
+  log of a slow run, all of the time sits between the plugin's "N mb of M mb
+  memory is free" line and its result, with nothing logged in between.
+- **The plugin allocates almost all the memory CUDA reports free**, not a fixed
+  75%: 75% is only its floor. On GB10 that is host memory, so how much it takes,
+  and how long it runs, depends on what the host is doing at the time. In every
+  run with the host's free memory watched (3–6), the fast ones left 1.4–3.0 GB
+  free while the test ran and the slow ones 0.8–1.0 GB, and during the slow ones
+  the kernel's compaction scanner kept running.
+- **A full page cache makes it skip, silently.** With ~114 GB of clean page cache
+  (MemAvailable still 116 GB, MemFree 1.2 GB), `memory` returned Skip in 0.7 s
+  with no reason, twice. That is the same reasonless skip as #435 above, and a
+  likely cause of it.
+- **DCGM 4.8 produced no per-plugin statistics files** for `software`,
+  `memory` or `pcie`, with or without the runner's own host engine; nvvs's
+  debug log is the only per-step record.
+
+So the 600 s rule stays, and `levelBudgets` gets no per-plugin term. The
+`memory` plugin's runtime is set by the host's memory state at run time, not by
+anything in the configuration. A term would have to be the slow mode anyway: the
+longest run measured was 327 s for `memory` alone (328 s wall, own host engine),
+and 600 s covers that with 1.8x to spare.
+
 ### Keeping DCGM's statistics files
 
 `dcgmi diag --statspath <dir>` makes DCGM write one statistics file per plugin
@@ -427,10 +467,20 @@ index has no files and a note saying why (#1268).
 Evidence, never a verdict: setting this changes no metric and no exit code. A
 value other than `0` or `1` is refused before anything runs.
 
-This is the capture the plugin-timing calibration in #370 needs: run the
-`memory` and `memory`+`pcie` cases from [Measured on GB10](#measured-on-gb10)
-with `BURNIN_DCGM_STATS=1` and compare the per-subtest timings. That run has not
-been made yet, so `levelBudgets` is unchanged and the 600 s rule above stands.
+**DCGM 4.8 refuses `--statspath`** ("no longer supported; use --stats-prefix
+with a filename prefix only"), and the diagnostic then runs nothing. Its
+replacement, `--stats-prefix`, takes a file-name prefix only. nvvs writes
+`<prefix>_<plugin>.<ext>` into the `nvvs` directory next to the host engine's
+log file, along with its own debug log, `nvvs.log`. So when `dcgmi diag --help`
+names `--stats-prefix`, the runner starts its own host engine with
+`-f <scratch>/nv-hostengine.log`, passes `--stats-prefix burnin`, and keeps
+what lands in `<scratch>/nvvs`, `nvvs.log` included. The index then carries
+`statsPrefix`. If `BURNIN_NV_HOSTENGINE_ARGS` replaces the engine's command
+line, the runner does not know where that directory is, so it passes no stats
+flag and the index says why. Any other dcgmi still gets `--statspath`.
+
+This was the capture for the plugin-timing calibration in #370. The result is in
+[Re-measured with DCGM 4.8.0](#re-measured-with-dcgm-480-1317).
 
 ### Why `-t` is derived rather than left unset
 

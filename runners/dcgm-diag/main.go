@@ -84,10 +84,16 @@ type config struct {
 	engineTimeout  time.Duration
 	prunedManifest string
 	// stats is BURNIN_DCGM_STATS: keep DCGM's per-plugin statistics files
-	// (diagstats.go). statsPath is the --statspath run() hands dcgmi, set only
-	// once a scratch directory for it exists.
-	stats     bool
-	statsPath string
+	// (diagstats.go). statsPath is the --statspath run() hands a dcgmi that
+	// still takes one; statsPrefix is the --stats-prefix it hands one that
+	// does not (DCGM 4.8). Each is set only once a scratch directory exists.
+	stats       bool
+	statsPath   string
+	statsPrefix string
+	// engineArgsOverridden says BURNIN_NV_HOSTENGINE_ARGS replaced the host
+	// engine's command line, so the runner cannot say where its log, and
+	// with it DCGM 4.8's stats directory, will be.
+	engineArgsOverridden bool
 }
 
 func loadConfig() (config, error) {
@@ -183,6 +189,7 @@ func loadConfig() (config, error) {
 	c.hostEngineArgs = []string{"-n", "-b", "127.0.0.1", "-p", port, "--home-dir", "/tmp"}
 	if raw := os.Getenv("BURNIN_NV_HOSTENGINE_ARGS"); raw != "" {
 		c.hostEngineArgs = strings.Fields(raw)
+		c.engineArgsOverridden = true
 	}
 	return c, nil
 }
@@ -255,6 +262,17 @@ func run() int {
 			"subtests needing them will report as not run", n)
 	}
 
+	// Opt-in (#370): off by default, and then nothing below changes the
+	// command line or the output. Set up before the host engine starts,
+	// because with DCGM 4.8 where the stats land depends on the engine's own
+	// command line (planStats).
+	plan := statsPlan{external: !cfg.startEngine}
+	if cfg.stats {
+		var cleanup func()
+		cfg, plan, cleanup = planStats(ctx, cfg)
+		defer cleanup()
+	}
+
 	var engineDied func() error
 	if cfg.startEngine {
 		stopEngine, died, err := startHostEngine(ctx, cfg)
@@ -297,28 +315,6 @@ func run() int {
 	s.sampleOnce(ctx) // baseline, before any load
 	s.run(ctx)
 
-	// Opt-in (#370): off by default, and then nothing below changes the
-	// command line or the output.
-	//
-	// Only for an engine this runner started (#1268): DCGM checks --statspath
-	// on the host engine's side, so a directory in this container means
-	// nothing to an external engine and would fail the diagnostic.
-	var statsErr error
-	if cfg.stats && !cfg.startEngine {
-		logf("%s=1 but the host engine is external, so --statspath is not passed", envStats)
-	}
-	if cfg.stats && cfg.startEngine {
-		dir, err := os.MkdirTemp("", "dcgm-stats-")
-		if err != nil {
-			statsErr = err
-			logf("%s=1 but no stats directory could be created, so --statspath is not passed: %v",
-				envStats, err)
-		} else {
-			cfg.statsPath = dir
-			defer func() { _ = os.RemoveAll(dir) }()
-		}
-	}
-
 	start := time.Now()
 	stdout, stderr, code, runErr := runDiag(ctx, cfg, spec, diagTimeout)
 	elapsed := time.Since(start)
@@ -329,7 +325,7 @@ func run() int {
 	// Emitted before any verdict path, so the stats travel with every outcome
 	// the diagnostic can have, including the ones where they matter most.
 	if cfg.stats {
-		writeStatsArtifacts(out, cfg.statsPath, statsErr, !cfg.startEngine)
+		emitStats(out, plan)
 	}
 
 	if res, parseErr := parseDiagJSON(stdout); parseErr == nil {
@@ -616,7 +612,8 @@ func dcgmiArgs(subsystem, address string, rest ...string) []string {
 // reports it as a metric, and a metric that disagrees with what was passed
 // would be worse than not reporting it at all.
 //
-// --statspath is appended only when BURNIN_DCGM_STATS asked for it (#370).
+// --statspath, or --stats-prefix with a dcgmi that no longer takes
+// --statspath, is appended only when BURNIN_DCGM_STATS asked for it (#370).
 //
 // -p and -t are appended, never substituted for a default. dcgmi's own timeout
 // is unlimited when -t is absent, so omitting it is a real setting rather than
@@ -631,6 +628,9 @@ func diagArgs(cfg config, spec runSpec, diagTimeout time.Duration) []string {
 	}
 	if cfg.statsPath != "" {
 		args = append(args, "--statspath", cfg.statsPath)
+	}
+	if cfg.statsPrefix != "" {
+		args = append(args, "--stats-prefix", cfg.statsPrefix)
 	}
 	return args
 }
