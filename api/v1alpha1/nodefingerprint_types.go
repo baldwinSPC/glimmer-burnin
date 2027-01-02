@@ -200,6 +200,16 @@ const (
 	// hardware is unchanged — only that a baseline now exists.
 	ReasonFingerprintBaselineCaptured = "BaselineCaptured"
 
+	// ReasonFingerprintStarting marks a newly joined node whose observed GPU
+	// count is still below its expected inventory within the startup grace
+	// bound while GPU software initializes. It is not drift.
+	ReasonFingerprintStarting = "Starting"
+
+	// ReasonFingerprintIncompleteInventory means the node's startup grace bound
+	// elapsed while its observed GPU count remained below its expected
+	// inventory. It sets Drifted=True and emits a single HardwareDrift warning.
+	ReasonFingerprintIncompleteInventory = "IncompleteInventory"
+
 	// ReasonFingerprintStable means the recomputed digest matches the stored
 	// one: the salient identity is unchanged since the baseline.
 	ReasonFingerprintStable = "DigestStable"
@@ -237,6 +247,12 @@ const (
 // LabelRequalifyKey is set to "true" on a NodeFingerprint while its
 // VerdictStale condition is True, and removed when it clears.
 func LabelRequalifyKey() string { return identity.Key("requalify") }
+
+// LabelExpectedGPUCountKey is a node label carrying the node's expected GPU
+// count from hardware inventory. While a newly joined node reports fewer GPUs
+// than this within the startup grace bound, its fingerprint reports Starting
+// rather than HardwareDrift.
+func LabelExpectedGPUCountKey() string { return identity.Key("expected-gpu-count") }
 
 // LabelRequalify is LabelRequalifyKey() under the default label domain.
 //
