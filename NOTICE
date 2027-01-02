@@ -199,6 +199,9 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
       standard library (BSD-3-Clause). The image builds with GOPROXY=off and the
       runner's own metricnames_test.go rejects any import outside the standard
       library, so this stays a fact rather than an intention.
+    - distroless static-debian12 base no C library and no GCC runtime: data
+      and configuration packages only, base-files (GPL) among them,
+      unmodified Debian packages; see "Image base layers" below.
 
   runners/gpudirect-storage
     - no third-party component. cuFile (libcufile) is an NVIDIA redistributable
@@ -251,6 +254,39 @@ runner's Dockerfile and README for the per-image assertion that enforces this.
     - distroless cc-debian13 base     glibc (LGPL-2.1-or-later) and the GCC
       14 runtime (GPL-3.0-or-later WITH GCC-exception-3.1), unmodified Debian
       packages; see "Image base layers" below.
+
+  runners/ib-write-bw
+    - perftest v4.4-0.37              BSD-2-Clause option only; see
+      "linux-rdma/perftest" below.
+    - debian:trixie-slim base         a full Debian 13 distribution plus the
+      packages the Dockerfile installs, unmodified Debian packages; see
+      "Image base layers" below. The package list is still to be recorded.
+
+  runners/gpudirect-rdma
+    - perftest v4.5-0.20 and libpci   BSD-2-Clause option only for perftest,
+      and libpci by the maintainer's exception; see "linux-rdma/perftest"
+      below.
+    - ubuntu:24.04 base               a full Ubuntu 24.04 distribution plus the
+      packages the Dockerfile installs (recorded in the image at
+      /licenses/RUNTIME-PACKAGES.txt), unmodified Ubuntu packages; see
+      "Image base layers" below.
+
+  runners/nccl
+    - NVIDIA NCCL v2.27.7-1           BSD-3-Clause, statically linked; see
+      "NVIDIA NCCL" below.
+    - ubuntu:24.04 base               a full Ubuntu 24.04 distribution plus the
+      packages the Dockerfile installs, unmodified Ubuntu packages; see
+      "Image base layers" below. The package list is still to be recorded.
+
+  runners/clockprobe-rocm, runners/compute-smoke-rocm, runners/gpu-burn-rocm,
+  runners/memory-bw-rocm, runners/thermal-soak-rocm
+    - ubuntu:24.04 base               a full Ubuntu 24.04 distribution plus
+      libnuma1 and ca-certificates from the Ubuntu archive, unmodified Ubuntu
+      packages; see "Image base layers" below. The package list is still to
+      be recorded.
+    - The ROCm runtime libraries each binary links (the HIP runtime and the
+      libraries ldd names under /opt/rocm/lib), copied unmodified from the
+      ROCm build image. Their licences are still to be recorded here.
 
   runners/hpl-mxp-rocm — UNVERIFIED and UNPUBLISHED (#684). Built in CI;
   never run on hardware; no tag. Each licence below was read from the
@@ -451,6 +487,9 @@ Image base layers
   third-party component", it means the runner's own binaries, not its base.
   hack/invariants/noticebases_test.go fails if a Dockerfile builds on a base
   with no entry here, or is missing from its base's "Used by" list.
+  hack/invariants/noticepublished_test.go fails if a runner with a published
+  default pin (pkg/runnerimages) has no entry of its own above, or if that
+  entry has no "- <base> base" line naming the base its Dockerfile builds on.
 
   Every package in these bases is an unmodified distribution package with its
   own copyright file under /usr/share/doc. Its corresponding source is the
