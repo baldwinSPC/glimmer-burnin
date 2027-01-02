@@ -87,6 +87,10 @@ spec:
   # throughput floor and an FP64 throughput floor are different numbers about
   # different silicon, and a variant that sets `thresholds` REPLACES the
   # parent's list entirely.
+  #
+  # Five-run, two-node GB10 floors measured since then (#353 / #1317) are pinned
+  # in measured-gb10.yaml, one per cell from the lower node, with the node
+  # fingerprints. This sample stays thresholdless because it is SKU-agnostic.
 
 ---
 # Declared HERE rather than referenced from another sample, because a sample
